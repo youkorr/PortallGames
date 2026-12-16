@@ -4,20 +4,30 @@ from bridge import *
 import threading
 
 def worker():
-    with socket.create_connection(('127.0.0.1',5997)) as v, socket.create_connection(addr) as p:
+    with socket.create_connection(('127.0.0.1',int(os.getenv('QEMU_PORT','5997')))) as v, socket.create_connection(addr) as p:
         try: session(v,p)
         except EOFError: pass
 
+display=None
 def read():
-    typ,_,_,_,w,h,k=struct.unpack('<2xBBHHHHI',exact(s,16))
-    assert typ==3 and (w,h)==(WIDTH,HEIGHT)
+    global display
+    typ,_,x,y,w,h,k=struct.unpack('<2xBBHHHHI',exact(s,16))
+    assert typ==3 and x+w<=WIDTH and y+h<=HEIGHT
     frame=Image.open(io.BytesIO(exact(s,k>>10)))
     frame.load()
     s.sendall(b'R')
-    return frame
+    assert frame.size==(w,h)
+    if (w,h)==(WIDTH,HEIGHT):
+        display=frame
+    else:
+        assert DELTA and display is not None
+        print("partial",x,y,w,h)
+        display.paste(frame,(x,y))
+    return display.copy()
 
 with socket.create_server(('127.0.0.1',0)) as srv:
     addr=srv.getsockname()
+    srv.settimeout(4)
     t=threading.Thread(target=worker,daemon=True)
     t.start()
     with srv.accept()[0] as s:
@@ -30,13 +40,15 @@ with socket.create_server(('127.0.0.1',0)) as srv:
         if NATIVE:
             s.sendall(b'T\1\0'+struct.pack('<HH',1000,30)+b'T\0')
             for _ in range(6):
-                if read().getpixel((970,580))[2]>100: break
+                img=read()
+                if img.getpixel((970,580))[2]>100: break
             else: raise AssertionError('No bar')
         before=img.crop((0,0,640,60))
         assert before.getextrema()[0][1]>150
         s.sendall(b'T\1\0'+struct.pack('<HH',WIDTH-30,HEIGHT-22)+b'T\0')
         for _ in range(6):
-            if read().getpixel((WIDTH-35,HEIGHT-10))[1]>85: break
+            if read().getpixel((WIDTH-35,HEIGHT-10))[1]>105: break
+        else: raise AssertionError('No mode switch')
         for _ in range(3):
             s.sendall(b'G\1\0\0\0')
             time.sleep(.09)

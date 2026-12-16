@@ -1,10 +1,11 @@
 """Batocera console bridge. RFB 3.8, local QEMU only, raw + desktop resize."""
 import io, ipaddress, os, select, socket, struct, time
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageChops
 from server import exact, packet
 
 NATIVE=os.getenv('PANEL_MODE')=='waveshare'
 WIDTH,HEIGHT=(1024,600) if NATIVE else (640,360)
+DELTA=NATIVE and os.getenv("PG_DELTA")=="1"
 ARROWS={16:0xff52,17:0xff54,18:0xff51,19:0xff53}
 MENU={**ARROWS,0:0xff0d,1:0xff1b,2:ord('x'),8:0xffbf,9:0xffbe}
 GAME={**ARROWS,0:ord('x'),1:ord('z'),2:ord('s'),4:ord('q'),5:ord('w'),
@@ -79,7 +80,7 @@ def touches(data,bar=True):
         bits|=1<<key
     return bits
 
-def jpeg(im,game,bar=True):
+def compose(im,game,bar):
     out=Image.new('RGB',(WIDTH,HEIGHT),'#081426')
     area=(536 if bar else HEIGHT) if NATIVE else 318
     factor=min(WIDTH/im.width,area/im.height)
@@ -93,9 +94,40 @@ def jpeg(im,game,bar=True):
             right=(i+1)*WIDTH//10
             draw.rounded_rectangle((x+1,area+2,right-2,HEIGHT-2),5,fill=('#007969' if game else '#1959a3') if i==9 else '#183452')
             draw.text(((x+right)//2,(area+HEIGHT)//2),('JEU' if game else 'MENU') if i==9 else label,anchor='mm',fill='white',font_size=18 if NATIVE else 10)
+    return out
+
+def encode(out):
     buf=io.BytesIO()
     out.save(buf,'JPEG',quality=92 if NATIVE else 84,subsampling=2)
     return buf.getvalue()
+
+def jpeg(im,game,bar=True):
+    return encode(compose(im,game,bar))
+
+def region(old,new):
+    # Compare final RGB pixels so scaling, menu controls and letterbox are covered.
+    if old is None:
+        return (0,0,WIDTH,HEIGHT)
+    box=ImageChops.difference(old,new).getbbox()
+    if box is None:
+        return None
+    x,y,r,b=box
+    # Stay on the JPEG 4:2:0 MCU grid. Include a halo for chroma filtering.
+    x=max(0,min(WIDTH-64,x//16*16-16))
+    y=max(0,min((HEIGHT-64)//16*16,y//16*16-16))
+    r=min(WIDTH,max(x+64,((r+15)//16+1)*16))
+    b=max(y+64,((b+15)//16+1)*16)
+    if b>HEIGHT or (r-x)*(b-y)>WIDTH*HEIGHT//2:
+        return (0,0,WIDTH,HEIGHT)
+    return x,y,r,b
+
+def frame_packet(out,box,n):
+    x,y,r,b=box
+    full=box==(0,0,WIDTH,HEIGHT)
+    body=encode(out if full else out.crop(box))
+    if full:
+        return packet(3,WIDTH,HEIGHT,body,n)
+    return struct.pack('<HBBHHHHI',0,3,0,x,y,r-x,b-y,len(body)<<10|n%1024)+body
 
 def session(v,p):
     for sock in (v,p):
@@ -103,13 +135,17 @@ def session(v,p):
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     screen=init(v)
     if exact(p,7)!=b'S\x01C\x10A0\x00': raise ValueError('PAPP')
-    print('P4 connecté',WIDTH,HEIGHT,flush=True)
+    print('P4 connecté',WIDTH,HEIGHT,'delta',DELTA,flush=True)
     bar=not NATIVE
     toggle=False
     request(v,screen,False)
     pending=True
     game=dirty=False
-    last=due=sent=0
+    last=due=sent=full_at=0
+    previous=None
+    start=time.monotonic()
+    count=partials=volume=0
+    prep=ack=0.0
     held=set()
     keys=fingers=prev=n=0
     try:
@@ -117,11 +153,26 @@ def session(v,p):
             now=time.monotonic()
             if sent and now-sent>6: raise TimeoutError('ACK P4')
             if not sent and now>=due:
-                if dirty or now-last>=2:
-                    p.sendall(packet(3,WIDTH,HEIGHT,jpeg(screen,game,bar),n))
-                    n+=1
-                    sent=last=now
+                if (dirty or now-last>=2) and (n or dirty):
+                    out=compose(screen,game,bar)
+                    base=previous if DELTA and now-full_at<10 and now-last<2 else None
+                    box=region(base,out)
                     dirty=False
+                    if box is not None:
+                        data=frame_packet(out,box,n)
+                        sent=time.monotonic()
+                        prep+=sent-now
+                        p.sendall(data)
+                        volume+=len(data)
+                        if box==(0,0,WIDTH,HEIGHT):
+                            full_at=now
+                        else:
+                            partials+=1
+                        previous=out if DELTA else None
+                        n+=1
+                        last=now
+                    else:
+                        due=now+1/30
                 if not pending:
                     request(v,screen,True)
                     pending=True
@@ -130,13 +181,27 @@ def session(v,p):
                 screen,resize=update(v,screen)
                 if resize is not None:
                     pending=False
-                    dirty=True
+                    dirty=not resize
                     if resize:
+                        previous=None
                         request(v,screen,False)
                         pending=True
             if p not in ready: continue
             k=exact(p,1)
             if k==b'R':
+                if not sent:
+                    continue
+                stamp=time.monotonic()
+                ack+=stamp-sent
+                count+=1
+                dt=stamp-start
+                if dt>=5:
+                    print(f"ACK/s={count/dt:.1f} partiels={partials}/{count} "
+                          f"Mbit/s={volume*8/dt/1e6:.2f} prep_ms={1000*prep/count:.1f} "
+                          f"envoi_ACK_ms={1000*ack/count:.1f}",flush=True)
+                    start=stamp
+                    count=partials=volume=0
+                    prep=ack=0.0
                 due=last+1/30
                 sent=0
                 continue
