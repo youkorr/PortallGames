@@ -1,4 +1,4 @@
-# PortallGames 0.3.1 · Batocera sur Unraid
+# PortallGames 0.3.2 · Batocera sur Unraid
 
 ![PortallGames](portallgames.png)
 
@@ -6,7 +6,7 @@ Prototype de console distante pour P4Launcher. La VM exécute Batocera et son in
 
 ## VM déjà installée en 0.3.0
 
-Pour ajouter uniquement le logo à la VM, exécuter les quatre premières lignes du bloc ci-dessous puis remplacer la dernière par `bash batocera/icon.sh`. Le script conserve les métadonnées vmtemplate existantes. Actualiser Unraid. Le conteneur existant reste inchangé. Le label Docker s’applique aux nouveaux conteneurs. Le PAPP 0.3.0 reste identique.
+Pour ajouter uniquement le logo à la VM, exécuter les quatre premières lignes du bloc ci-dessous puis remplacer la dernière par `bash batocera/icon.sh`. Le script conserve les métadonnées vmtemplate existantes. Actualiser Unraid. Si Docker affiche un point d’interrogation, lancer ensuite `bash batocera/docker-icon.sh`. Le script copie le PNG vérifié dans les deux caches Docker Manager et actualise uniquement le chemin de cette icône dans docker.json avec jq. La VM et le conteneur restent en marche. La correction est automatique lors des nouvelles installations. Le PAPP 0.3.0 reste identique.
 
 ## Nouvelle installation Unraid
 
@@ -17,7 +17,7 @@ Pour ajouter uniquement le logo à la VM, exécuter les quatre premières lignes
 ```bash
 mkdir -p /mnt/user/appdata/portall-games/v031 &&
 cd /mnt/user/appdata/portall-games/v031 &&
-curl -fL https://raw.githubusercontent.com/youkorr/PortallGames/v0.3.1/downloads/Batocera-Bridge.tar.gz -o bridge.tgz &&
+curl -fL https://raw.githubusercontent.com/youkorr/PortallGames/v0.3.2/downloads/Batocera-Bridge.tar.gz -o bridge.tgz &&
 tar xzf bridge.tgz &&
 bash batocera/install.sh 192.168.1.123
 ```

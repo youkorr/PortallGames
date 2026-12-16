@@ -1,4 +1,4 @@
-# PortallGames 0.3.1 · Unraid
+# PortallGames 0.3.2 · Unraid
 
 [Installation pour les testeurs et mise à jour de l’icône VM](batocera/README.md) · Client ESP32-P4 inchangé (0.3.0).
 

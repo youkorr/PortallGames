@@ -48,5 +48,6 @@ for c in portall-games portall-games-360p portall-games-silent portall-games-nes
   if [[ $(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null || true) == true ]]; then docker stop -t 3 "$c"; fi
 done
 docker start portall-games-batocera
+bash docker-icon.sh || echo "Icône Docker à vérifier dans Unraid"
 echo 'Premier démarrage en cours. Ne pas interrompre le redimensionnement.'
 virsh domdisplay "$vm"
