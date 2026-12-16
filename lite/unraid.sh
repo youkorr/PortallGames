@@ -14,7 +14,10 @@ build)
     debian:13-slim bash -euc '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libdrm-dev libfreetype-dev zlib1g-dev fonts-dejavu-core cpio xz-utils
+    apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libdrm-dev libfreetype-dev zlib1g-dev fonts-dejavu-core cpio xz-utils \
+      libqt5core5t64 libqt5gui5t64 libqt5widgets5t64 libqt5network5t64 \
+      libjack-jackd2-0 libpipewire-0.3-0t64 libv4l-0t64 \
+      libavcodec61 libavformat61 libavutil59 libswscale8 libswresample5
     mkdir -p /tmp/gil/launcher
     cd /tmp/gil
     while read -r hash file; do
@@ -26,7 +29,7 @@ build)
   ls -lh out
   ;;
 start)
-  test -s out/linux && test -s out/initrd.gz || exit 1
+  test -s out/linux && test -s out/initrd.gz || { echo "Image absente ou incomplète. Relancer bash unraid.sh build." >&2; exit 1; }
   virsh list >/dev/null
   if virsh dominfo "$vm" >/dev/null 2>&1 || docker inspect "$new" >/dev/null 2>&1; then echo 'Lite déjà présent'; exit 1; fi
   if [ "$(docker inspect -f '{{.State.Running}}' "$old")" != false ]; then echo "Arrêter la passerelle Batocera avant le test"; exit 1; fi
