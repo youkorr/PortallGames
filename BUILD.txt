@@ -1,0 +1,6 @@
+PortallGames 0.1.0. Client dérivé de https://github.com/youkorr/esphome_esp-video/tree/main/p4launcher/portall (MIT). Icône et fonte reprises. Conserver LICENSE et FONT-LICENSE.
+SDK de https://github.com/giltal/ESP32_P4_Launcher (HEAD observé fe0cc8de8f4671c351b0314222aa8a2aee43507f). Installer pyelftools et mettre riscv32-esp-elf 14.2.0_20241119 dans PATH.
+python client/build.py --sdk /chemin/ESP32_P4_Launcher/papp-sdk
+docker build -t portall-games:0.1.0 server
+docker run --rm --entrypoint python -i -w /app portall-games:0.1.0 - <test.py
+Le test en boucle locale simule le PAPP, y compris les déconnexions. Il ne valide pas les pilotes de la carte. Le wheel Pillow est fourni pour Python 3.12 Linux x86-64.

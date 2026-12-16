@@ -1,0 +1,20 @@
+Connecté 320 240 60
+En attente 127.0.0.1 ValueError('Touch count')
+Connecté 320 240 60
+Connecté 480 272 60
+En attente 127.0.0.1 ValueError('Touch count')
+Connecté 480 272 60
+Connecté 640 360 60
+En attente 127.0.0.1 ValueError('Touch count')
+Connecté 640 360 60
+Connecté 640 480 60
+En attente 127.0.0.1 ValueError('Touch count')
+Connecté 640 480 60
+Connecté 800 480 60
+En attente 127.0.0.1 ValueError('Touch count')
+Connecté 800 480 60
+OK 320x240
+OK 480x272
+OK 640x360
+OK 640x480
+OK 800x480

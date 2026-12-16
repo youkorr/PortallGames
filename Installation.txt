@@ -1,0 +1,24 @@
+PortallGames 0.1.0 • Banc d’essai ORBIT • Unraid x86-64
+
+1. Sur la carte SD, fusionner le dossier apps du ZIP avec le dossier apps existant. Conserver apps/PortallGames/PortallGames.papp et son icon.png ensemble. Portall reste indépendant. Brancher le dongle sur le port USB hôte du P4 avant de lancer PortallGames. Connecter le Wi-Fi dans le Launcher. Relever l’IPv4 et la ligne USB avant de lancer le serveur. Tester une seule carte à la fois.
+
+2. Copier PortallGames-Server.tar.gz dans le partage Unraid appdata. Dans le terminal Unraid, remplacer l’adresse d’exemple par celle affichée sur la carte.
+
+docker load -i /mnt/user/appdata/PortallGames-Server.tar.gz
+docker run -d --name portall-games --cpuset-cpus=10,11 --memory=2g --cap-drop=ALL --security-opt=no-new-privileges --read-only --log-opt max-size=5m --log-opt max-file=2 -e PANEL=192.168.1.123 -e SIZE=320x240 -e FPS=60 -e AUDIO=1 portall-games:0.1.0
+docker logs --tail 10 portall-games
+
+Aucune VM à créer. Le serveur contacte la carte en TCP 5010 sur un LAN de confiance. Pas de port publié côté Unraid, ni d’interface web. Pas de chiffrement ni d’authentification. Ne pas exposer à Internet. Ne pas isoler le Wi-Fi du LAN. Aucune modification de Home Assistant. Pas de démarrage automatique.
+
+3. ORBIT. Attraper les orbes dorés avec le vaisseau. Glisser le doigt, utiliser les flèches, la croix ou le stick gauche. A ou espace déclenche une note du côté où se trouve le vaisseau. Sortie PCM du Launcher, canaux éventuellement mélangés par le matériel. Aucune association Bluetooth dans cette version.
+Le bandeau indique images présentées/s, Kio/s reçus, file et images sautées. Quatre doigts une seconde pour le masquer, trois doigts 1,5 s pour quitter, ou HOME. Le serveur attend la prochaine connexion. 60 est un plafond. Chaque présentation autorise une nouvelle image. Cette priorité à la latence limite les FPS si le réseau est lent.
+
+4. Arrêt et reprise
+docker stop portall-games
+docker start portall-games
+
+Pour changer de carte ou de format, arrêter le conteneur puis supprimer uniquement ce conteneur de test avec docker rm portall-games et reprendre la commande docker run adaptée. Pas de données persistantes. Formats 320x240, 480x272, 640x360, 640x480, 800x480. Choisir un format qui tient sur la dalle. Le Launcher étire l’image. Pour couper le son utiliser AUDIO=0.
+
+5. Diagnostic USB au lancement. HCI OK suivi de la version indique une réponse à Read Local Version, sans garantie de fonctionnement radio. HCI ERR -1 ouverture, -2 interface ou descripteur non reconnu, -3 interface occupée ou indisponible, -4 commande, -5 réponse. Seule la classe USB E0 est interrogée. Le test ne charge pas de firmware Realtek. Sans USB ou avec un ancien Launcher, tester le tactile. Si la carte refuse de charger le PAPP, relever la version du Launcher et le message exact avant toute mise à jour.
+
+6. Mesures utiles. Photo de la ligne USB, version du Launcher, modèle du dongle, FPS après 30 s, commandes et son testés sur chaque carte. Aucun résultat matériel encore validé.
