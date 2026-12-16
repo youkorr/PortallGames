@@ -1,0 +1,9 @@
+PortallGames 0.5.0-test1 - Waveshare 1024x600
+Prérequis : VM Portall-Batocera et passerelle portall-games-batocera en marche, PAPP ouvert.
+Extraire dans un nouveau dossier sur Unraid. Exécuter bash play.sh 120 compare
+pour deux sessions de 120 s (JPEG 92 puis 80), ou bash play.sh 600 80 pour jouer.
+Ctrl+C restaure la passerelle initiale. En cas de coupure du terminal, vérifier
+docker ps --filter name=portall-games avant de redémarrer la passerelle initiale.
+Le test garde le protocole à une image en attente et les rectangles adaptatifs.
+sendall_ms mesure la durée de l'appel local, reste_ACK_ms le temps ensuite
+jusqu'à lecture du R. Ni l'un ni l'autre ne mesure isolément le Wi-Fi ou le décodage.

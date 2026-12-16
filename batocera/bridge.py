@@ -6,6 +6,9 @@ from server import exact, packet
 NATIVE=os.getenv('PANEL_MODE')=='waveshare'
 WIDTH,HEIGHT=(1024,600) if NATIVE else (640,360)
 DELTA=NATIVE and os.getenv("PG_DELTA")=="1"
+QUALITY=int(os.getenv("PG_QUALITY","92" if NATIVE else "84"))
+if not 60<=QUALITY<=95:
+    raise ValueError("PG_QUALITY: 60..95")
 ARROWS={16:0xff52,17:0xff54,18:0xff51,19:0xff53}
 MENU={**ARROWS,0:0xff0d,1:0xff1b,2:ord('x'),8:0xffbf,9:0xffbe}
 GAME={**ARROWS,0:ord('x'),1:ord('z'),2:ord('s'),4:ord('q'),5:ord('w'),
@@ -98,7 +101,7 @@ def compose(im,game,bar):
 
 def encode(out):
     buf=io.BytesIO()
-    out.save(buf,'JPEG',quality=92 if NATIVE else 84,subsampling=2)
+    out.save(buf,'JPEG',quality=QUALITY,subsampling=2)
     return buf.getvalue()
 
 def jpeg(im,game,bar=True):
@@ -135,7 +138,7 @@ def session(v,p):
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     screen=init(v)
     if exact(p,7)!=b'S\x01C\x10A0\x00': raise ValueError('PAPP')
-    print('P4 connecté',WIDTH,HEIGHT,'delta',DELTA,flush=True)
+    print('P4 connecté',WIDTH,HEIGHT,'delta',DELTA,'JPEG',QUALITY,'0.5.0-test1',flush=True)
     bar=not NATIVE
     toggle=False
     request(v,screen,False)
@@ -145,7 +148,7 @@ def session(v,p):
     previous=None
     start=time.monotonic()
     count=partials=volume=0
-    prep=ack=0.0
+    prep=ack=write=0.0
     held=set()
     keys=fingers=prev=n=0
     try:
@@ -163,6 +166,7 @@ def session(v,p):
                         sent=time.monotonic()
                         prep+=sent-now
                         p.sendall(data)
+                        written=time.monotonic()
                         volume+=len(data)
                         if box==(0,0,WIDTH,HEIGHT):
                             full_at=now
@@ -193,24 +197,25 @@ def session(v,p):
                     continue
                 stamp=time.monotonic()
                 ack+=stamp-sent
+                write+=written-sent
                 count+=1
                 dt=stamp-start
                 if dt>=5:
                     print(f"ACK/s={count/dt:.1f} partiels={partials}/{count} "
                           f"Mbit/s={volume*8/dt/1e6:.2f} prep_ms={1000*prep/count:.1f} "
-                          f"envoi_ACK_ms={1000*ack/count:.1f}",flush=True)
+                          f"sendall_ms={1000*write/count:.1f} reste_ACK_ms={1000*(ack-write)/count:.1f} envoi_ACK_ms={1000*ack/count:.1f}",flush=True)
                     start=stamp
                     count=partials=volume=0
-                    prep=ack=0.0
+                    prep=ack=write=0.0
                 due=last+1/30
                 sent=0
                 continue
             if k==b'G': keys=int.from_bytes(exact(p,4),'little')
             elif k==b'T':
-                count=exact(p,1)[0]
-                if count>5: raise ValueError('Touch count')
-                fingers=touches(exact(p,count*5),bar)
-                if not count: toggle=False
+                contacts=exact(p,1)[0]
+                if contacts>5: raise ValueError('Touch count')
+                fingers=touches(exact(p,contacts*5),bar)
+                if not contacts: toggle=False
                 if fingers & (1<<31) and not toggle:
                     toggle=True
                     bar=not bar
