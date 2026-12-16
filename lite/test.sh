@@ -7,7 +7,9 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 mkdir -p "$dir/roms/nes"
 cp ../nes/Comete.nes "$dir/roms/nes/"
-dpkg-deb -x ../nes/core.deb "$dir"
+curl -fsSL https://deb.debian.org/debian/pool/main/libr/libretro-nestopia/libretro-nestopia_1.53.0+20250119.git5b56b6b-1_amd64.deb -o "$dir/core.deb"
+echo "ce1c9c85bc3c46c8547ece3bb988c53059e72ab3458bbecfaa87474070987fd4  $dir/core.deb" | sha256sum -c -
+dpkg-deb -x "$dir/core.deb" "$dir"
 ln -s usr/lib/x86_64-linux-gnu/libretro/nestopia_libretro.so "$dir/"
 cp preview.c "$dir/"
 sed -e 's@/usr/lib/libretro@.@g' -e 's@fceumm_libretro@nestopia_libretro@g' -e 's|/opt/roms|./roms|g' -e 's|/usr/share/fonts/launcher.ttf|/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf|' -e 's|fonts/dejavu/|fonts/truetype/dejavu/|' "$src/launcher/launcher.c" > "$dir/launcher.c"

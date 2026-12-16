@@ -4,7 +4,7 @@ Lanceur original de [Gil Tal](https://github.com/giltal/RetroArch-PI/tree/32688c
 
 ![Rendu 1024 × 600](preview.png)
 
-Sur Debian 13 amd64 avec gcc, git, file, dpkg, pkg-config, libsdl2-dev, libsdl2-ttf-dev, libsdl2-image-dev, libdrm-dev, libfreetype-dev, zlib1g-dev et fonts-dejavu-core, depuis ce dossier dans le dépôt complet :
+Sur Debian 13 amd64 avec curl, gcc, git, file, dpkg, pkg-config, libsdl2-dev, libsdl2-ttf-dev, libsdl2-image-dev, libdrm-dev, libfreetype-dev, zlib1g-dev et fonts-dejavu-core, depuis ce dossier dans le dépôt complet :
 
 ```sh
 git clone https://github.com/giltal/RetroArch-PI.git gil
