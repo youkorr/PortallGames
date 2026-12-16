@@ -1,0 +1,20 @@
+<domain type="kvm">
+ <name>Portall-Lite</name>
+ <metadata><vmtemplate xmlns="http://unraid" name="Linux" icon="portallgames.png" os="linux"/></metadata>
+ <memory unit="MiB">768</memory><vcpu>2</vcpu>
+ <os>
+  <type arch="x86_64" machine="q35">hvm</type>
+  <kernel>/mnt/user/appdata/portall-lite/lite/out/linux</kernel>
+  <initrd>/mnt/user/appdata/portall-lite/lite/out/initrd.gz</initrd>
+  <cmdline>console=ttyS0 quiet video=Virtual-1:1024x600@60</cmdline>
+ </os>
+ <features><acpi/><apic/></features>
+ <cpu mode="host-passthrough"/>
+ <devices>
+  <serial type="pty"/>
+  <graphics type="vnc" port="5996" autoport="no" listen="127.0.0.1"/>
+  <video><model type="virtio" heads="1" primary="yes"/></video>
+  <input type="keyboard" bus="ps2"/>
+  <memballoon model="none"/>
+ </devices>
+</domain>

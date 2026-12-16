@@ -29,4 +29,28 @@ qemu-system-x86_64 -accel tcg -m 768 -nic none -vga none -device virtio-vga \
   -append 'console=ttyS0 quiet video=Virtual-1:1024x600@60' -no-reboot
 ```
 
-Utiliser Bas, Entrée puis Échap pour consulter la liste Nintendo et revenir. Le test s’arrête à la sélection du jeu. RetroArch est absent. Aucun disque persistant ni réseau. Cette image de développement utilise DRM/KMS avec rendu CPU. Le journal qemu.log mesure uniquement l’initialisation du lanceur. Le portage Buildroot, VirGL et les essais sur P4 restent à faire.
+## Jouer à Comète
+
+![Comète via la passerelle](playing.png)
+
+La VM lance RetroArch 1.20 et Nestopia depuis le menu de Gil. Le module console.c utilise les tampons DRM de Gil avec SDL2 logiciel et le clavier PS/2 virtuel. Pas de VirGL, ni audio, ni sauvegardes persistantes. Les messages ALSA et MIDI dans qemu.log correspondent à cette limitation. Utiliser uniquement la ROM fournie. Le prototype fonctionne en mémoire et exécute les programmes en root dans la VM sans réseau ni disque.
+
+Test QEMU avec le P4 simulé sur Linux, depuis lite dans le dépôt complet, avec Pillow installé. Ajouter aux options QEMU ci-dessus les paramètres suivants.
+
+```
+-machine q35 -smp 2 -name guest=Portall-Lite -vnc 127.0.0.1:96
+```
+
+Dès que le menu apparaît, lancer `python3 check.py` depuis un dossier temporaire avec le chemin absolu du script pour enregistrer les quatre captures dans ce dossier. Le test vérifie les déplacements gauche et droite et le retour. Le VNC local sans mot de passe est réservé aux hôtes de confiance.
+
+## Essai Unraid sur installation existante Waveshare
+
+Décompresser l’archive Lite dans /mnt/user/appdata/portall-lite puis se placer dans lite. Le script suppose que le conteneur portall-games-batocera existe avec son image et la variable PANEL. Prévoir plusieurs Go disponibles pour Docker et Internet pour construire localement. Le script Unraid reste à tester sur matériel.
+
+1. Lancer `bash unraid.sh build`. La construction ne change aucune VM.
+2. Arrêter la passerelle Batocera avec `docker stop portall-games-batocera`. La VM Batocera peut rester active si la mémoire disponible suffit.
+3. Ouvrir PortallGames sur le Waveshare et lancer `bash unraid.sh start`. La VM temporaire utilise le port local 5996. Voir `docker logs --tail 10 portall-games-lite`.
+4. En mode MENU, appuyer sur Bas puis A pour Nintendo puis A pour Comète. Jouer avec gauche et droite, B quitte le jeu. Si la barre indique JEU, utiliser Y pour revenir au mode MENU.
+5. Pour terminer, quitter le jeu puis lancer `bash unraid.sh stop`. Cette commande coupe la VM temporaire identifiée par son UUID et perd son contenu en mémoire. Si Batocera tourne toujours, lancer `docker start portall-games-batocera`. Sinon redémarrer sa VM avant sa passerelle.
+
+Le test ne modifie ni le XML ni le disque de Batocera. Il n’installe aucun démarrage automatique.

@@ -1,21 +1,105 @@
 === RetroOPI Launcher ===
 Screen: 1024x600 wanted
-STARTUP: sdl                   22 ms
+STARTUP: sdl                   23 ms
 DRM: using /dev/dri/card0
 DRM: connector Virtual-1 (monitor index 1)
 DRM: mode 1024x600@60 @ CRTC 36
 DRM: initialized, double-buffered 1024x600 XRGB8888, rotation 0
-STARTUP: drm                   36 ms
+STARTUP: drm                   35 ms
 WARNING: RGA2 not available, using CPU rendering
 GFX: fonts loaded, SDL2_image ready
-STARTUP: gfx                   29 ms
+STARTUP: gfx                   26 ms
 INPUT: found gamepad 'AT Translated Set 2 keyboard' at /dev/input/event0
 TOUCH: no touchscreen found (search uses gamepad only)
-STARTUP: input                 15 ms
-STARTUP: favorites+recents      1 ms
+STARTUP: input                 59 ms
+STARTUP: favorites+recents      2 ms
 MENU: found 1 systems
-STARTUP: systems scan           5 ms
-STARTUP: state+draw            69 ms
-STARTUP: ready in 179 ms
+STARTUP: systems scan          23 ms
+STARTUP: state+draw           111 ms
+STARTUP: ready in 284 ms
 MENU: found 1 ROMs in Nintendo (1)
-MENU: found 1 systems
+LAUNCH: /usr/bin/retroarch -L /usr/lib/libretro/nestopia_libretro.so /opt/roms/nes/Comete.nes (slot=-1)
+[WARN] [GameMode]: GameMode cannot be enabled on this system ("dlopen failed - libgamemode.so: cannot open shared object file: No such file or directory.") https://github.com/FeralInteractive/gamemode needs to be installed.
+[WARN] [Config]: GameMode unsupported - disabling..
+[INFO] RetroArch 1.20.0 (Git b2ceb50)
+[INFO] === Build =======================================
+[INFO] CPU Model Name: QEMU Virtual CPU version 2.5+
+[INFO] Capabilities: MMX MMXEXT SSE SSE2 SSE3 
+[INFO] Version: 1.20.0
+[INFO] Git: b2ceb50
+[INFO] Built: Feb 21 2025
+[INFO] =================================================
+[INFO] [Input]: Found input driver: "sdl2".
+[INFO] [Core]: Loading dynamic libretro core from: "/usr/lib/libretro/nestopia_libretro.so"
+[INFO] [Config]: Loading config: "/retroarch.cfg".
+[INFO] [Config]: Appending config: "/tmp/ra_launch.cfg".
+[INFO] [Overrides]: Redirecting save file to "/root/.config/retroarch/saves/Nestopia/Comete.srm".
+[INFO] [Overrides]: Redirecting save state to "/root/.config/retroarch/states/Nestopia/Comete.state".
+[INFO] [Environ]: GET_CORE_OPTIONS_VERSION.
+[INFO] [Environ]: GET_LANGUAGE: "0".
+[INFO] [Environ]: RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL.
+[INFO] [Environ]: SET_CONTROLLER_INFO.
+[INFO] [Environ]: GET_LOG_INTERFACE.
+[INFO] [Environ]: GET_MESSAGE_INTERFACE_VERSION.
+[INFO] [Environ]: PERFORMANCE_LEVEL: 6.
+[INFO] [Content]: Loading content file: "/opt/roms/nes/Comete.nes".
+[INFO] [Environ]: SET_INPUT_DESCRIPTORS:
+[INFO] [Environ]: SYSTEM_DIRECTORY: "/root/.config/retroarch/system".
+[libretro INFO] Custom palette path: /root/.config/retroarch/system/custom.pal
+[libretro INFO] custom.pal not found in system directory.
+[libretro INFO] NstDatabase.xml path: /root/.config/retroarch/system/NstDatabase.xml
+[libretro INFO] Using baked in XML database
+[INFO] [Environ]: SET_PIXEL_FORMAT: XRGB8888.
+[INFO] [Environ]: SAVE_DIRECTORY: "/root/.config/retroarch/saves/Nestopia".
+[INFO] [Environ]: SET_GEOMETRY: 256x224, Aspect: 1.306.
+[INFO] [Environ]: SET_GEOMETRY.
+[libretro INFO] [Nestopia]: Machine is NTSC.
+[INFO] [SRAM]: Skipping SRAM load.
+[INFO] [Core]: Version of libretro API: 1, Compiled against API: 1
+[INFO] [Core]: Geometry: 256x224, Aspect: 1.306, FPS: 60.00, Sample rate: 48000.00 Hz.
+[INFO] [Video]: Set video size to: 1024x600.
+[INFO] [SDL2]: Available renderers (change with $SDL_RENDER_DRIVER):
+[INFO] 	opengl
+[INFO] 	opengles2
+[INFO] 	software
+[INFO] [SDL2]: Available displays:
+[INFO] 	Display #0 mode: 1024x768@60hz.
+DRM: using /dev/dri/card0
+DRM: connector Virtual-1 (monitor index 1)
+DRM: mode 1024x600@60 @ CRTC 36
+DRM: initialized, double-buffered 1024x600 XRGB8888, rotation 0
+[INFO] [Video]: Graphics driver did not initialize an input driver. Attempting to pick a suitable driver.
+[INFO] [Joypad]: Found joypad driver: "udev".
+[INFO] [Video]: Found display server: "null".
+[INFO] [Audio]: Set audio input rate to: 48000.00 Hz.
+[INFO] [ALSA] Using ALSA version 1.2.14
+[INFO] [Microphone]: Initialized microphone driver.
+ALSA lib conf.c:4580:(snd_config_update_r) Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib conf.c:4580:(snd_config_update_r) Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib seq.c:1011:(snd_seq_open_noupdate) Unknown SEQ default
+[ERROR] [MIDI]: snd_seq_open failed with error -2.
+[ERROR] [MIDI]: Initialization failed.
+[INFO] [Playlist]: Loading history file: "/content_history.lpl".
+[INFO] [Playlist]: Loading history file: "/content_music_history.lpl".
+[INFO] [Playlist]: Loading history file: "/content_video_history.lpl".
+[INFO] [Playlist]: Loading history file: "/content_image_history.lpl".
+[INFO] [Playlist]: Loading favorites file: "/content_favorites.lpl".
+[ERROR] failed_to_start_audio_driver
+[INFO] [Playlist]: Written to playlist file: "/content_history.lpl".
+[ERROR] failed_to_start_audio_driver
+[INFO] [Core]: Content ran for a total of: 00 hours, 00 minutes, 03 seconds.
+[INFO] [Core]: Unloading game..
+[INFO] [Core]: Unloading core..
+[INFO] [Core]: Unloading core symbols..
+[INFO] [Core]: Saved core options file to "/root/.config/retroarch/config/Nestopia/Nestopia.opt".
+[INFO] [Playlist]: Written to playlist file: "/content_music_history.lpl".
+[INFO] [Playlist]: Written to playlist file: "/content_video_history.lpl".
+[INFO] [Playlist]: Written to playlist file: "/content_image_history.lpl".
+LAUNCH: RetroArch exited with status 0
+DRM: using /dev/dri/card0
+DRM: connector Virtual-1 (monitor index 1)
+DRM: mode 1024x600@60 @ CRTC 36
+DRM: initialized, double-buffered 1024x600 XRGB8888, rotation 0
+GFX: fonts loaded, SDL2_image ready
+INPUT: found gamepad 'AT Translated Set 2 keyboard' at /dev/input/event0
+TOUCH: no touchscreen found (search uses gamepad only)
