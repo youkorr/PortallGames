@@ -1,0 +1,21 @@
+=== RetroOPI Launcher ===
+Screen: 1024x600 wanted
+STARTUP: sdl                   22 ms
+DRM: using /dev/dri/card0
+DRM: connector Virtual-1 (monitor index 1)
+DRM: mode 1024x600@60 @ CRTC 36
+DRM: initialized, double-buffered 1024x600 XRGB8888, rotation 0
+STARTUP: drm                   36 ms
+WARNING: RGA2 not available, using CPU rendering
+GFX: fonts loaded, SDL2_image ready
+STARTUP: gfx                   29 ms
+INPUT: found gamepad 'AT Translated Set 2 keyboard' at /dev/input/event0
+TOUCH: no touchscreen found (search uses gamepad only)
+STARTUP: input                 15 ms
+STARTUP: favorites+recents      1 ms
+MENU: found 1 systems
+STARTUP: systems scan           5 ms
+STARTUP: state+draw            69 ms
+STARTUP: ready in 179 ms
+MENU: found 1 ROMs in Nintendo (1)
+MENU: found 1 systems
