@@ -1,0 +1,3 @@
+260fb8e4ea70045966dc0c3aa104bafde5dcc3b45864541ac95f517c3f416a03  PortallGames-SD.zip
+fdbacd77a462c1a20552400ef8ad4cd4063ff994c14f731ff71adad3d7b11241  PortallGames-Sources.zip
+4881ce9ea8129c88403581bd14fbf1ea100ad9a73ed3731312701d6cb65e748a  PortallGames-Server.tar.gz
