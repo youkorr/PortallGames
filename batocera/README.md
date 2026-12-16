@@ -45,3 +45,13 @@ Pour arrêter, quitter Batocera proprement depuis son menu, puis exécuter `dock
 ## Limites des essais
 
 Client compilé avec le SDK de Gil. Pont testé avec QEMU (affichage BIOS et écho clavier) et P4 simulé. Démarrage de Batocera 44 et fonctionnement sur Tower, Tab5 et Waveshare à vérifier. Vidéo virtuelle 2D et rendu logiciel, 640×360 avec barre tactile, plafond 30 images/s. Les performances 3D et les raccourcis varient selon le système invité. Pas de promesse de compatibilité de tous les émulateurs.
+
+### Waveshare 1024 × 600 sur installation existante
+
+Depuis le dossier contenant bridge.py et waveshare.sh sur Unraid, lancer
+`bash waveshare.sh`. Le script conserve le conteneur précédent arrêté et
+monte le fichier bridge.py en lecture seule. Garder ce dossier en place.
+Toucher le coin supérieur droit pour afficher ou masquer les boutons.
+Les proportions restent intactes. Le débit dépend du réseau et du décodeur.
+Retour au conteneur précédent avec `bash waveshare.sh retour`.
+Ne pas lancer install.sh pour cette mise à jour.

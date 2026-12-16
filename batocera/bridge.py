@@ -3,7 +3,8 @@ import io, ipaddress, os, select, socket, struct, time
 from PIL import Image, ImageDraw
 from server import exact, packet
 
-WIDTH,HEIGHT=640,360
+NATIVE=os.getenv('PANEL_MODE')=='waveshare'
+WIDTH,HEIGHT=(1024,600) if NATIVE else (640,360)
 ARROWS={16:0xff52,17:0xff54,18:0xff51,19:0xff53}
 MENU={**ARROWS,0:0xff0d,1:0xff1b,2:ord('x'),8:0xffbf,9:0xffbe}
 GAME={**ARROWS,0:ord('x'),1:ord('z'),2:ord('s'),4:ord('q'),5:ord('w'),
@@ -57,10 +58,19 @@ def update(s,im):
         else: raise ValueError('Rectangle RFB')
     return im,resized
 
-def touches(data):
+def touches(data,bar=True):
     bits=0
     for _,x,y in struct.iter_unpack('<BHH',data):
         if x>=WIDTH or y>=HEIGHT: continue
+        if NATIVE and x>=WIDTH-80 and y<64:
+            bits|=1<<31
+            continue
+        if NATIVE:
+            x=x*640//WIDTH
+            if bar and y>=536:
+                bits|=1<<BAR[x//64][0]
+                continue
+            y=y*318//(536 if bar else HEIGHT)
         if y>=318: key=BAR[x//64][0]
         elif x<220:
             dx,dy=x-110,y-159
@@ -69,18 +79,22 @@ def touches(data):
         bits|=1<<key
     return bits
 
-def jpeg(im,game):
+def jpeg(im,game,bar=True):
     out=Image.new('RGB',(WIDTH,HEIGHT),'#081426')
-    factor=min(WIDTH/im.width,318/im.height)
+    area=(536 if bar else HEIGHT) if NATIVE else 318
+    factor=min(WIDTH/im.width,area/im.height)
     w,h=max(1,int(im.width*factor)),max(1,int(im.height*factor))
-    out.paste(im.resize((w,h),Image.Resampling.BILINEAR),((WIDTH-w)//2,(318-h)//2))
-    draw=ImageDraw.Draw(out)
-    for i,(_,label) in enumerate(BAR):
-        x=i*64
-        draw.rounded_rectangle((x+1,320,x+62,358),5,fill=('#007969' if game else '#1959a3') if i==9 else '#183452')
-        draw.text((x+32,339),('JEU' if game else 'MENU') if i==9 else label,anchor='mm',fill='white')
+    out.paste(im.resize((w,h),Image.Resampling.LANCZOS if NATIVE else Image.Resampling.BILINEAR),
+              ((WIDTH-w)//2,(area-h)//2))
+    if bar:
+        draw=ImageDraw.Draw(out)
+        for i,(_,label) in enumerate(BAR):
+            x=i*WIDTH//10
+            right=(i+1)*WIDTH//10
+            draw.rounded_rectangle((x+1,area+2,right-2,HEIGHT-2),5,fill=('#007969' if game else '#1959a3') if i==9 else '#183452')
+            draw.text(((x+right)//2,(area+HEIGHT)//2),('JEU' if game else 'MENU') if i==9 else label,anchor='mm',fill='white',font_size=18 if NATIVE else 10)
     buf=io.BytesIO()
-    out.save(buf,'JPEG',quality=84,subsampling=2)
+    out.save(buf,'JPEG',quality=92 if NATIVE else 84,subsampling=2)
     return buf.getvalue()
 
 def session(v,p):
@@ -89,7 +103,9 @@ def session(v,p):
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     screen=init(v)
     if exact(p,7)!=b'S\x01C\x10A0\x00': raise ValueError('PAPP')
-    print('P4 connecté',flush=True)
+    print('P4 connecté',WIDTH,HEIGHT,flush=True)
+    bar=not NATIVE
+    toggle=False
     request(v,screen,False)
     pending=True
     game=dirty=False
@@ -102,7 +118,7 @@ def session(v,p):
             if sent and now-sent>6: raise TimeoutError('ACK P4')
             if not sent and now>=due:
                 if dirty or now-last>=2:
-                    p.sendall(packet(3,WIDTH,HEIGHT,jpeg(screen,game),n))
+                    p.sendall(packet(3,WIDTH,HEIGHT,jpeg(screen,game,bar),n))
                     n+=1
                     sent=last=now
                     dirty=False
@@ -128,7 +144,13 @@ def session(v,p):
             elif k==b'T':
                 count=exact(p,1)[0]
                 if count>5: raise ValueError('Touch count')
-                fingers=touches(exact(p,count*5))
+                fingers=touches(exact(p,count*5),bar)
+                if not count: toggle=False
+                if fingers & (1<<31) and not toggle:
+                    toggle=True
+                    bar=not bar
+                    dirty=True
+                if toggle: fingers=0
             else: raise ValueError('P4 input')
             mask=keys|fingers
             if mask&8 and not prev&8:
