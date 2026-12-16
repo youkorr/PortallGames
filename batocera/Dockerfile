@@ -4,3 +4,4 @@ COPY bridge.py /app/bridge.py
 RUN chmod 444 /app/bridge.py
 USER 65534:65534
 ENTRYPOINT ["python","-Bu","/app/bridge.py"]
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/youkorr/PortallGames/v0.3.0/client/icon.png"

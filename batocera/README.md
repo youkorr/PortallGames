@@ -1,21 +1,25 @@
-# PortallGames 0.3.0 · Batocera sur Unraid
+# PortallGames 0.3.1 · Batocera sur Unraid
 
-![PortallGames](../client/icon.png)
+![PortallGames](portallgames.png)
 
 Prototype de console distante pour P4Launcher. La VM exécute Batocera et son interface EmulationStation. La passerelle Docker lit le framebuffer QEMU local, envoie des JPEG au P4, puis traduit la manette et le tactile en touches clavier. Une carte à la fois. Aucun serveur supplémentaire dans Batocera.
 
-## Installation sur la configuration Tower
+## VM déjà installée en 0.3.0
+
+Pour ajouter uniquement le logo à la VM, exécuter les quatre premières lignes du bloc ci-dessous puis remplacer la dernière par `bash batocera/icon.sh`. Le script conserve les métadonnées vmtemplate existantes. Actualiser Unraid. Le conteneur existant reste inchangé. Le label Docker s’applique aux nouveaux conteneurs. Le PAPP 0.3.0 reste identique.
+
+## Nouvelle installation Unraid
 
 1. Sauvegarder l’ancien dossier SD apps/PortallGames puis copier le dossier apps du [ZIP SD](https://raw.githubusercontent.com/youkorr/PortallGames/v0.3.0/downloads/PortallGames-SD-0.3.0.zip). Remplacer aussi icon.png. Relancer le Launcher pour rafraîchir l’icône. Ouvrir PortallGames et vérifier son IP.
-2. Prévoir KVM, br0, 3 Gio de mémoire disponible, 25 Gio de stockage libre et l’image locale portall-games:0.1.0. Lire [install.sh](install.sh) et [vm.xml](vm.xml). Le script est destiné à Unraid x86-64 et se lance en administrateur. Il utilise un disque fichier neuf dans /mnt/user/domains/Portall-Batocera, sans modifier les disques physiques. Aucun passthrough GPU. Aucun démarrage automatique. Ajuster l’adresse du P4 dans la dernière ligne.
+2. Prévoir KVM, br0, 3 Gio de mémoire disponible, 25 Gio de stockage libre et une connexion Internet. L’installation récupère et vérifie l’image de base 0.1.0 si elle manque. Le logo est installé automatiquement pour la VM et référencé par le conteneur Docker. Lire [install.sh](install.sh) et [vm.xml](vm.xml). Le script est destiné à Unraid x86-64 et se lance en administrateur. Il utilise un disque fichier neuf dans /mnt/user/domains/Portall-Batocera, sans modifier les disques physiques. Aucun passthrough GPU. Aucun démarrage automatique. Ajuster l’adresse du P4 dans la dernière ligne.
 3. Depuis le terminal Unraid exécuter le bloc suivant.
 
 ```bash
-mkdir -p /mnt/user/appdata/portall-games/v030 &&
-cd /mnt/user/appdata/portall-games/v030 &&
-curl -fL https://raw.githubusercontent.com/youkorr/PortallGames/v0.3.0/downloads/Batocera-Bridge.tar.gz -o bridge.tgz &&
+mkdir -p /mnt/user/appdata/portall-games/v031 &&
+cd /mnt/user/appdata/portall-games/v031 &&
+curl -fL https://raw.githubusercontent.com/youkorr/PortallGames/v0.3.1/downloads/Batocera-Bridge.tar.gz -o bridge.tgz &&
 tar xzf bridge.tgz &&
-bash batocera/install.sh 192.168.1.18
+bash batocera/install.sh 192.168.1.123
 ```
 
 Le téléchargement officiel Batocera 44 est volumineux. [Source](https://batocera.org/download) et [contrôle MD5 du miroir](https://mirrors.o2switch.fr/batocera/x86_64/stable/last/batocera-x86_64-44-20261116.img.gz.md5). MD5 sert à détecter une corruption. Le script ne remplace jamais une VM existante. Il arrête uniquement les anciens conteneurs de jeux connus après le démarrage de la VM. Attendre la fin du premier démarrage et le redimensionnement automatique. Un redémarrage de la VM peut être nécessaire. Pas de ROM utilisateur importée automatiquement.

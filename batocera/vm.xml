@@ -1,5 +1,6 @@
 <domain type='kvm'>
   <name>Portall-Batocera</name>
+  <metadata><vmtemplate xmlns="http://unraid" name="Linux" icon="portallgames.png" os="linux"/></metadata>
   <memory unit='MiB'>2048</memory>
   <vcpu>2</vcpu>
   <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>

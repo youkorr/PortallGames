@@ -1,3 +1,7 @@
+# PortallGames 0.3.1 · Unraid
+
+[Installation pour les testeurs et mise à jour de l’icône VM](batocera/README.md) · Client ESP32-P4 inchangé (0.3.0).
+
 # PortallGames 0.3.0 — VM Batocera
 
 ![Icône avec manette](client/icon.png)
