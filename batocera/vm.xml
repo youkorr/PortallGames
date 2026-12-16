@@ -1,0 +1,22 @@
+<domain type='kvm'>
+  <name>Portall-Batocera</name>
+  <memory unit='MiB'>2048</memory>
+  <vcpu>2</vcpu>
+  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>
+  <features><acpi/><apic/></features>
+  <cpu mode='host-passthrough'/>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='raw' cache='writeback'/>
+      <source file='/mnt/user/domains/Portall-Batocera/batocera.img'/>
+      <target dev='sda' bus='sata'/>
+    </disk>
+    <interface type='bridge'><source bridge='br0'/><model type='virtio'/></interface>
+    <graphics type='vnc' port='5998' autoport='no' listen='127.0.0.1'>
+      <listen type='address' address='127.0.0.1'/>
+    </graphics>
+    <video><model type='virtio' heads='1' primary='yes'/></video>
+    <input type='keyboard' bus='ps2'/>
+    <memballoon model='none'/>
+  </devices>
+</domain>

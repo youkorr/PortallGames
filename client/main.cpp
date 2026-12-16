@@ -21,7 +21,7 @@
 #include <string.h>
 
 #include "glyphs.h"
-#include "probe.h"
+
 
 extern "C" {
 __attribute__((section(".papp_manifest"),
@@ -174,7 +174,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   ipv4_text(net, ip, sizeof ip);
   int y = H / 6;
   centred(y + 40, "PortallGames", true, INK);
-  centred(y + 90, "Waiting for Portall Games Server", false,
+  centred(y + 90, "Batocera  /  Waiting for Unraid", false,
           FAINT);
   snprintf(line, sizeof line, "host: %s    port: %u", ip, PORT);
   centred(y + 150, line, true, ACCENT);
@@ -183,20 +183,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
            W, H);
   centred(y + 200, line, false, FAINT);
   centred(y + 228, status, false, INK);
-  auto usb = papp_usbh();
-  papp_usb_info_t devices[8]{};
-  int count = usb ? usb->list(devices,8) : -1;
-  snprintf(line,sizeof line,"USB: %d devices (-1 = unavailable)",count);
-  for(int i=0;i<count && i<8;i++){
-    auto &d=devices[i];
-    snprintf(line,sizeof line,"USB %04X:%04X  class %02X",d.vid,d.pid,d.dev_class);
-    if(d.dev_class==0xe0){
-      int v=probe(usb,d.addr);
-      snprintf(line,sizeof line,"USB %04X:%04X  HCI %s %d",d.vid,d.pid,v>=0?"OK":"ERR",v);
-      break;
-    }
-  }
-  centred(y+254,line,false,ACCENT);
+  centred(y+254,"Bluetooth: Launcher  /  Y: Menu - Game",false,ACCENT);
   button_w = W / 3 < 260 ? 260 : W / 3;
   button_h = 64;
   button_x = (W - button_w) / 2;
@@ -252,7 +239,7 @@ static struct {
   uint32_t bytes;  // 32 bits: the reader adds to it, and RV32 has no 64-bit atomics
   uint32_t decodes, decoded_px, presents, dropped;
 } stat;
-static bool show_stats = true;
+static bool show_stats = false;
 static char stats_line[160];
 static int64_t stats_since;
 
@@ -533,7 +520,13 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     unsigned keys=plugged ? pad.buttons : 0;
     if(papp_input_key_down(80)||pad.lx < -10000) keys|=PAPP_BTN_LEFT;
     if(papp_input_key_down(79)||pad.lx > 10000) keys|=PAPP_BTN_RIGHT;
-    if(papp_input_key_down(44)) keys|=PAPP_BTN_A;
+    if(papp_input_key_down(82)||pad.ly < -10000) keys|=PAPP_BTN_UP;
+    if(papp_input_key_down(81)||pad.ly > 10000) keys|=PAPP_BTN_DOWN;
+    if(papp_input_key_down(44)||papp_input_key_down(40)) keys|=PAPP_BTN_A;
+    if(papp_input_key_down(41)) keys|=PAPP_BTN_B;
+    if(papp_input_key_down(28)) keys|=PAPP_BTN_Y;
+    if(papp_input_key_down(43)) keys|=PAPP_BTN_SELECT;
+    if(papp_input_key_down(58)) keys|=PAPP_BTN_START;
     if(keys!=previous){
       uint8_t m[]={'G',(uint8_t)keys,(uint8_t)(keys>>8),(uint8_t)(keys>>16),(uint8_t)(keys>>24)};
       if(!send_all(net,s,m,sizeof m)) failed=true;
