@@ -1,0 +1,24 @@
+<domain type='kvm'>
+  <name>Portall-RetroArch</name>
+  <metadata><vmtemplate xmlns="http://unraid" name="Linux" icon="portallgames.png" os="linux"/></metadata>
+  <memory unit='MiB'>2048</memory>
+  <vcpu>2</vcpu>
+  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>
+  <features><acpi/><apic/></features>
+  <cpu mode='host-passthrough'/>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='raw' cache='writeback'/>
+      <source file='/mnt/user/domains/Portall-RetroArch/lakka.img'/>
+      <target dev='sda' bus='sata'/>
+    </disk>
+    <interface type='bridge'><source bridge='br0'/><model type="e1000e"/></interface>
+    <graphics type='vnc' port='5996' autoport='no' listen='127.0.0.1'>
+      <listen type='address' address='127.0.0.1'/>
+    </graphics>
+    <graphics type="egl-headless"><gl rendernode="/dev/dri/renderD128"/></graphics>
+    <video><model type="virtio" heads="1" primary="yes"><acceleration accel3d="yes"/><resolution x="1024" y="600"/></model></video>
+    <input type='keyboard' bus='ps2'/>
+    <memballoon model='none'/>
+  </devices>
+</domain>

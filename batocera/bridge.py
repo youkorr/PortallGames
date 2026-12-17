@@ -9,6 +9,7 @@ DELTA=NATIVE and os.getenv("PG_DELTA")=="1"
 QUALITY=int(os.getenv("PG_QUALITY","92" if NATIVE else "84"))
 if not 60<=QUALITY<=95:
     raise ValueError("PG_QUALITY: 60..95")
+LAKKA=os.getenv("PG_LAKKA")=="1"
 PAD=os.getenv("PG_PAD")=="1"
 ARROWS={16:0xff52,17:0xff54,18:0xff51,19:0xff53}
 MENU={**ARROWS,0:0xff0d,1:0xff1b,2:ord('x'),8:0xffbf,9:0xffbe}
@@ -38,7 +39,7 @@ def init(s):
     w,h,n=number(s,'HH16xI')
     if n>4096: raise ValueError('Nom VNC')
     name=exact(s,n)
-    if b'portall-batocera' not in name.lower(): raise ValueError('Mauvaise VM '+repr(name))
+    if (b'portall-retroarch' if LAKKA else b'portall-batocera') not in name.lower(): raise ValueError('Mauvaise VM '+repr(name))
     print(name,w,h,flush=True)
     s.sendall(struct.pack('>B3xBBBBHHHBBB3x',0,32,24,0,1,255,255,255,16,8,0))
     s.sendall(struct.pack('>BxHii',2,2,0,-223))
@@ -263,7 +264,7 @@ if __name__=='__main__':
     if not ip.is_private or ip.is_loopback or ip.is_unspecified: raise SystemExit('Adresse LAN requise')
     while True:
         try:
-            with socket.create_connection(('127.0.0.1',5998),3) as v, socket.create_connection((str(ip),5011 if PAD else 5010),3) as p:
+            with socket.create_connection(('127.0.0.1',5996 if LAKKA else 5998),3) as v, socket.create_connection((str(ip),5011 if PAD else 5010),3) as p:
                 session(v,p)
         except (EOFError,OSError,ValueError) as err:
             print('Reconnexion',repr(err),flush=True)
