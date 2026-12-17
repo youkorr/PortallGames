@@ -221,7 +221,8 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
 #ifdef PG_PAD
 #ifdef PG_AUTO
   snprintf(line,sizeof line,"PortallAuto   ID %s",panel_id);
-  centred(y+40,line,true,INK);
+  if(H<440) y=0;
+  centred(y+40,line,W>=720,INK);
 #else
   centred(y+40,"PortallPad 0.6.1",true,INK);
 #endif
@@ -236,8 +237,14 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   centred(y+142,line,false,ACCENT);
   snprintf(line,sizeof line,"L  %d  %d      R  %d  %d",pad.lx,pad.ly,pad.rx,pad.ry);
   centred(y+178,line,false,INK);
+#ifdef PG_AUTO
+  snprintf(line,sizeof line,"%s:%u   LCD %ux%u",ip,(unsigned)PORT,
+           (unsigned)disp.width,(unsigned)disp.height);
+  (void)status;
+#else
   snprintf(line,sizeof line,"%s   /   %s:%u",status,ip,(unsigned)PORT);
-  centred(y+238,line,false,FAINT);
+#endif
+  centred(y+(H<440?209:238),line,false,FAINT);
 #else
   centred(y + 40, "PortallGames", true, INK);
   centred(y + 90, "Batocera  /  Waiting for Unraid", false,
@@ -490,7 +497,13 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   net->set_opt(s, PAPP_SO_NODELAY, 1);
   net->set_opt(s, PAPP_SO_KEEPALIVE, 10);
   // What a Portall panel says first: awake, 16-bit colour, sound at 48 kHz.
+#ifdef PG_AUTO
+  // Logical landscape resolution reported by the installed launcher.
+  const uint8_t hello[] = {'P','G','2', uint8_t(disp.width), uint8_t(disp.width >> 8),
+                           uint8_t(disp.height), uint8_t(disp.height >> 8)};
+#else
   const uint8_t hello[] = {'S', 1, 'C', 16, 'A', 48, 0};
+#endif
   if (!send_all(net, s, hello, sizeof hello))
     return false;
   last_touch_len = 0;

@@ -3,7 +3,7 @@ import io, ipaddress, os, select, socket, struct, time
 from PIL import Image, ImageDraw, ImageChops
 from server import exact, packet
 
-NATIVE=os.getenv('PANEL_MODE')=='waveshare'
+NATIVE=os.getenv('PANEL_MODE') in ('waveshare','legacy-native')
 WIDTH,HEIGHT=(1024,600) if NATIVE else (640,360)
 DELTA=NATIVE and os.getenv("PG_DELTA")=="1"
 QUALITY=int(os.getenv("PG_QUALITY","92" if NATIVE else "84"))
@@ -69,6 +69,26 @@ def update(s,im):
         else: raise ValueError('Rectangle RFB')
     return im,resized
 
+# A bridge process serves one panel at a time. Reset on every TCP connection.
+LEGACY = (NATIVE, WIDTH, HEIGHT, DELTA)
+def negotiate(hello):
+    global NATIVE, WIDTH, HEIGHT, DELTA
+    if hello == bytes([83,1,67,16,65,48,0]):
+        NATIVE, WIDTH, HEIGHT, DELTA = LEGACY
+        return 'legacy'
+    if len(hello)!=7 or hello[:3]!=b'PG2':
+        raise ValueError('Signature PortallAuto inconnue')
+    w,h=struct.unpack_from('<HH',hello,3)
+    if not (320<=w<=1920 and 240<=h<=1080 and w*h<=2073600):
+        raise ValueError(f'Résolution launcher hors limites {w}x{h}')
+    NATIVE, WIDTH, HEIGHT, DELTA = True,w,h,os.getenv('PG_DELTA')=='1'
+    return 'launcher'
+
+def video_height(bar):
+    if not NATIVE:
+        return 318
+    return HEIGHT-min(64,HEIGHT//6) if bar else HEIGHT
+
 def touches(data,bar=True):
     bits=0
     for _,x,y in struct.iter_unpack('<BHH',data):
@@ -78,10 +98,10 @@ def touches(data,bar=True):
             continue
         if NATIVE:
             x=x*640//WIDTH
-            if bar and y>=536:
+            if bar and y>=video_height(bar):
                 bits|=1<<BAR[x//64][0]
                 continue
-            y=y*318//(536 if bar else HEIGHT)
+            y=y*318//video_height(bar)
         if y>=318: key=BAR[x//64][0]
         elif x<220:
             dx,dy=x-110,y-159
@@ -92,7 +112,7 @@ def touches(data,bar=True):
 
 def compose(im,game,bar):
     out=Image.new('RGB',(WIDTH,HEIGHT),'#081426')
-    area=(536 if bar else HEIGHT) if NATIVE else 318
+    area=video_height(bar)
     factor=min(WIDTH/im.width,area/im.height)
     w,h=max(1,int(im.width*factor)),max(1,int(im.height*factor))
     out.paste(im.resize((w,h),Image.Resampling.LANCZOS if NATIVE else Image.Resampling.BILINEAR),
@@ -103,12 +123,17 @@ def compose(im,game,bar):
             x=i*WIDTH//10
             right=(i+1)*WIDTH//10
             draw.rounded_rectangle((x+1,area+2,right-2,HEIGHT-2),5,fill=('#007969' if game else '#1959a3') if i==9 else '#183452')
-            draw.text(((x+right)//2,(area+HEIGHT)//2),('JEU' if game else 'MENU') if i==9 and not PAD else label,anchor='mm',fill='white',font_size=18 if NATIVE else 10)
+            draw.text(((x+right)//2,(area+HEIGHT)//2),('JEU' if game else 'MENU') if i==9 and not PAD else label,anchor='mm',fill='white',font_size=min(18,max(9,WIDTH//50)) if NATIVE else 10)
     return out
 
 def encode(out):
     buf=io.BytesIO()
     out.save(buf,'JPEG',quality=QUALITY,subsampling=2)
+    if buf.tell() > 1<<20:
+        buf=io.BytesIO()
+        out.save(buf,'JPEG',quality=45,subsampling=2)
+        if buf.tell() > 1<<20:
+            raise ValueError('JPEG > 1 MiB')
     return buf.getvalue()
 
 def jpeg(im,game,bar=True):
@@ -144,8 +169,9 @@ def session(v,p,channel=None):
         sock.settimeout(5)
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     screen=init(v)
-    if exact(p,7)!=b'S\x01C\x10A0\x00': raise ValueError('PAPP')
-    print('P4 connecté',WIDTH,HEIGHT,'delta',DELTA,'JPEG',QUALITY,'0.6.0-pad' if PAD else '0.5.0-test1',flush=True)
+    source=negotiate(exact(p,7))
+    print(f'P4 connecté {WIDTH}x{HEIGHT} ({source}) VM {screen.width}x{screen.height}',
+          'delta',DELTA,'JPEG',QUALITY,'PAD' if PAD else 'classic',flush=True)
     diag=None
     axes=bytes(12)
     bar=not NATIVE
