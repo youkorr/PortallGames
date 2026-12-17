@@ -4,7 +4,7 @@
 
 # PortallGames 0.3.0 — VM Batocera
 
-![Icône avec manette](client/icon.png)
+![Icône PortallGames](client/icon.png)
 
 [Guide Unraid](batocera/README.md) · [PAPP 0.3.0](downloads/PortallGames-SD-0.3.0.zip) · [Passerelle](downloads/Batocera-Bridge.tar.gz)
 

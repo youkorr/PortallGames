@@ -65,6 +65,6 @@ if docker inspect "$name" >/dev/null 2>&1; then
   [[ $(docker inspect -f '{{index .Config.Labels "org.portall.owner"}}' "$name") == pg-debian-01 ]] || fail 'Conteneur inconnu'
   docker rm -f "$name"
 fi
-docker run -d --name "$name" --label org.portall.owner=pg-debian-01 "${opts[@]}" "$image"
+docker run -d --name "$name" --label org.portall.owner=pg-debian-01 --label net.unraid.docker.icon=https://raw.githubusercontent.com/youkorr/PortallGames/feature/batocera-video/client/icon.png "${opts[@]}" "$image"
 echo 'Premier démarrage : installation automatique. Suivi :'
 echo "tail -f $dir/boot.log"

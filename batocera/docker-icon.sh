@@ -1,7 +1,8 @@
 #!/bin/bash
 # Unraid Docker Manager. Only update PortallGames' two PNGs and its UI entry.
 set -euo pipefail
-name=portall-games-batocera
+name=${1:-portall-games-batocera}
+case "$name" in portall-games-batocera|portall-games-lakka|portall-games-debian) ;; *) exit 2 ;; esac
 src=/boot/config/plugins/dynamix.vm.manager/templates/images/portallgames.png
 state=/usr/local/emhttp/state/plugins/dynamix.docker.manager
 store=/var/lib/docker/unraid/images
@@ -10,7 +11,7 @@ icon=$name-icon.png
 url=/state/plugins/dynamix.docker.manager/images/$icon
 [[ -f /etc/unraid-version && -d /var/lib/docker/unraid ]] || { echo 'Unraid avec Docker actif requis'; exit 1; }
 docker container inspect "$name" --format 'Image={{.Config.Image}}  Logo={{index .Config.Labels "net.unraid.docker.icon"}}'
-echo "bbbab9fc8e83a1c5d7b698db4694c7e3161a5de632b4a0b0cce085aee3dde329  $src" | sha256sum -c -
+echo "7e768dcdb0197c586b086c498a74215553970e864e5d081f15dbd7e2e760ff21  $src" | sha256sum -c -
 for dir in "$store" "$state/images"; do
   mkdir -p "$dir"
   if ! cmp -s "$src" "$dir/$icon"; then

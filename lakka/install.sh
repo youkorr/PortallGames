@@ -37,7 +37,7 @@ if [[ ${1:-install} == install ]]; then
   truncate -s 12G "$disk.part"
   mv "$disk.part" "$disk"
   virsh define --validate vm.xml
-  docker create --name "$app" "${opts[@]}" --label net.unraid.docker.icon=https://raw.githubusercontent.com/youkorr/PortallGames/v0.3.0/client/icon.png "$image"
+  docker create --name "$app" "${opts[@]}" --label net.unraid.docker.icon=https://raw.githubusercontent.com/youkorr/PortallGames/feature/batocera-video/client/icon.png "$image"
 elif [[ $1 != start ]]; then fail 'Usage: bash install.sh [start]'; fi
 [[ $(virsh domblklist "$vm" | awk '$1=="sda"{print $2}') == "$disk" ]] || fail 'Disque inattendu'
 docker inspect "$app" >/dev/null
