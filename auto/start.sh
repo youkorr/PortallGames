@@ -16,7 +16,9 @@ fi
 image=$(docker inspect -f '{{.Image}}' "$old")
 screen=${1:-}
 if [[ -z $screen ]]; then read -rp "ID affiché dans PortallAuto ou IP:port en mode manuel > " screen; fi
-opts=(--network host --read-only --memory=256m --cap-drop=ALL --security-opt=no-new-privileges
+mode=${2:-keyboard}
+case "$mode" in keyboard|auto|virtio) ;; *) echo "Mode inconnu"; exit 1 ;; esac
+opts=(-e PG_INPUT="$mode" --network host --read-only --memory=256m --cap-drop=ALL --security-opt=no-new-privileges
  --log-opt max-size=5m --log-opt max-file=2 -e PG_SCREEN="$screen" -e PANEL_MODE=legacy-native
  -e PG_DELTA=1 -e PG_QUALITY=80 -v "$PWD/bridge.py:/app/bridge.py:ro"
  -v "$PWD/connect.py:/app/connect.py:ro" --entrypoint python)

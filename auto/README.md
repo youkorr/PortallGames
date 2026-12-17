@@ -13,3 +13,7 @@ En attente de connexion, la carte diffuse chaque seconde son ID dérivé de la M
 Utiliser uniquement sur un réseau local privé de confiance. L'ID est public, sans authentification ni chiffrement. Ne rediriger aucun port sur Internet. La passerelle ne choisit pas entre les VM. Les anciennes applications ne diffusent pas d'annonce.
 
 Diagnostic avec docker logs --tail 20 portall-games-auto. Ne pas lancer deux passerelles pour le même écran.
+
+Passerelle 0.7.2 pour PortallAuto 0.7.1
+
+bash auto/start.sh 192.168.1.18:5011 keyboard utilise le clavier VNC pour contourner le canal virtio 15061. Adapter l’adresse ou utiliser l’ID de la carte. Le mode keyboard est le choix par défaut. Croix et stick gauche donnent les flèches, A valide, B revient, X et Y envoient x et z. La touche tactile EXIT ouvre le menu F1. Les axes analogiques complets nécessitent virtio. Le mode auto tente virtio puis utilise le clavier en cas d’erreur de connexion ou d’écriture. Une connexion ouverte sans lecteur actif peut rester silencieuse. Le mode virtio conserve le fonctionnement précédent. Ne pas exposer VNC sur le réseau.

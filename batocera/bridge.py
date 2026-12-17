@@ -164,6 +164,19 @@ def frame_packet(out,box,n):
         return packet(3,WIDTH,HEIGHT,body,n)
     return struct.pack('<HBBHHHHI',0,3,0,x,y,r-x,b-y,len(body)<<10|n%1024)+body
 
+# RetroArch defaults. Backspace returns one level, Escape would quit.
+RA_KEYS={**ARROWS,0:0xff0d,1:0xff08,2:ord('x'),3:ord('z'),
+         4:ord('q'),5:ord('w'),8:0xffe2,9:0xff0d,13:0xffbe,30:0xffbe}
+
+def mapped_keys(mask,axes):
+    x,y=struct.unpack_from('<hh',axes)
+    wanted={sym for bit,sym in RA_KEYS.items() if mask & (1<<bit)}
+    if x < -16000: wanted.add(ARROWS[18])
+    if x > 16000: wanted.add(ARROWS[19])
+    if y < -16000: wanted.add(ARROWS[16])
+    if y > 16000: wanted.add(ARROWS[17])
+    return wanted
+
 def session(v,p,channel=None):
     for sock in (v,p):
         sock.settimeout(5)
@@ -173,6 +186,8 @@ def session(v,p,channel=None):
     print(f'P4 connecté {WIDTH}x{HEIGHT} ({source}) VM {screen.width}x{screen.height}',
           'delta',DELTA,'JPEG',QUALITY,'PAD' if PAD else 'classic',flush=True)
     diag=None
+    last_keys=None
+    last_input=0
     axes=bytes(12)
     bar=not NATIVE
     toggle=False
@@ -189,6 +204,10 @@ def session(v,p,channel=None):
     try:
         while True:
             now=time.monotonic()
+            if PAD and DEBIAN and held and now-last_input>1.5:
+                for sym in held:
+                    v.sendall(struct.pack('>BB2xI',4,0,sym))
+                held.clear()
             if sent and now-sent>6: raise TimeoutError('ACK P4')
             if not sent and now>=due:
                 if (dirty or now-last>=2) and (n or dirty):
@@ -270,10 +289,26 @@ def session(v,p,channel=None):
                     info="BTN %05X   L %d %d   R %d %d   LT %d   RT %d"%((keys,)+struct.unpack("<4h2H",axes))
                     if info!=diag: dirty=True
                     diag=info
-                if channel is None:
+                if channel is not None:
+                    try:
+                        channel.sendall(f"PAD {mask} {axes.hex()}\n".encode())
+                        continue
+                    except OSError:
+                        if not DEBIAN or os.getenv('PG_INPUT')!='auto': raise
+                        channel.close()
+                        channel=None
+                        print('Perte virtio, clavier VNC',flush=True)
+                if not DEBIAN:
                     print("PAD",mask,axes.hex(),flush=True)
-                else:
-                    channel.sendall(f"PAD {mask} {axes.hex()}\n".encode())
+                    continue
+                last_input=time.monotonic()
+                wanted=mapped_keys(mask,axes)
+                if last_keys!=keys or held!=wanted:
+                    print(f'P4 BTN={keys:05X} TOUCH={fingers:08X} VNC={sorted(wanted)}',flush=True)
+                    last_keys=keys
+                for sym in sorted(held-wanted)+sorted(wanted-held):
+                    v.sendall(struct.pack('>BB2xI',4,sym in wanted,sym))
+                held=wanted
                 continue
             if mask&8 and not prev&8:
                 game=not game
@@ -281,11 +316,11 @@ def session(v,p,channel=None):
             prev=mask
             wanted={sym for bit,sym in (GAME if game else MENU).items() if mask&(1<<bit)}
             if mask&(1<<10): wanted.add(0xff1b)
-            for sym in held^wanted:
+            for sym in sorted(held-wanted)+sorted(wanted-held):
                 v.sendall(struct.pack('>BB2xI',4,sym in wanted,sym))
             held=wanted
     finally:
-        if PAD and channel is None: print("PAD",0,bytes(12).hex(),flush=True)
+        if PAD and not DEBIAN and channel is None: print("PAD",0,bytes(12).hex(),flush=True)
         for sym in held:
             v.sendall(struct.pack('>BB2xI',4,0,sym))
 

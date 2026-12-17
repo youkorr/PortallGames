@@ -63,11 +63,19 @@ def main():
                 stage='VNC Debian 5995'
                 v=connect(('127.0.0.1',5995))
                 channel=None
-                if pad:
-                    stage='Manette Debian 15061'
-                    channel=connect(('127.0.0.1',15061))
                 stage='Écran %s:%d'%target
                 p=connect(target)
+                mode=os.getenv('PG_INPUT','keyboard')
+                if pad and mode!='keyboard':
+                    stage='Manette Debian 15061'
+                    try:
+                        channel=connect(('127.0.0.1',15061))
+                        channel.settimeout(0.5)
+                    except OSError as err:
+                        if mode=='virtio': raise
+                        print('15061 indisponible, clavier VNC',err,flush=True)
+                if pad:
+                    print('Commandes', 'virtio' if channel else 'clavier VNC',flush=True)
                 stage='Session Debian'
                 bridge.session(v,p,channel)
         except (EOFError,OSError,ValueError) as err:
