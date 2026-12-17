@@ -19,7 +19,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--sdk", default=os.environ.get("PAPP_SDK", str(HERE.parents[1] / "papp-sdk")))
 ap.add_argument("--out", default=str(HERE / "build"))
 ap.add_argument("--pad", action="store_true")
+ap.add_argument("--auto", action="store_true", help="PortallAuto with LAN discovery and gamepad")
 args = ap.parse_args()
+if args.auto:
+    args.pad = True
 sdk = Path(args.sdk)
 if not (sdk / "tools/papp_build.py").is_file():
     sys.exit(f"PAPP SDK not found at {sdk}: pass --sdk <launcher checkout>/papp-sdk")
@@ -28,17 +31,17 @@ import papp_build  # noqa: E402
 
 source = str(HERE / "main.cpp")
 papp_build.build(
-    "PortallPad" if args.pad else "PortallGames",
+    "PortallAuto" if args.auto else "PortallPad" if args.pad else "PortallGames",
     [source],
     includes=[str(HERE)],
     libc=True,
     out_dir=args.out,
-    app_cflags=["-O2"] + (["-DPG_PAD"] if args.pad else []),
+    app_cflags=["-O2"] + (["-DPG_AUTO"] if args.auto else []) + (["-DPG_PAD"] if args.pad else []),
     per_file_cflags={source: ["-std=gnu++17", "-fno-exceptions", "-fno-rtti",
                               "-fno-threadsafe-statics", "-fno-use-cxa-atexit",
                               "-Wall", "-Wextra", "-Werror",
                               "-Wno-missing-field-initializers"]},
     extra_libs=["-lstdc++"],
     icon_dir=str(HERE),
-    version_dir=str(HERE / "pad" if args.pad else HERE),
+    version_dir=str(HERE / "auto" if args.auto else HERE / "pad" if args.pad else HERE),
 )

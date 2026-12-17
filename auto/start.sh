@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")"
+old=portall-games-debian
+new=portall-games-auto
+if [[ ${1:-} == retour ]]; then
+    if docker inspect "$new" >/dev/null 2>&1; then
+        [[ $(docker inspect -f '{{index .Config.Labels "org.portall.owner"}}' "$new") == auto07 ]] || exit 1
+        docker stop "$new"
+    fi
+    docker start "$old"
+    exit
+fi
+[[ $(virsh domstate Portall-Debian) == running ]] || { echo "Démarrer Portall-Debian"; exit 1; }
+image=$(docker inspect -f '{{.Image}}' "$old")
+screen=${1:-}
+if [[ -z $screen ]]; then read -rp "ID affiché dans PortallAuto ou IP:port en mode manuel > " screen; fi
+opts=(--network host --read-only --memory=256m --cap-drop=ALL --security-opt=no-new-privileges
+ --log-opt max-size=5m --log-opt max-file=2 -e PG_SCREEN="$screen" -e PANEL_MODE=waveshare
+ -e PG_DELTA=1 -e PG_QUALITY=80 -v "$PWD/bridge.py:/app/bridge.py:ro"
+ -v "$PWD/connect.py:/app/connect.py:ro" --entrypoint python)
+[[ -f bridge.py && -f connect.py ]] || exit 1
+docker run --rm "${opts[@]}" -e PG_CHECK=1 "$image" -Bu /app/connect.py
+if docker inspect "$new" >/dev/null 2>&1; then
+    [[ $(docker inspect -f '{{index .Config.Labels "org.portall.owner"}}' "$new") == auto07 ]] || exit 1
+    docker rm -f "$new"
+fi
+running=$(docker inspect -f '{{.State.Running}}' "$old")
+if [[ $running == true ]]; then docker stop "$old"; fi
+if ! docker run -d --name "$new" --label org.portall.owner=auto07 "${opts[@]}" "$image" -Bu /app/connect.py; then
+    if [[ $running == true ]]; then docker start "$old"; fi
+    exit 1
+fi
+sleep 5
+docker logs --tail 10 "$new"

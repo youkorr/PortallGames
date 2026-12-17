@@ -25,7 +25,13 @@ fi
 [[ -c /dev/dri/renderD128 && -d /sys/class/net/br0 ]] || fail 'GPU ou br0 absent'
 image=$(docker inspect -f '{{.Image}}' "$base")
 panel=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$base"|grep '^PANEL=')
-[[ $panel == PANEL=192.168.1.18 ]] || fail "IP à vérifier $panel"
+[[ $panel == PANEL=* ]] || fail "Adresse de la carte absente"
+docker run --rm --network none --read-only --cap-drop=ALL --entrypoint python "$image" -Bc '
+import ipaddress,sys
+ip=ipaddress.IPv4Address(sys.argv[1])
+if not any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
+    raise SystemExit("Adresse privée IPv4 requise")
+' "${panel#PANEL=}"
 chmod 644 bridge.py
 opts=(--network host --read-only --memory=256m --cap-drop=ALL --security-opt=no-new-privileges --log-opt max-size=5m --log-opt max-file=2 -e "$panel" -e PANEL_MODE=waveshare -e PG_DEBIAN=1 -e PG_PAD="$pad" -e PG_DELTA=1 -e PG_QUALITY=80 -v "$PWD/bridge.py:/app/bridge.py:ro")
 docker run --rm "${opts[@]}" --entrypoint python "$image" -Bc 'import sys; sys.path.insert(0,"/app");import bridge as b;assert b.DEBIAN and b.jpeg(b.canvas(1024,600),False)'

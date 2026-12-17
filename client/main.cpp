@@ -28,7 +28,10 @@ __attribute__((section(".papp_manifest"),
                used)) extern const papp_manifest_t __papp_manifest = {
     .magic = PAPP_MANIFEST_MAGIC,
     .sdk_version = PAPP_SDK_VERSION,
-#ifdef PG_PAD
+#ifdef PG_AUTO
+    .id = "game.portallauto",
+    .name = "PortallAuto",
+#elif defined(PG_PAD)
     .id = "game.portallpad",
     .name = "PortallPad",
 #else
@@ -39,7 +42,24 @@ __attribute__((section(".papp_manifest"),
     .main_stack = 16384};
 }
 
-#ifdef PG_PAD
+#ifdef PG_AUTO
+static uint16_t PORT = 5011;
+static char panel_id[9];
+static void announce(const papp_if_net_t *net, papp_sock_t *udp) {
+  papp_net_info_t info{};
+  net->info(&info);
+  const auto *m = info.mac;
+  snprintf(panel_id,sizeof panel_id,"%02X%02X%02X%02X",m[2],m[3],m[4],m[5]);
+  if (!udp || !info.ip[0] || !strcmp(panel_id,"00000000")) return;
+  papp_addr_t dst{};
+  dst.family=PAPP_AF_INET;
+  dst.port=15062;
+  memset(dst.ip,255,4);
+  char msg[40];
+  int len=snprintf(msg,sizeof msg,"PG1 PAD %s %u",panel_id,(unsigned)PORT);
+  net->sendto(udp,msg,len,&dst);
+}
+#elif defined(PG_PAD)
 static const uint16_t PORT = 5011;
 #else
 static const uint16_t PORT = 5010;
@@ -199,7 +219,12 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   ipv4_text(net, ip, sizeof ip);
   int y = H / 6;
 #ifdef PG_PAD
+#ifdef PG_AUTO
+  snprintf(line,sizeof line,"PortallAuto   ID %s",panel_id);
+  centred(y+40,line,true,INK);
+#else
   centred(y+40,"PortallPad 0.6.1",true,INK);
+#endif
   papp_gamepad_t pad{};
   int slot=selected_pad(pad);
   if(slot<0) centred(y+90,"No controller reported by launcher",false,FAINT);
@@ -670,11 +695,28 @@ int main(int, char **) {
     free_slots();
     return -1;
   }
-  papp_sock_t *listener = net->socket(PAPP_SOCK_TCP, NULL);
-  if (listener)
-    net->set_opt(listener, PAPP_SO_REUSEADDR, 1);  // back at once after a quit
-  if (!listener || net->bind(listener, PORT) != PAPP_E_OK ||
-      net->listen(listener, 1) != PAPP_E_OK) {
+  papp_sock_t *listener = NULL;
+  const unsigned first = PORT;
+  for (unsigned port=first; port<=
+#ifdef PG_AUTO
+       5019
+#else
+       first
+#endif
+       ; ++port) {
+    listener = net->socket(PAPP_SOCK_TCP, NULL);
+    if (!listener) break;
+    net->set_opt(listener,PAPP_SO_REUSEADDR,1);
+    if (net->bind(listener,port)==PAPP_E_OK && net->listen(listener,1)==PAPP_E_OK) {
+#ifdef PG_AUTO
+      PORT=port;
+#endif
+      break;
+    }
+    net->close(listener);
+    listener=NULL;
+  }
+  if (!listener) {
     papp_ui_message("PortallGames", "Port is not free on this device.");
     if (listener)
       net->close(listener);
@@ -685,9 +727,21 @@ int main(int, char **) {
   const char *status = "Not connected yet";
   bool quit = false;
   while (!quit && !papp_exit_requested()) {
+#ifdef PG_AUTO
+    auto *udp=net->socket(PAPP_SOCK_UDP,NULL);
+    if (udp) net->set_opt(udp,PAPP_SO_BROADCAST,1);
+    announce(net,udp);
+    int64_t next=papp_time_us()+1000000;
+#endif
     waiting_screen(net, status);
     papp_sock_t *client = NULL;
     while (!client && !papp_exit_requested()) {
+#ifdef PG_AUTO
+      if (papp_time_us()>=next) {
+        announce(net,udp);
+        next=papp_time_us()+1000000;
+      }
+#endif
       papp_addr_t from;
       int err = 0;
       client = net->accept(listener, &from, 50, &err);
@@ -699,6 +753,9 @@ int main(int, char **) {
         break;
       }
     }
+#ifdef PG_AUTO
+    if (udp) net->close(udp);
+#endif
     if (!client)
       break;
     papp_log("PortallGames: the add-on connected");
