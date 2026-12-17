@@ -177,11 +177,43 @@ static void ipv4_text(const papp_if_net_t *net, char *out, size_t n) {
   snprintf(out, n, "%u.%u.%u.%u", info.ip[0], info.ip[1], info.ip[2],
            info.ip[3]);
 }
+#ifdef PG_PAD
+// Board buttons can occupy slot 0. Keep one coherent report, with priority
+// for the 2017 SHIELD, then an identified device, then a board-only slot.
+static int selected_pad(papp_gamepad_t &out) {
+  int slot=-1, best=0;
+  out={};
+  for(int i=0; i<PAPP_MAX_PLAYERS; ++i) {
+    papp_gamepad_t p{};
+    if(!papp_input_gamepad(i,&p)) continue;
+    int score=(p.vid==0x0955 && p.pid==0x7214) ? 3 : (p.vid || p.pid) ? 2 : 1;
+    if(score>best) { out=p; slot=i; best=score; }
+    if(best==3) break;
+  }
+  return slot;
+}
+#endif
 static void waiting_screen(const papp_if_net_t *net, const char *status) {
   fill(0, 0, W, H, BG);
   char ip[20], line[96];
   ipv4_text(net, ip, sizeof ip);
   int y = H / 6;
+#ifdef PG_PAD
+  centred(y+40,"PortallPad 0.6.1",true,INK);
+  papp_gamepad_t pad{};
+  int slot=selected_pad(pad);
+  if(slot<0) centred(y+90,"No controller reported by launcher",false,FAINT);
+  else {
+    snprintf(line,sizeof line,"P%d   %04X:%04X   %.23s",slot+1,(unsigned)pad.vid,(unsigned)pad.pid,pad.name);
+    centred(y+90,line,false,INK);
+  }
+  snprintf(line,sizeof line,"BTN %08lX    LT %u    RT %u",(unsigned long)pad.buttons,(unsigned)pad.lt,(unsigned)pad.rt);
+  centred(y+142,line,false,ACCENT);
+  snprintf(line,sizeof line,"L  %d  %d      R  %d  %d",pad.lx,pad.ly,pad.rx,pad.ry);
+  centred(y+178,line,false,INK);
+  snprintf(line,sizeof line,"%s   /   %s:%u",status,ip,(unsigned)PORT);
+  centred(y+238,line,false,FAINT);
+#else
   centred(y + 40, "PortallGames", true, INK);
   centred(y + 90, "Batocera  /  Waiting for Unraid", false,
           FAINT);
@@ -193,6 +225,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   centred(y + 200, line, false, FAINT);
   centred(y + 228, status, false, INK);
   centred(y+254,"Bluetooth: Launcher  /  Y: Menu - Game",false,ACCENT);
+#endif
   button_w = W / 3 < 260 ? 260 : W / 3;
   button_h = 64;
   button_x = (W - button_w) / 2;
@@ -530,9 +563,8 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       changed = false;
     }
     papp_gamepad_t pad{};
-    bool plugged=papp_input_gamepad(0,&pad);
 #ifdef PG_PAD
-    if(!plugged) pad={};
+    selected_pad(pad);
     // Little-endian P4. Send complete states, including release on disconnect.
     uint8_t state[17]={'J'};
     memcpy(state+1,&pad.buttons,4);
@@ -546,6 +578,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       last_pad=now;
     }
 #else
+    bool plugged=papp_input_gamepad(0,&pad);
     unsigned keys=plugged ? pad.buttons : 0;
     if(papp_input_key_down(80)||pad.lx < -10000) keys|=PAPP_BTN_LEFT;
     if(papp_input_key_down(79)||pad.lx > 10000) keys|=PAPP_BTN_RIGHT;
@@ -658,6 +691,9 @@ int main(int, char **) {
       papp_addr_t from;
       int err = 0;
       client = net->accept(listener, &from, 50, &err);
+#ifdef PG_PAD
+      if (!client) waiting_screen(net,status);
+#endif
       if (!client && button_pressed()) {
         quit = true;
         break;
