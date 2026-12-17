@@ -9,6 +9,7 @@ DELTA=NATIVE and os.getenv("PG_DELTA")=="1"
 QUALITY=int(os.getenv("PG_QUALITY","92" if NATIVE else "84"))
 if not 60<=QUALITY<=95:
     raise ValueError("PG_QUALITY: 60..95")
+DEBIAN=os.getenv("PG_DEBIAN")=="1"
 LAKKA=os.getenv("PG_LAKKA")=="1"
 PAD=os.getenv("PG_PAD")=="1"
 ARROWS={16:0xff52,17:0xff54,18:0xff51,19:0xff53}
@@ -39,7 +40,7 @@ def init(s):
     w,h,n=number(s,'HH16xI')
     if n>4096: raise ValueError('Nom VNC')
     name=exact(s,n)
-    if (b'portall-retroarch' if LAKKA else b'portall-batocera') not in name.lower(): raise ValueError('Mauvaise VM '+repr(name))
+    if (b'portall-debian' if DEBIAN else b'portall-retroarch' if LAKKA else b'portall-batocera') not in name.lower(): raise ValueError('Mauvaise VM '+repr(name))
     print(name,w,h,flush=True)
     s.sendall(struct.pack('>B3xBBBBHHHBBB3x',0,32,24,0,1,255,255,255,16,8,0))
     s.sendall(struct.pack('>BxHii',2,2,0,-223))
@@ -138,7 +139,7 @@ def frame_packet(out,box,n):
         return packet(3,WIDTH,HEIGHT,body,n)
     return struct.pack('<HBBHHHHI',0,3,0,x,y,r-x,b-y,len(body)<<10|n%1024)+body
 
-def session(v,p):
+def session(v,p,channel=None):
     for sock in (v,p):
         sock.settimeout(5)
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
@@ -243,7 +244,10 @@ def session(v,p):
                     info="BTN %05X   L %d %d   R %d %d   LT %d   RT %d"%((keys,)+struct.unpack("<4h2H",axes))
                     if info!=diag: dirty=True
                     diag=info
-                print("PAD",mask,axes.hex(),flush=True)
+                if channel is None:
+                    print("PAD",mask,axes.hex(),flush=True)
+                else:
+                    channel.sendall(f"PAD {mask} {axes.hex()}\n".encode())
                 continue
             if mask&8 and not prev&8:
                 game=not game
@@ -255,7 +259,7 @@ def session(v,p):
                 v.sendall(struct.pack('>BB2xI',4,sym in wanted,sym))
             held=wanted
     finally:
-        if PAD: print("PAD",0,bytes(12).hex(),flush=True)
+        if PAD and channel is None: print("PAD",0,bytes(12).hex(),flush=True)
         for sym in held:
             v.sendall(struct.pack('>BB2xI',4,0,sym))
 
@@ -264,8 +268,12 @@ if __name__=='__main__':
     if not ip.is_private or ip.is_loopback or ip.is_unspecified: raise SystemExit('Adresse LAN requise')
     while True:
         try:
-            with socket.create_connection(('127.0.0.1',5996 if LAKKA else 5998),3) as v, socket.create_connection((str(ip),5011 if PAD else 5010),3) as p:
-                session(v,p)
+            with socket.create_connection(('127.0.0.1',5995 if DEBIAN else 5996 if LAKKA else 5998),3) as v, socket.create_connection((str(ip),5011 if PAD else 5010),3) as p:
+                if DEBIAN and PAD:
+                    with socket.create_connection(('127.0.0.1',15061),3) as channel:
+                        session(v,p,channel)
+                else:
+                    session(v,p)
         except (EOFError,OSError,ValueError) as err:
             print('Reconnexion',repr(err),flush=True)
             time.sleep(3)

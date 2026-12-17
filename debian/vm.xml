@@ -1,0 +1,33 @@
+<domain type='kvm'>
+  <name>Portall-Debian</name>
+  <metadata><vmtemplate xmlns="http://unraid" name="Linux" icon="portallgames.png" os="linux"/></metadata>
+  <memory unit='MiB'>2048</memory>
+  <vcpu>2</vcpu>
+  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>
+  <features><acpi/><apic/></features>
+  <cpu mode='host-passthrough'/>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2' cache='writeback'/>
+      <source file='/mnt/user/domains/Portall-Debian/debian.qcow2'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <disk type="file" device="disk">
+      <driver name="qemu" type="raw"/>
+      <source file="/mnt/user/domains/Portall-Debian/seed.img"/>
+      <target dev="vdb" bus="virtio"/><readonly/>
+    </disk>
+    <serial type="file"><source path="/mnt/user/domains/Portall-Debian/boot.log" append="on"/><target port="0"/></serial>
+    <channel type="tcp"><source mode="bind" host="127.0.0.1" service="15061"/>
+      <protocol type="raw"/><target type="virtio" name="org.portall.pad"/>
+    </channel>
+    <interface type='bridge'><source bridge='br0'/><model type="virtio"/></interface>
+    <graphics type='vnc' port='5995' autoport='no' listen='127.0.0.1'>
+      <listen type='address' address='127.0.0.1'/>
+    </graphics>
+    <graphics type="egl-headless"><gl rendernode="/dev/dri/renderD128"/></graphics>
+    <video><model type="virtio" heads="1" primary="yes"><acceleration accel3d="yes"/><resolution x="1024" y="600"/></model></video>
+    <input type='keyboard' bus='ps2'/>
+    <memballoon model='none'/>
+  </devices>
+</domain>
