@@ -12,7 +12,16 @@ if [[ ${1:-} == retour ]]; then
     docker start "$old"
     exit
 fi
-[[ $(virsh domstate Portall-Debian) == running ]] || { echo "Démarrer Portall-Debian"; exit 1; }
+vm=
+for candidate in Portall-Debian-Plus Portall-Debian; do
+    if [[ $(virsh domstate "$candidate" 2>/dev/null) == running ]] &&
+       [[ $(virsh domdisplay "$candidate" --type vnc) == vnc://127.0.0.1:95 ]]; then
+        vm=$candidate
+        break
+    fi
+done
+[[ -n $vm ]] || { echo "Aucune VM Debian active avec VNC local sur 5995"; exit 1; }
+echo "VM sélectionnée $vm"
 image=$(docker inspect -f '{{.Image}}' "$old")
 screen=${1:-}
 if [[ -z $screen ]]; then read -rp "ID affiché dans PortallAuto ou IP:port en mode manuel > " screen; fi
