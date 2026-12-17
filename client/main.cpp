@@ -28,13 +28,22 @@ __attribute__((section(".papp_manifest"),
                used)) extern const papp_manifest_t __papp_manifest = {
     .magic = PAPP_MANIFEST_MAGIC,
     .sdk_version = PAPP_SDK_VERSION,
+#ifdef PG_PAD
+    .id = "game.portallpad",
+    .name = "PortallPad",
+#else
     .id = "game.portallgames",
     .name = "PortallGames",
+#endif
     .version = PAPP_APP_VERSION,
     .main_stack = 16384};
 }
 
+#ifdef PG_PAD
+static const uint16_t PORT = 5011;
+#else
 static const uint16_t PORT = 5010;
+#endif
 static const int HEADER = 16;
 static const uint8_t TYPE_JPEG = 3, TYPE_PCM = 0x10, TYPE_END = 0xFF;
 static const size_t PAYLOAD_MAX = 1u << 20;   // a whole panel is under 300 KiB
@@ -427,7 +436,12 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   if (!send_all(net, s, hello, sizeof hello))
     return false;
   last_touch_len = 0;
+#ifdef PG_PAD
+  uint8_t prior[17]={};
+  int64_t last_pad=0;
+#else
   unsigned previous=~0u;
+#endif
   stats_since=papp_time_us();
   memset(&stat,0,sizeof stat);
 
@@ -517,6 +531,21 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     }
     papp_gamepad_t pad{};
     bool plugged=papp_input_gamepad(0,&pad);
+#ifdef PG_PAD
+    if(!plugged) pad={};
+    // Little-endian P4. Send complete states, including release on disconnect.
+    uint8_t state[17]={'J'};
+    memcpy(state+1,&pad.buttons,4);
+    int16_t axes[]={pad.lx,pad.ly,pad.rx,pad.ry};
+    uint16_t triggers[]={pad.lt,pad.rt};
+    memcpy(state+5,axes,8);
+    memcpy(state+13,triggers,4);
+    if(now-last_pad>=250000 || (now-last_pad>=8000 && memcmp(prior,state,17))){
+      if(!send_all(net,s,state,17)) failed=true;
+      memcpy(prior,state,17);
+      last_pad=now;
+    }
+#else
     unsigned keys=plugged ? pad.buttons : 0;
     if(papp_input_key_down(80)||pad.lx < -10000) keys|=PAPP_BTN_LEFT;
     if(papp_input_key_down(79)||pad.lx > 10000) keys|=PAPP_BTN_RIGHT;
@@ -532,6 +561,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       if(!send_all(net,s,m,sizeof m)) failed=true;
       previous=keys;
     }
+#endif
     int fingers = touches(net, s, &failed);
     // Four fingers held a second: the measurements on or off.
     if (fingers >= 4) {
@@ -612,7 +642,7 @@ int main(int, char **) {
     net->set_opt(listener, PAPP_SO_REUSEADDR, 1);  // back at once after a quit
   if (!listener || net->bind(listener, PORT) != PAPP_E_OK ||
       net->listen(listener, 1) != PAPP_E_OK) {
-    papp_ui_message("PortallGames", "Port 5010 is not free on this device.");
+    papp_ui_message("PortallGames", "Port is not free on this device.");
     if (listener)
       net->close(listener);
     free_slots();

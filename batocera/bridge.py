@@ -9,12 +9,17 @@ DELTA=NATIVE and os.getenv("PG_DELTA")=="1"
 QUALITY=int(os.getenv("PG_QUALITY","92" if NATIVE else "84"))
 if not 60<=QUALITY<=95:
     raise ValueError("PG_QUALITY: 60..95")
+PAD=os.getenv("PG_PAD")=="1"
 ARROWS={16:0xff52,17:0xff54,18:0xff51,19:0xff53}
 MENU={**ARROWS,0:0xff0d,1:0xff1b,2:ord('x'),8:0xffbf,9:0xffbe}
 GAME={**ARROWS,0:ord('x'),1:ord('z'),2:ord('s'),4:ord('q'),5:ord('w'),
       8:0xffe2,9:0xff0d,10:0xff1b}
 BAR=[(18,'<'),(19,'>'),(16,'UP'),(17,'DOWN'),(8,'SEL'),(9,'START'),
      (1,'B'),(0,'A'),(10,'ESC'),(3,'MODE')]
+
+if PAD:
+    BAR[8]=(30,"EXIT")
+    BAR[9]=(3,"Y")
 
 def number(s,fmt):
     return struct.unpack('>'+fmt,exact(s,struct.calcsize('>'+fmt)))
@@ -96,7 +101,7 @@ def compose(im,game,bar):
             x=i*WIDTH//10
             right=(i+1)*WIDTH//10
             draw.rounded_rectangle((x+1,area+2,right-2,HEIGHT-2),5,fill=('#007969' if game else '#1959a3') if i==9 else '#183452')
-            draw.text(((x+right)//2,(area+HEIGHT)//2),('JEU' if game else 'MENU') if i==9 else label,anchor='mm',fill='white',font_size=18 if NATIVE else 10)
+            draw.text(((x+right)//2,(area+HEIGHT)//2),('JEU' if game else 'MENU') if i==9 and not PAD else label,anchor='mm',fill='white',font_size=18 if NATIVE else 10)
     return out
 
 def encode(out):
@@ -138,7 +143,9 @@ def session(v,p):
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     screen=init(v)
     if exact(p,7)!=b'S\x01C\x10A0\x00': raise ValueError('PAPP')
-    print('P4 connecté',WIDTH,HEIGHT,'delta',DELTA,'JPEG',QUALITY,'0.5.0-test1',flush=True)
+    print('P4 connecté',WIDTH,HEIGHT,'delta',DELTA,'JPEG',QUALITY,'0.6.0-pad' if PAD else '0.5.0-test1',flush=True)
+    diag=None
+    axes=bytes(12)
     bar=not NATIVE
     toggle=False
     request(v,screen,False)
@@ -158,6 +165,10 @@ def session(v,p):
             if not sent and now>=due:
                 if (dirty or now-last>=2) and (n or dirty):
                     out=compose(screen,game,bar)
+                    if PAD and bar and diag:
+                        draw=ImageDraw.Draw(out)
+                        draw.rectangle((0,0,WIDTH-81,32),fill="#081426")
+                        draw.text((8,5),diag,fill="white",font_size=17)
                     base=previous if DELTA and now-full_at<10 and now-last<2 else None
                     box=region(base,out)
                     dirty=False
@@ -210,7 +221,10 @@ def session(v,p):
                 due=last+1/30
                 sent=0
                 continue
-            if k==b'G': keys=int.from_bytes(exact(p,4),'little')
+            if PAD and k==b'J':
+                keys=int.from_bytes(exact(p,4),'little') & 0xfffff
+                axes=exact(p,12)
+            elif k==b'G' and not PAD: keys=int.from_bytes(exact(p,4),'little')
             elif k==b'T':
                 contacts=exact(p,1)[0]
                 if contacts>5: raise ValueError('Touch count')
@@ -223,6 +237,13 @@ def session(v,p):
                 if toggle: fingers=0
             else: raise ValueError('P4 input')
             mask=keys|fingers
+            if PAD:
+                if bar:
+                    info="BTN %05X   L %d %d   R %d %d   LT %d   RT %d"%((keys,)+struct.unpack("<4h2H",axes))
+                    if info!=diag: dirty=True
+                    diag=info
+                print("PAD",mask,axes.hex(),flush=True)
+                continue
             if mask&8 and not prev&8:
                 game=not game
                 dirty=True
@@ -233,6 +254,7 @@ def session(v,p):
                 v.sendall(struct.pack('>BB2xI',4,sym in wanted,sym))
             held=wanted
     finally:
+        if PAD: print("PAD",0,bytes(12).hex(),flush=True)
         for sym in held:
             v.sendall(struct.pack('>BB2xI',4,0,sym))
 
@@ -241,7 +263,7 @@ if __name__=='__main__':
     if not ip.is_private or ip.is_loopback or ip.is_unspecified: raise SystemExit('Adresse LAN requise')
     while True:
         try:
-            with socket.create_connection(('127.0.0.1',5998),3) as v, socket.create_connection((str(ip),5010),3) as p:
+            with socket.create_connection(('127.0.0.1',5998),3) as v, socket.create_connection((str(ip),5011 if PAD else 5010),3) as p:
                 session(v,p)
         except (EOFError,OSError,ValueError) as err:
             print('Reconnexion',repr(err),flush=True)

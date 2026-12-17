@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 ap = argparse.ArgumentParser()
 ap.add_argument("--sdk", default=os.environ.get("PAPP_SDK", str(HERE.parents[1] / "papp-sdk")))
 ap.add_argument("--out", default=str(HERE / "build"))
+ap.add_argument("--pad", action="store_true")
 args = ap.parse_args()
 sdk = Path(args.sdk)
 if not (sdk / "tools/papp_build.py").is_file():
@@ -27,17 +28,17 @@ import papp_build  # noqa: E402
 
 source = str(HERE / "main.cpp")
 papp_build.build(
-    "PortallGames",
+    "PortallPad" if args.pad else "PortallGames",
     [source],
     includes=[str(HERE)],
     libc=True,
     out_dir=args.out,
-    app_cflags=["-O2"],
+    app_cflags=["-O2"] + (["-DPG_PAD"] if args.pad else []),
     per_file_cflags={source: ["-std=gnu++17", "-fno-exceptions", "-fno-rtti",
                               "-fno-threadsafe-statics", "-fno-use-cxa-atexit",
                               "-Wall", "-Wextra", "-Werror",
                               "-Wno-missing-field-initializers"]},
     extra_libs=["-lstdc++"],
     icon_dir=str(HERE),
-    version_dir=str(HERE),
+    version_dir=str(HERE / "pad" if args.pad else HERE),
 )
