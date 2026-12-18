@@ -1,4 +1,4 @@
-"""PortallGames catalogue 2, using the existing RetroArch service and PG2 client."""
+"""PortallGames catalogue 3, using the existing RetroArch service and PG2 client."""
 from pathlib import Path
 import os
 import signal
@@ -7,7 +7,11 @@ import sys
 import time
 import app
 import connect
-from shelf import Shelf
+from resources import ensure
+from shelf import Shelf, save
+import language as lang
+from language import t
+from players import Players, PAD
 from covers import Covers, embedded
 from deck import Deck
 from transport import pump, render_size, logical_size
@@ -17,6 +21,9 @@ from sound import SoundRetro
 class Session(app.Session):
     def __init__(self, size, books, retro, panel, covers):
         super().__init__(size,books,retro)
+        lang.select(books.cfg.get('language',os.getenv('PG_LANG','en')))
+        self.players=Players()
+        self.next_refresh=0
         self.view=Deck(size,covers)
         self.panel=panel
         self.size=size
@@ -30,9 +37,31 @@ class Session(app.Session):
     def toggle(self,key):
         self.lib.toggle(key)
         self.covers.enabled=bool(self.lib.cfg.get('online'))
-        self.notice={'online':'Choisis un jeu pour afficher sa jaquette.',
-                     'audio':'Le réglage audio prendra effet au lancement du jeu.',
-                     'small':'Ferme puis rouvre la PAPP pour appliquer le profil.'}[key]
+        self.notice=t('restart') if key=='small' else ''
+
+    def pad(self,data):
+        if not self.players.multi:
+            self.players.legacy(data)
+        if self.page=='pads':
+            mask,*axes=PAD.unpack(data)
+            if mask & 0x102 == 0x102 and self.mask & 0x102 != 0x102:
+                self.action('back')
+            self.mask,self.axes=mask,axes
+            if time.monotonic()>=self.next_refresh:
+                self.dirty=True
+                self.next_refresh=time.monotonic()+.055
+            return
+        super().pad(data)
+
+    def multiplayer(self,data):
+        if not self.players.multi:
+            print('PG2 • 4 ports RetroPad',flush=True)
+        self.players.update(data,bool(self.game))
+        self.pad(self.players.states[0])
+
+    def keys(self):
+        if self.game and not self.retro.paused:
+            self.retro.keys(self.players.keys(self.touch,self.game.platform))
 
     def refresh(self):
         self.index=self.choice=self.option=0
@@ -40,21 +69,41 @@ class Session(app.Session):
         self.covers.local.cache_clear()
         embedded.cache_clear()
         count=len(self.lib.unresolved)
-        self.notice=f'{len(self.lib.all)-1} jeu(x) + Comète'
+        self.notice=f"{t('games')} · {len(self.lib.all)-1} + Comète"
         if count:
-            self.notice+=f'   •   {count} à classer dans Ajouter'
+            self.notice+=f"   •   {t('pending')} · {count}"
 
     def open(self,page):
         self.page=page
         self.index=self.choice=self.option=0
         if page=='import':
             self.refresh()
+        elif page=='language':
+            self.option=lang.active
 
     def panel_action(self,event):
         settings=self.page=='settings'
-        count=3 if settings else (4 if self.lib.unresolved else 1)
+        count=5 if settings else (4 if self.lib.unresolved else 1)
         if event=='back':
-            self.open('')
+            old=self.page
+            self.open('settings' if old in ('language','pads') else '')
+            if old=='pads':
+                self.option=1
+            return
+        if self.page=='pads':
+            return
+        if self.page=='language':
+            if event in ('down','up','left','right'):
+                self.option=(self.option+{'down':2,'up':-2,'left':-1,'right':1}[event])%len(lang.CODES)
+                return
+            if event.startswith('locale:'):
+                self.option=int(event[7:])%len(lang.CODES)
+            elif event!='play':
+                return
+            self.lib.cfg['language']=lang.CODES[self.option]
+            save(self.lib.settings,self.lib.cfg)
+            lang.select(self.lib.cfg['language'])
+            self.open('settings')
             return
         if event in ('up','down'):
             self.option=(self.option+(1 if event=='down' else -1))%count
@@ -68,7 +117,10 @@ class Session(app.Session):
         if event not in ('play','left','right'):
             return
         if settings:
-            self.toggle(('small','online','audio')[self.option])
+            if self.option<2:
+                self.open(('language','pads')[self.option])
+            else:
+                self.toggle(('small','online','audio')[self.option-2])
             return
         if self.option==0:
             self.refresh()
@@ -83,7 +135,7 @@ class Session(app.Session):
                 system=self.lib.unresolved[self.index][1][self.choice]
                 self.lib.assign(self.index,system)
                 self.open('')
-                self.notice='Jeu ajouté à la bibliothèque.'
+                self.notice=t('added')
 
     def action(self,event):
         if self.game or self.pending:
@@ -92,10 +144,10 @@ class Session(app.Session):
         self.dirty=True
         self.notice=''
         self.dwell=time.monotonic()+.45
-        if event=='refresh':
-            self.refresh()
-        elif self.page:
+        if self.page:
             self.panel_action(event)
+        elif event=='refresh':
+            self.refresh()
         elif event in ('import','settings'):
             self.open(event)
         elif event in ('left','right'):
@@ -113,9 +165,30 @@ class Session(app.Session):
         else:
             super().action(event)
 
+            if self.pending:
+                self.notice=t('starting')+' · '+self.pending.title
+
+    def finish(self,notice=''):
+        super().finish(t('error') if notice else '')
+
     def launch(self):
         self.retro.sound_enabled=bool(self.lib.cfg.get('audio'))
-        super().launch()
+        try:
+            reason=ensure(self.pending.platform,app.DATA,app.ROMS)
+            if reason:
+                print('PortallGames',self.pending.platform,reason,flush=True)
+                self.pending=None
+                self.notice=t(reason)
+                self.dirty=True
+                return
+            super().launch()
+        except OSError as err:
+            print('PortallGames launch',repr(err),flush=True)
+            self.pending=None
+            self.finish('error')
+            return
+        if not self.game:
+            self.notice=t('missing')
 
     def tick(self):
         super().tick()
@@ -164,7 +237,7 @@ def main():
     target=connect.config(os.environ['PG_SCREEN'].upper())
     books=Shelf(app.ROMS,app.DATA)
     covers=Covers(app.DATA)
-    print('PortallGames • catalogue 2 •',len(books.all)-1,'jeu(x) + Comète',flush=True)
+    print('PortallGames • catalogue 3 •',len(books.all)-1,'jeu(x) + Comète',flush=True)
     while True:
         try:
             address=connect.discover(target)

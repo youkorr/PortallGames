@@ -67,6 +67,11 @@ class SoundRetro(Retro):
         super().__init__(data,size)
         self.audio=PCM()
 
+    def keys(self,state):
+        if len(state) not in (16,64):
+            raise ValueError('Invalid input length')
+        super().keys(state.ljust(64,b'\0'))
+
     def start(self,game):
         self.sound_env=self.audio.start(self.folder/'sound.pcm') if self.sound_enabled else {'SDL_AUDIODRIVER':'dummy'}
         super().start(game)

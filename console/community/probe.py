@@ -1,0 +1,56 @@
+"""Inspect every configured adapter in its own child and report system coverage."""
+import ctypes as C
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from library import APP, SYSTEMS
+
+class Info(C.Structure):
+    _fields_=[('name',C.c_char_p),('version',C.c_char_p),('extensions',C.c_char_p),
+              ('fullpath',C.c_bool),('block_extract',C.c_bool)]
+
+def probe(key):
+    mod=C.CDLL(str(APP/'pad'/(key+'_libretro.so')))
+    for symbol in ('retro_init','retro_load_game','retro_run','retro_set_input_state',
+                   'retro_set_input_poll','retro_set_video_refresh','retro_deinit'):
+        getattr(mod,symbol)
+    if mod.retro_api_version()!=1:
+        raise RuntimeError('API')
+    info=Info()
+    mod.retro_get_system_info(C.byref(info))
+    if not info.name or not info.extensions:
+        raise RuntimeError('Missing core metadata')
+    formats=set(info.extensions.decode().lower().split('|'))
+    systems=[]
+    for system,(_,core,exts) in SYSTEMS.items():
+        if core==key:
+            systems.append(system)
+            expected=set(exts.split())
+            if not formats & expected:
+                raise RuntimeError(system+' has no usable format')
+            if expected-formats:
+                print('Format non déclaré',system,*sorted(expected-formats),flush=True)
+    print('API OK',key,'•',info.name.decode(errors='replace'),'•',','.join(systems),flush=True)
+
+def main():
+    if len(sys.argv)>1:
+        probe(sys.argv[1])
+        return
+    failed=[]
+    cores=sorted({v[1] for v in SYSTEMS.values()})
+    for key in cores:
+        try:
+            with tempfile.TemporaryDirectory() as work:
+                subprocess.run([sys.executable,'-B',__file__,key],timeout=18,check=True,
+                               env=dict(os.environ,HOME=work,XDG_RUNTIME_DIR=work))
+        except subprocess.SubprocessError as e:
+            print('ÉCHEC',key,e,flush=True)
+            failed.append(key)
+    print(f'API libretro {len(cores)-len(failed)}/{len(cores)} • {len(SYSTEMS)} systèmes • démarrage des jeux à tester')
+    if failed or len(cores)!=20 or len(SYSTEMS)!=27:
+        raise SystemExit(1)
+
+if __name__=='__main__':
+    main()

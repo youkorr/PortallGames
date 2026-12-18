@@ -114,7 +114,7 @@ class Salon(unittest.TestCase):
         s.action('next')
         self.assertEqual(len(lib.games),1)
         s.action('settings')
-        s.action('option:0')
+        s.action('option:2')
         check=Shelf(self.root,self.data)
         self.assertTrue(check.cfg['small'])
         self.assertFalse(check.cfg.get('audio'))

@@ -36,6 +36,8 @@ def exercise(panel,small,timed,audio):
             while True:
                 _,kind,cmd,x,y,w,h,packed=struct.unpack('<HBBHHHHI',app.read(screen,16))
                 if kind==255:
+                    if cmd==0xe4:
+                        assert (x,y)==(0x4750,0x134)
                     continue
                 payload=app.read(screen,packed>>10)
                 if kind==16:
@@ -54,7 +56,13 @@ def exercise(panel,small,timed,audio):
 
         def key(mask):
             for value in (mask,0):
-                screen.sendall(struct.pack('<cI4h2H',b'J',value,*app.ZERO))
+                state=struct.pack('<I4h2H',value,*app.ZERO)
+                if timed:
+                    screen.sendall(b'K'+bytes([15])+b''.join(
+                        struct.pack('<HH',123,i+1)+(state if i==0 else bytes(16))
+                        for i in range(4)))
+                else:
+                    screen.sendall(b'J'+state)
         def until(test):
             stop=time.monotonic()+9
             while time.monotonic()<stop:
@@ -99,4 +107,4 @@ def exercise(panel,small,timed,audio):
 def check():
     exercise((1024,600),False,False,False)
     exercise((1280,720),True,True,True)
-    print('Autotest catalogue 2 OK',flush=True)
+    print('Autotest catalogue 3 OK',flush=True)

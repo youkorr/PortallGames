@@ -5,6 +5,7 @@ import statistics
 import struct
 import time
 import app
+from players import OFFER
 
 CLOCK=time.monotonic
 DETAIL=struct.Struct('<H5I')
@@ -75,6 +76,7 @@ class Pace:
 
 
 def pump(sock,session):
+    sock.sendall(OFFER)
     number=0
     due=last=0
     last_pad=CLOCK()
@@ -120,6 +122,9 @@ def pump(sock,session):
         key=app.read(sock,1)
         if key==b'J':
             session.pad(app.read(sock,16))
+            last_pad=CLOCK()
+        elif key==b'K':
+            session.multiplayer(app.read(sock,81))
             last_pad=CLOCK()
         elif key==b'T':
             n=app.read(sock,1)[0]

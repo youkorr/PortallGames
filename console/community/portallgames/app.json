@@ -1,0 +1,7 @@
+{
+  "author": "youkorr",
+  "description": "Play your RetroArch games over Wi-Fi. Touch or up to 4 gamepads. Requires the PortallGames Docker server.",
+  "category": "games",
+  "license": "MIT",
+  "source": "https://github.com/youkorr/PortallGames/tree/test/portallgames-1-preview2"
+}

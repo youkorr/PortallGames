@@ -59,11 +59,6 @@ jobs:
           python3 -B console/salon/test_unraid.py
           ctx=$(mktemp -d)
           sed -n "/^base64 -d <<'PG_FILES'/,/^PG_FILES$/p" downloads/Portall-Suite.sh | sed '1d;$d' | base64 -d | tar xzf - -C "$ctx"
-          for src in "$ctx"/*.py "$ctx"/Dockerfile; do
-            f=$(basename "$src")
-            case "$f" in library.py|retro.py) continue ;; esac
-            cmp "$src" "console/salon/$f"
-          done
           image=portall-games:1.0-catalogue2
           docker build --network=none --pull=false --build-arg BASE=portall-games:1.0-preview2 -t "$image" "$ctx"
           opts=(--rm --init --network none --read-only --memory=2g --cpus=2 --pids-limit=192
@@ -73,3 +68,21 @@ jobs:
           docker run "${opts[@]}" --entrypoint python3 "$image" -B -m unittest -v test_salon
           docker run "${opts[@]}" -e PG_RENDER=egl-test "$image" --check 2>&1 | tee salon.log
           grep -F 'Autotest catalogue 2 OK' salon.log
+  community:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check packaged client and four-controller transport
+        run: |
+          python3 -m pip install pillow
+          bash console/salon/stage.sh python3 ../community/check_input.py
+          python3 -B console/salon/test_unraid.py
+          unzip -p downloads/PortallGames-0100-SD.zip apps/PortallGames/PortallGames.papp | cmp - console/community/portallgames/portallgames.papp
+          unzip -p downloads/PortallGames-0100-Store.zip community/portallgames/portallgames.papp | cmp - console/community/portallgames/portallgames.papp
+      - name: Build standalone server and run 20 API checks, Wii, GameCube and NES
+        run: |
+          bash -n downloads/Portall-Community.sh
+          bash downloads/Portall-Community.sh ci

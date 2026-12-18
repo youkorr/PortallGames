@@ -3,7 +3,9 @@ from functools import lru_cache
 import random
 
 from PIL import Image, ImageDraw, ImageOps, ImageFilter
-from ui import View, font, label, center
+from ui import View, font, center
+import language as lang
+from language import label, face, t
 from library import SYSTEMS
 
 NIGHT = '#090f1d'
@@ -92,11 +94,21 @@ def backdrop(game):
 
 
 def lines(title,pt,width,rows):
+    if any(ord(c)>=0x3000 for c in title):
+        out=['']
+        for c in title:
+            if face(title,pt).getlength(out[-1]+c)>width:
+                if len(out)==rows:
+                    out[-1]=out[-1][:-1]+'…'
+                    break
+                out.append('')
+            out[-1]+=c
+        return out
     words=title.split()
     out=[]
     while words and len(out)<rows:
         s=words.pop(0)
-        while words and font(pt,True).getlength(s+' '+words[0])<width:
+        while words and face(title,pt).getlength(s+' '+words[0])<width:
             s+=' '+words.pop(0)
         out.append(s)
     if words:
@@ -128,9 +140,23 @@ class Deck(View):
         self.units=(1024,600)
         return super().play(*args)
 
-    def pause(self,*args):
+    def pause(self,im,selection):
         self.units=(1024,600)
-        return super().pause(*args)
+        self.targets.clear()
+        im=Image.blend(im,Image.new('RGB',im.size,NIGHT),.78)
+        card=Image.new('RGB',(458,302),PANEL)
+        d=ImageDraw.Draw(card)
+        label(d,(229,48),t('pause'),31,WHITE,True,'mm')
+        for n,key in enumerate(('resume','leave')):
+            y=90+80*n
+            box=(24,y,434,y+64)
+            self.targets[key]=(307,149+y,717,213+y)
+            d.rounded_rectangle(box,13,MINT if n==selection else NIGHT)
+            label(d,center(box),t(key),22,NIGHT if n==selection else WHITE,True,'mm',394)
+        label(d,(229,265),f"A {t('ok')}   •   B {t('resume')}",17,MIST,True,'mm',430)
+        w,h=self.size
+        im.paste(card.resize((458*w//1024,302*h//600)),(283*w//1024,149*h//600))
+        return im
 
     def key(self,d,name,box,text,pt=18,active=False,fg=WHITE):
         self.targets[name]=box
@@ -146,14 +172,14 @@ class Deck(View):
         if w>=925 or self.tall:
             label(d,(77,40),'PortallGames',23,WHITE,True)
         x=w-211
-        self.key(d,'import',(x,17,x+124,63),'+  Ajouter',17)
+        self.key(d,'import',(x,17,x+124,63),'+ '+t('add'),17)
         if lib.unresolved:
             d.ellipse((x+111,15,x+126,30),GOLD)
         self.key(d,'settings',(w-76,17,w-23,63),'⚙',26)
         y=105 if self.tall else 40
         mid=w//2 if self.tall else (w-6)//2 if w>=925 else (w-124)//2
         step=175 if self.tall else min(143,(w-(488 if w>=925 else 330))//3)
-        for i,tab in enumerate(('Mes jeux','Favoris','Récents')):
+        for i,tab in enumerate((t('games'),t('favs'),t('recent'))):
             xc=mid+(i-1)*step
             self.targets[f'tab:{i}']=(xc-step//2,y-28,xc+step//2,y+29)
             label(d,(xc,y),tab,17 if step<118 else 20,MINT if i==lib.tab else MIST,True,'mm',step-4)
@@ -183,18 +209,18 @@ class Deck(View):
         round_paste(im,bg,24,top,24)
         x=52
         y=bottom-186 if tall else top+41
-        info='DÉMO  /  NES' if g.uid=='@demo' else g.system.upper()+'   /   '+g.path.suffix[1:].upper()
+        info=t('demo')+' / NES' if g.uid=='@demo' else g.system.upper()+'   /   '+g.path.suffix[1:].upper()
         label(d,(x,y),info,16,MINT,True)
         text_width=width-50 if tall else int(width*.50)
         pt=34 if tall else min(48,int(width*.055))
         rows=2 if tall else 3
-        while pt>25 and font(pt,True).getlength(g.title)>text_width*rows*.90:
+        while pt>25 and face(g.title,pt).getlength(g.title)>text_width*rows*.90:
             pt-=2
         for j,s in enumerate(lines(g.title,pt,text_width,rows)):
             label(d,(x,y+18+pt//2+j*(pt+3)),s,pt,WHITE,True,limit=text_width)
         if g.uid=='@demo' and not tall:
-            label(d,(x,y+111),'Attrape les cristaux de la comète.',18,MIST,limit=text_width)
-        self.key(d,'play',(x,bottom-80,x+197,bottom-25),'▶    Jouer',21,True)
+            label(d,(x,y+111),t('catch'),18,MIST,limit=text_width)
+        self.key(d,'play',(x,bottom-80,x+197,bottom-25),'▶ '+t('play'),21,True)
         fav=g.uid in lib.favorites
         self.key(d,'fav',(x+210,bottom-80,x+273,bottom-25),'★' if fav else '☆',28,False,GOLD if fav else WHITE)
 
@@ -203,7 +229,7 @@ class Deck(View):
         total=len(lib.games)
         count=min(total,self.slots)
         first=lib.pos//self.slots*self.slots
-        label(d,(26,y+14),'Bibliothèque' if not lib.tab else ('Favoris' if lib.tab==1 else 'Récents'),19,WHITE,True)
+        label(d,(26,y+14),(t('library'),t('favs'),t('recent'))[lib.tab],19,WHITE,True)
         label(d,(w-28,y+14),f'{lib.pos+1}  /  {total}',16,MIST,True,'rm')
         left=77 if total>self.slots else 26
         if total>self.slots:
@@ -230,10 +256,11 @@ class Deck(View):
 
     def panel(self,d,lib,state):
         w,h=self.canvas
-        add=state.page=='import'
-        label(d,(32,49),'Ajouter des jeux' if add else 'Réglages',31,WHITE,True)
-        self.key(d,'back',(w-170,23,w-28,76),'‹   Retour',19)
+        page=state.page
+        label(d,(32,49),t(page),31,WHITE,True,limit=w-210)
+        self.key(d,'back',(w-170,23,w-28,76),'‹ '+t('back'),19)
         d.line((30,94,w-30,94),'#2d425e',2)
+
         def row(n,title,desc,value):
             at=150+n*108
             box=(30,at,w-30,at+93)
@@ -242,27 +269,58 @@ class Deck(View):
             label(d,(51,at+29),title,21,WHITE,True,limit=w-282)
             label(d,(w-55,at+29),value,18,MINT,True,'rm',180)
             label(d,(51,at+63),desc,16,MIST,limit=w-104)
-        if add:
-            label(d,(33,123),'Depuis ton PC, ouvre le partage privé PortallGames.',18,MIST)
-            row(0,'Relire les jeux',r'Dépose tes fichiers dans PortallGames\roms puis actualise.','↻   Actualiser')
+
+        if page=='language':
+            for n,name in enumerate(lang.NAMES):
+                x=30+(n%2)*(w-46)//2
+                y=116+(n//2)*85
+                self.key(d,'locale:'+str(n),(x,y,x+(w-74)//2,y+71),name,23,state.option==n)
+        elif page=='pads':
+            label(d,(33,122),t('padhelp'),18,MIST,limit=w-67)
+            for i,ident,buttons,values in state.players.readings():
+                y=150+i*97
+                live=ident is not None or (not i and not state.players.multi)
+                d.rounded_rectangle((30,y,w-30,y+86),15,PANEL)
+                label(d,(49,y+43),f'P{i+1}',26,MINT if live else MIST,True)
+                if live:
+                    name='%04X:%04X'%ident if ident else 'PG2'
+                    label(d,(118,y+25),name,17,MIST,True)
+                    label(d,(260,y+25),buttons,20,GOLD,True,limit=w-316)
+                    coords='L (%d, %d)     R (%d, %d)     LT %d     RT %d'%values
+                    label(d,(118,y+59),coords,18,WHITE,limit=w-168)
+                else:
+                    label(d,(118,y+43),t('inactive'),18,MIST)
+        elif page=='import':
+            label(d,(33,123),t('frompc'),18,MIST,limit=w-66)
+            row(0,t('library'),t('drop'),'↻ '+t('scan'))
             if lib.unresolved:
                 path,choices=lib.unresolved[state.index]
-                row(1,path.name,'Utilise les flèches pour passer au prochain fichier.',f'‹  {state.index+1} / {len(lib.unresolved)}  ›')
-                row(2,'Associer à une console','Choisis avec ← → ou touche le nom de la console.','‹ '+SYSTEMS[choices[state.choice]][0]+' ›')
-                self.key(d,'associate',(35,483,w-35,541),'Confirmer la console',20,state.option==3)
+                row(1,path.name,t('file'),f'‹  {state.index+1} / {len(lib.unresolved)}  ›')
+                row(2,t('console'),t('choose_console'),'‹ '+SYSTEMS[choices[state.choice]][0]+' ›')
+                self.key(d,'associate',(35,483,w-35,541),t('confirm'),20,state.option==3)
             else:
-                row(1,'Jeux sur plusieurs fichiers','Place le fichier CUE et toutes les pistes ensemble, par console.','psx, saturn…')
-                row(2,'Aucun fichier à classer','Pour une jaquette locale, ajoute un PNG ou JPG du même nom.',f'{len(lib.all)-1} jeu(x)')
+                row(1,t('multi'),t('cue'),'psx, saturn…')
+                row(2,t('sorted'),t('local'),str(len(lib.all)-1))
                 if lib.ignored:
-                    label(d,(39,503),f'{lib.ignored} fichier(s) à la racine hors import direct.',18,GOLD)
+                    label(d,(39,503),f"{t('skipped')} · {lib.ignored}",18,GOLD,limit=w-76)
                 self.targets.pop('option:1')
                 self.targets.pop('option:2')
         else:
-            label(d,(33,122),f'Écran  {state.panel[0]} × {state.panel[1]}     /     Flux  {state.size[0]} × {state.size[1]}',18,MIST,True)
-            row(0,'Profil vidéo','Change la résolution à la prochaine connexion.','Fluide' if lib.cfg.get('small') else 'Natif')
-            row(1,'Jaquettes en ligne','Recherche par titre sur GitHub (Libretro). Aucun jeu envoyé.','Activées' if lib.cfg.get('online') else 'Désactivées')
-            row(2,'Son du Launcher • essai','Stéréo 48 kHz. Sortie Bluetooth à sélectionner sur le P4.','Activé' if lib.cfg.get('audio') else 'Coupé')
-            label(d,(34,505),'Les réglages sont conservés sur le serveur.',17,MIST)
+            label(d,(33,122),f"{t('display')} {state.panel[0]} × {state.panel[1]}   /   {t('stream')} {state.size[0]} × {state.size[1]}",18,MIST,True,limit=w-66)
+            for n,(name,value,hint) in enumerate((
+                ('language',t('name')+'  ›',''),
+                ('pads',t('test')+'  ›',''),
+                ('profile',t('fast' if lib.cfg.get('small') else 'native'),t('restart')),
+                ('online',t('on' if lib.cfg.get('online') else 'off'),t('privacy')),
+                ('audio',t('on' if lib.cfg.get('audio') else 'off'),t('audiohelp')))):
+                y=146+n*80
+                self.targets['option:'+str(n)]=(30,y,w-30,y+71)
+                d.rounded_rectangle((30,y,w-30,y+71),14,PANEL,MINT if state.option==n else None,2)
+                center_y=y+(22 if hint else 36)
+                label(d,(50,center_y),t(name),21,WHITE,True,limit=w-304)
+                label(d,(w-50,center_y),value,19,MINT,True,'rm',190)
+                if hint:
+                    label(d,(50,y+50),hint,16,MIST,limit=w-100)
 
     def home(self,lib,state):
         self.units=self.canvas
@@ -278,14 +336,17 @@ class Deck(View):
                 self.hero(im,d,lib.current,lib,148 if self.tall else 81,h-222)
                 self.strip(im,d,lib,h-205)
             else:
-                label(d,(w//2,h//2-56),'Aucun favori' if lib.tab==1 else 'Aucun jeu récent',29,WHITE,True,'mm')
-                self.key(d,'back',(w//2-140,h//2,w//2+140,h//2+62),'Voir mes jeux',21,True)
+                label(d,(w//2,h//2-56),t('emptyfav' if lib.tab==1 else 'emptyrec'),29,WHITE,True,'mm')
+                self.key(d,'back',(w//2-140,h//2,w//2+140,h//2+62),t('games'),21,True)
         d.line((24,h-46,w-24,h-46),'#20304a')
-        if state.notice:
+        if state.page=='pads':
+            text=t('legacy') if not state.players.multi else 'P1  /  P2  /  P3  /  P4'
+            label(d,(w//2,h-23),text,16,MIST,True,'mm',w-50)
+        elif state.notice:
             label(d,(w//2,h-23),state.notice,16,GOLD,True,'mm',w-50)
         elif state.page:
-            label(d,(w//2,h-23),'↕ Choisir   •   A Valider   •   B Retour',16,MIST,True,'mm')
+            label(d,(w//2,h-23),f"↕ {t('choose')}  •  A {t('ok')}  •  B {t('back')}",16,MIST,True,'mm')
         else:
-            hints='← → Choisir  •  L / R Onglets  •  A Jouer  •  Y Favori  •  X Actualiser  •  L + R Pause'
+            hints=f"← → {t('choose')}  •  L/R {t('tabs')}  •  A {t('play')}  •  Y {t('fav')}  •  X {t('scan')}  •  L+R {t('pause')}"
             label(d,(w//2,h-23),hints,14 if w<860 else 16,MIST,True,'mm',w-36)
         return im.resize(self.size,Image.Resampling.LANCZOS) if im.size!=self.size else im

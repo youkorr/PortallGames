@@ -21,6 +21,9 @@
 #include <string.h>
 
 #include "glyphs.h"
+#ifdef PG_PAD
+#include "team.h"
+#endif
 #ifdef PG_ONE
 #include "pg_time.h"
 #endif
@@ -37,6 +40,9 @@ __attribute__((section(".papp_manifest"),
 #elif defined(PG_PAD) && !defined(PG_ONE)
     .id = "game.portallpad",
     .name = "PortallPad",
+#elif defined(PG_ONE)
+    .id = "youkorr.portallgames",
+    .name = "PortallGames",
 #else
     .id = "game.portallgames",
     .name = "PortallGames",
@@ -200,18 +206,17 @@ static void ipv4_text(const papp_if_net_t *net, char *out, size_t n) {
   snprintf(out, n, "%u.%u.%u.%u", info.ip[0], info.ip[1], info.ip[2],
            info.ip[3]);
 }
-#ifdef PG_PAD
-// Board buttons can occupy slot 0. Keep one coherent report, with priority
-// for the 2017 SHIELD, then an identified device, then a board-only slot.
+#if defined(PG_PAD) && !defined(PG_ONE)
+// Legacy diagnostic panel. Prefer an identified device over board buttons.
 static int selected_pad(papp_gamepad_t &out) {
   int slot=-1, best=0;
   out={};
   for(int i=0; i<PAPP_MAX_PLAYERS; ++i) {
     papp_gamepad_t p{};
     if(!papp_input_gamepad(i,&p)) continue;
-    int score=(p.vid==0x0955 && p.pid==0x7214) ? 3 : (p.vid || p.pid) ? 2 : 1;
+    int score=(p.vid || p.pid) ? 2 : 1;
     if(score>best) { out=p; slot=i; best=score; }
-    if(best==3) break;
+    if(best==2) break;
   }
   return slot;
 }
@@ -225,15 +230,16 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   const uint16_t cyan = PAPP_RGB565(0, 224, 240);
   fill(W/2-25, H/10-6, 50, 5, cyan);
   centred(H*21/100, "PortallGames " PAPP_APP_VERSION, W >= 640 && H >= 360, INK);
-  centred(H*32/100, !strcmp(ip, "0.0.0.0") ? "Connexion au Wi-Fi..." : "Recherche du serveur...", false, FAINT);
+  centred(H*32/100, !strcmp(ip, "0.0.0.0") ? "Wi-Fi  ..." : "Wi-Fi  /  LAN  ...", false, FAINT);
   snprintf(line, sizeof line, "ID   %s", panel_id);
   centred(H*47/100, line, W >= 480 && H >= 360, cyan);
   snprintf(line, sizeof line, "%s:%u    /    %dx%d", ip, (unsigned)PORT, W, H);
   centred(H*57/100, line, false, FAINT);
-  papp_gamepad_t pad{};
-  const bool pad_ok = selected_pad(pad) >= 0 && (pad.vid || pad.pid);
-  if (H >= 400)
-    centred(H*66/100, pad_ok ? "Manette disponible" : "Commandes tactiles disponibles", false, INK);
+  uint8_t reports[PG_REPORT_SIZE];
+  pg_report(reports,true);
+  snprintf(line,sizeof line,"P1 %c     P2 %c     P3 %c     P4 %c",
+           reports[1]&1?'+':'-', reports[1]&2?'+':'-', reports[1]&4?'+':'-', reports[1]&8?'+':'-');
+  if (H >= 400) centred(H*66/100,line,false,INK);
 #else
   int y = H / 6;
 #ifdef PG_PAD
@@ -283,7 +289,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   button_y = H - button_h - H / 10;
   fill(button_x, button_y, button_w, button_h, PAPP_RGB565(44, 52, 66));
 #ifdef PG_ONE
-  const char *back = "Retour au Launcher";
+  const char *back = "<  Launcher";
 #else
   const char *back = "Back to the launcher";
 #endif
@@ -291,7 +297,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
        button_y + 40, back, false, INK);
 #ifdef PG_ONE
   if (H >= 420 && W >= 580)
-    centred(H - 18, "En jeu, touchez le menu en haut a droite.", false, FAINT);
+    centred(H - 18, "L + R    /    II", false, FAINT);
 #else
   centred(H - 18,
           "Or hold three fingers on the screen, or press HOME. "
@@ -459,6 +465,9 @@ struct Reader {
   papp_sock_t *sock;
   papp_queue_t *free_q, *ready_q;
   volatile bool stop;
+#ifdef PG_ONE
+  uint32_t team;
+#endif
   volatile int64_t heard;
 };
 
@@ -497,6 +506,7 @@ static int reader_main(void *arg) {
                       (uint32_t)header[14] << 16 | (uint32_t)header[15] << 24;
     it.len = packed >> 10;
 #ifdef PG_ONE
+    if (pg_team_request(header)) __atomic_store_n(&r->team,1,__ATOMIC_RELEASE);
     if (it.type == TYPE_JPEG && header[3] == 0xd1) {
       it.times.active = true;
       it.times.id = (uint16_t)(packed & 1023);
@@ -550,7 +560,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     return false;
   last_touch_len = 0;
 #ifdef PG_PAD
-  uint8_t prior[17]={};
+  uint8_t prior[PG_REPORT_SIZE]={};
   int64_t last_pad=0;
 #else
   unsigned previous=~0u;
@@ -562,6 +572,9 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   r.net = net;
   r.sock = s;
   r.stop = false;
+#ifdef PG_ONE
+  r.team = 0;
+#endif
   r.heard = papp_time_us();
   r.free_q = papp_queue_create(SLOTS, 1);
   r.ready_q = papp_queue_create(SLOTS + 1, sizeof(Item));  // + the CLOSED
@@ -665,22 +678,20 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       presented = now;
       changed = false;
     }
-    papp_gamepad_t pad{};
 #ifdef PG_PAD
-    selected_pad(pad);
-    // Little-endian P4. Send complete states, including release on disconnect.
-    uint8_t state[17]={'J'};
-    memcpy(state+1,&pad.buttons,4);
-    int16_t axes[]={pad.lx,pad.ly,pad.rx,pad.ry};
-    uint16_t triggers[]={pad.lt,pad.rt};
-    memcpy(state+5,axes,8);
-    memcpy(state+13,triggers,4);
-    if(now-last_pad>=250000 || (now-last_pad>=8000 && memcmp(prior,state,17))){
-      if(!send_all(net,s,state,17)) failed=true;
-      memcpy(prior,state,17);
+    uint8_t state[PG_REPORT_SIZE];
+    bool team=false;
+#ifdef PG_ONE
+    team=__atomic_load_n(&r.team,__ATOMIC_ACQUIRE)!=0;
+#endif
+    const int bytes=pg_report(state,team);
+    if(now-last_pad>=250000 || (now-last_pad>=8000 && memcmp(prior,state,bytes))){
+      if(!send_all(net,s,state,bytes)) failed=true;
+      memcpy(prior,state,bytes);
       last_pad=now;
     }
 #else
+    papp_gamepad_t pad{};
     bool plugged=papp_input_gamepad(0,&pad);
     unsigned keys=plugged ? pad.buttons : 0;
     if(papp_input_key_down(80)||pad.lx < -10000) keys|=PAPP_BTN_LEFT;
@@ -766,7 +777,7 @@ int main(int, char **) {
       return -1;
   fill(0, 0, W, H, BG);
 #ifdef PG_ONE
-  centred(H / 2, "Connexion au Wi-Fi...", false, INK);
+  centred(H / 2, "Wi-Fi ...", false, INK);
 #else
   centred(H / 2, "Joining the network...", false, INK);
 #endif
