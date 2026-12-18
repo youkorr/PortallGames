@@ -1,3 +1,11 @@
+# PortallGames 1.0 · Catalogue 2 pour Unraid
+
+[Mise à jour de PortallGames-Plus](downloads/Portall-Suite.sh) · [Guide, nettoyage ciblé et retour arrière](console/salon/README.md)
+
+Bibliothèque tactile et manette, jaquettes, import depuis le partage privé et profils vidéo adaptés au Launcher. Nécessite le catalogue 1 local. Le script affiche un bilan par défaut.
+
+![Menu du catalogue 2 sur un écran simulé](console/salon/apercu.jpg)
+
 # PortallGames 1.0 · Aperçu 2 Intel
 
 [Extension Unraid](downloads/PortallGames-1-preview2-Unraid.tgz) · [Guide Intel et retour arrière](console/gpu/README.md) · [SHA-256](downloads/PortallGames-1-preview2.sha256)

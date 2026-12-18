@@ -1,0 +1,102 @@
+"""Exercise the actual RetroArch child, the menu and the PG2 transport with a local P4 stand-in."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import io
+import socket
+import struct
+import tempfile
+import time
+from PIL import Image,ImageChops
+import app
+from covers import Covers
+from shelf import Shelf
+from transport import render_size
+
+
+def exercise(panel,small,timed,audio):
+    from salon import serve
+    size=render_size(panel,small)
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as pool:
+        data=Path(tmp)
+        app.DATA=data
+        games=Shelf(data/'empty',data)
+        games.cfg.update(small=small,audio=audio)
+        server,screen=socket.socketpair()
+        def run():
+            with server:
+                try:
+                    serve(server,games,Covers(data))
+                except EOFError:
+                    pass
+        future=pool.submit(run)
+        pcm=0
+        measured=0
+        def frame():
+            nonlocal pcm,measured
+            while True:
+                _,kind,cmd,x,y,w,h,packed=struct.unpack('<HBBHHHHI',app.read(screen,16))
+                if kind==255:
+                    continue
+                payload=app.read(screen,packed>>10)
+                if kind==16:
+                    assert audio and (w,h)==(2,48000) and len(payload)==3840
+                    pcm+=1
+                    continue
+                assert (kind,x,y,w,h)==(3,0,0,*size)
+                im=Image.open(io.BytesIO(payload)).convert('RGB')
+                assert im.size==size
+                if cmd==209 and timed:
+                    screen.sendall(struct.pack('<cH5I',b'M',packed&1023,500,40,1200,0,80))
+                    measured+=1
+                else:
+                    screen.sendall(b'R')
+                return im
+
+        def key(mask):
+            for value in (mask,0):
+                screen.sendall(struct.pack('<cI4h2H',b'J',value,*app.ZERO))
+        def until(test):
+            stop=time.monotonic()+9
+            while time.monotonic()<stop:
+                im=frame()
+                if test(im):
+                    return
+            raise TimeoutError('Écran attendu absent')
+        def paused(im):
+            r,g,b=im.getpixel((size[0]*332//1024,size[1]*275//600))
+            return g>198 and b>180 and r<140
+        with screen:
+            screen.settimeout(10)
+            screen.sendall(struct.pack('<3sHH',b'PG2',*panel))
+            try:
+                menu=frame()
+                key(1)
+                frame()
+                t=time.monotonic()
+                while time.monotonic()-t<7.7:
+                    game=frame()
+                assert games.recent==['@demo']
+                assert game.getpixel((size[0]//2,size[1]//2))!=(0,0,0)
+                assert ImageChops.difference(menu,game).getbbox()
+                assert (pcm>0)==audio and (measured>0)==timed
+                key(app.BOTH)
+                until(paused)
+                def tap(x,y):
+                    screen.sendall(struct.pack('<cBBHH',b'T',1,1,x*size[0]//1024,y*size[1]//600)+b'T\x00')
+                tap(502,266)
+                until(lambda im:not paused(im))
+                tap(969,31)
+                until(paused)
+                tap(502,350)
+                until(lambda im:not ImageChops.difference(menu,im).getbbox())
+            except EOFError:
+                future.result()
+                raise
+        future.result(timeout=8)
+        print('OK • Comète, pause, reprise, retour',panel,size,'M',measured,'PCM',pcm,flush=True)
+
+
+def check():
+    exercise((1024,600),False,False,False)
+    exercise((1280,720),True,True,True)
+    print('Autotest catalogue 2 OK',flush=True)

@@ -1,0 +1,142 @@
+"""Single outstanding PG2 frame, bounded JPEG feedback, optional client telemetry."""
+import math
+import select
+import statistics
+import struct
+import time
+import app
+
+CLOCK=time.monotonic
+DETAIL=struct.Struct('<H5I')
+SCALED={(1024,600):(816,480),(1280,720):(1024,576),(800,480):(640,384)}
+
+def logical_size(hello):
+    # Some Launchers report the portrait orientation of the same panel.
+    if len(hello)==7 and hello[:3]==b'PG2':
+        w,h=struct.unpack_from('<HH',hello,3)
+        if w<h:
+            app.resolution(struct.pack('<3sHH',b'PG2',h,w))
+            return w,h
+    return app.resolution(hello)
+
+
+def render_size(panel,small):
+    if not small:
+        return panel
+    if panel[0]<panel[1]:
+        return render_size(panel[::-1],small)[::-1]
+    if panel in SCALED:
+        return SCALED[panel]
+    # Keep smaller displays native. Only use exact 1.25x PPA scaling otherwise.
+    w,h=panel
+    if min(w,h)>=480 and w%20==0 and h%20==0:
+        return w*4//5,h*4//5
+    return panel
+
+
+class Pace:
+    def __init__(self):
+        self.q=68
+        self.samples=[]
+        self.rows=[]
+        self.start=None
+
+    def adapt(self,seconds):
+        self.samples.append(seconds)
+        if len(self.samples)==24:
+            typical=statistics.median(self.samples)
+            if typical>.034:
+                self.q=max(52,self.q-4)
+            elif typical<.028:
+                self.q=min(78,self.q+2)
+            self.samples.clear()
+
+    def record(self,stamp,begin,captured,encoded,length,details):
+        self.adapt(stamp-begin)
+        if self.start is None:
+            self.start=stamp
+            return
+        self.rows.append((stamp-begin,captured-begin,encoded-captured,stamp-encoded,length,details))
+        span=stamp-self.start
+        if span<5:
+            return
+        cycle,capture,jpeg,trip,n,extra=zip(*self.rows)
+        def ms(vals):
+            return statistics.mean(vals)*1000
+        p95=sorted(cycle)[math.ceil(.95*len(cycle))-1]*1000
+        print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio '
+              f'capture_ms={ms(capture):.1f} jpeg_ms={ms(jpeg):.1f} trajet_ms={ms(trip):.1f} '
+              f'cycle_P95_ms={p95:.1f}',flush=True)
+        if all(extra):
+            v=tuple(statistics.mean(col)/1000 for col in zip(*extra))
+            print('P4 • réception %.2f • file %.2f • JPEG %.2f • attente %.2f • présentation %.2f ms'%v,flush=True)
+        self.start=stamp
+        self.rows.clear()
+
+
+def pump(sock,session):
+    number=0
+    due=last=0
+    last_pad=CLOCK()
+    pending=pace=None
+    fps=app.rate()
+    while True:
+        session.tick()
+        now=CLOCK()
+        if now-last_pad>10 or (pending and now-pending[1]>6):
+            raise TimeoutError('P4 sans réponse')
+        live=session.game and not session.retro.paused
+        if not live:
+            pace=None
+            due=0
+        elif pace is None:
+            pace=Pace()
+            fps=app.rate()
+        if not pending and (session.dirty or (live and now>=due)):
+            im=session.render()
+            captured=CLOCK()
+            packet=app.picture(im,number,pace.q if live else 91)
+            if live:
+                packet=packet[:3]+b'\xd1'+packet[4:]
+            encoded=CLOCK()
+            sock.sendall(packet)
+            pending=(number%1024,now,captured,encoded,len(packet)-16,
+                     pace if live and session.tracked else None,session.pending is not None)
+            due=app.next_frame(now,fps) if live else 0
+            last=CLOCK()
+            number+=1
+        elif not pending and not live and now-last>=3:
+            sock.sendall(struct.pack('<HBBHHHHI',0,255,0,0,0,0,0,0))
+            last=CLOCK()
+        delay=max(0,due-CLOCK()) if live and not pending else .1
+        # The main thread serializes JPEG and PCM writes, never mixing headers.
+        if live and session.retro.sound_enabled:
+            packet=session.retro.audio.pop()
+            if packet:
+                sock.sendall(packet)
+            delay=min(delay,.009)
+        if not select.select([sock],[],[],delay)[0]:
+            continue
+        key=app.read(sock,1)
+        if key==b'J':
+            session.pad(app.read(sock,16))
+            last_pad=CLOCK()
+        elif key==b'T':
+            n=app.read(sock,1)[0]
+            if n>5:
+                raise ValueError('Trop de contacts')
+            session.fingers(app.read(sock,5*n))
+        elif key in (b'R',b'M') and pending:
+            serial,begin,captured,encoded,length,measure,launch=pending
+            pending=None
+            details=None
+            if key==b'M':
+                ref,*details=DETAIL.unpack(app.read(sock,DETAIL.size))
+                if ref!=serial:
+                    raise ValueError('Confirmation P4 décalée')
+            if launch:
+                session.launch()
+            if measure is not None and measure is pace:
+                pace.record(CLOCK(),begin,captured,encoded,length,details)
+        else:
+            raise ValueError('Réponse PG2 inattendue')
