@@ -7,7 +7,7 @@ import sys
 import time
 import app
 import connect
-from resources import ensure
+from resources import select_core
 from shelf import Shelf, save
 import language as lang
 from language import t
@@ -174,7 +174,7 @@ class Session(app.Session):
     def launch(self):
         self.retro.sound_enabled=bool(self.lib.cfg.get('audio'))
         try:
-            reason=ensure(self.pending.platform,app.DATA,app.ROMS)
+            self.pending,reason=select_core(self.pending,app.DATA,app.ROMS)
             if reason:
                 print('PortallGames',self.pending.platform,reason,flush=True)
                 self.pending=None

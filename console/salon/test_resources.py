@@ -45,3 +45,16 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(list(dest.iterdir()),[dest/p.name])
         self.assertTrue((dest/p.name).samefile(p))
         self.assertIsNone(self.check('ps2'))
+
+    def test_select_core(self):
+        from resources import select_core
+        from library import Game
+        game=Game('ps2/demo.iso',self.path/'demo.iso','ps2','Demo')
+        alt,reason=select_core(game,self.data,self.roms,'auto')
+        self.assertIsNone(reason)
+        self.assertEqual(alt.core.name,'play_libretro.so')
+        self.assertEqual(select_core(game,self.data,self.roms,'pcsx2')[1],'ps2bios')
+        with (self.data/'system/pcsx2/bios/console.BIN').open('wb') as f:
+            f.truncate(4*1024**2)
+        self.assertEqual(select_core(game,self.data,self.roms,'auto'),(game,None))
+        self.assertEqual(select_core(game,self.data,self.roms,'play'),(alt,None))

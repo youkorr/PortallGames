@@ -47,3 +47,23 @@ def ensure(platform,data,roms,bundle=APP/'system'):
         if not any(candidate(p) for p in bios.iterdir() if not p.name.startswith('.')):
             return 'ps2bios'
     return None
+
+
+PLAY={'iso','cso','chd','cue','elf','isz'}
+
+def select_core(game,data,roms,mode=None):
+    from dataclasses import replace
+    issue=ensure(game.platform,data,roms)
+    if game.platform!='ps2':
+        return game,issue
+    mode=mode or os.environ.get('PG_PS2','auto')
+    ext=game.path.suffix[1:].lower()
+    if mode=='play' or (mode=='auto' and (issue=='ps2bios' or ext=='isz') and ext in PLAY):
+        if ext not in PLAY:
+            return game,'ps2format'
+        print('PS2 • Play! •',ext,'•',issue or mode,flush=True)
+        return replace(game,engine='play'),None
+    if mode not in ('pcsx2','auto') or ext=='isz':
+        return game,'ps2format'
+    print('PS2 • PCSX2 •',ext,'•',issue or mode,flush=True)
+    return game,issue

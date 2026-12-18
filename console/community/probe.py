@@ -23,7 +23,9 @@ def probe(key):
     if not info.name or not info.extensions:
         raise RuntimeError('Missing core metadata')
     formats=set(info.extensions.decode().lower().split('|'))
-    systems=[]
+    if key=='play' and not {'iso','chd','elf','cso','cue','isz'}.issubset(formats):
+        raise RuntimeError('Play! formats changed')
+    systems=['ps2 (Play!)'] if key=='play' else []
     for system,(_,core,exts) in SYSTEMS.items():
         if core==key:
             systems.append(system)
@@ -39,7 +41,7 @@ def main():
         probe(sys.argv[1])
         return
     failed=[]
-    cores=sorted({v[1] for v in SYSTEMS.values()})
+    cores=sorted({v[1] for v in SYSTEMS.values()}|{'play'})
     for key in cores:
         try:
             with tempfile.TemporaryDirectory() as work:
@@ -49,7 +51,7 @@ def main():
             print('ÉCHEC',key,e,flush=True)
             failed.append(key)
     print(f'API libretro {len(cores)-len(failed)}/{len(cores)} • {len(SYSTEMS)} systèmes • démarrage des jeux à tester')
-    if failed or len(cores)!=20 or len(SYSTEMS)!=27:
+    if failed or len(cores)!=21 or len(SYSTEMS)!=27:
         raise SystemExit(1)
 
 if __name__=='__main__':

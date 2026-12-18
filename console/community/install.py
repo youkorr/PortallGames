@@ -7,8 +7,11 @@ from resources import DOLPHIN
 
 inputs=Path('inputs')
 system=Path('system')
-if (inputs/'index').exists():
+if (inputs/'assets.zip').exists():
     cores.install(inputs,Path.cwd())
+else:
+    # On a catalogue 1/2 upgrade install only the new PS2 alternative.
+    cores.install_play(inputs,Path.cwd())
 for stem,prefix,required in (
     ('Dolphin','dolphin-emu/Sys',DOLPHIN),
     ('LRPS2','pcsx2/resources',('GameIndex.yaml',))
@@ -18,6 +21,9 @@ for stem,prefix,required in (
             raise ValueError(stem)
         for f in z.infolist():
             if f.is_dir():
+                continue
+            if stem=='Dolphin' and f.filename=='dolphin-emu/license.txt':
+                z.extract(f,system)
                 continue
             if not f.filename.startswith(prefix+'/') or '..' in Path(f.filename).parts:
                 raise ValueError(f.filename)

@@ -8,7 +8,9 @@ import tempfile
 import time
 from library import APP,Game,SYSTEMS
 from shelf import Shelf
-from resources import ensure
+from resources import select_core
+from cards import CARDS
+from ps2card import ps2
 from sound import SoundRetro
 from dol import card
 
@@ -35,7 +37,7 @@ def link_existing(data):
 def test(data,game,fixture):
     if not fixture:
         link_existing(data)
-    reason=ensure(game.platform,data,ROMS)
+    game,reason=select_core(game,data,ROMS,'play' if fixture else None)
     if reason:
         print('BLOQUÉ',game.platform,reason,'roms/bios/ps2' if reason=='ps2bios' else '',flush=True)
         return 2
@@ -52,7 +54,8 @@ def test(data,game,fixture):
             im=retro.frame()
             if fixture:
                 r,g,b=im.getpixel((320,240))
-                if g>205 and r<65 and b<65:
+                if ((game.platform=='gb' and 135<g<190 and abs(g-r)<10 and abs(g-b)<10) or
+                    (game.platform!='gb' and g>165 and r<65 and b<65)):
                     print('MIRE OK',game.platform,(r,g,b),flush=True)
                     return 0
             else:
@@ -73,8 +76,14 @@ def child(args):
         os.environ.update(HOME=str(data),XDG_RUNTIME_DIR=str(data))
         system=args[0]
         if len(args)==1:
-            p=data/'test.dol'
-            p.write_bytes(card(system=='wii'))
+            if system=='ps2':
+                ext,build='elf',ps2
+            elif system in CARDS:
+                ext,build=CARDS[system]
+            else:
+                ext,build='dol',lambda:card(system=='wii')
+            p=data/('test.'+ext)
+            p.write_bytes(build())
             return test(data,Game('@test',p,system,'Portall'),True)
         path=ROMS/args[1]
         if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(ROMS):
@@ -95,10 +104,11 @@ def launch(args):
         logs.seek(0)
         lines=logs.read(2*1024**2).decode(errors='replace').splitlines()
         for line in lines:
-            if line.startswith(('IMAGE ','ARRÊT','BLOQUÉ','MIRE OK')) or 'Starting core =' in line:
+            if line.startswith(('IMAGE ','ARRÊT','BLOQUÉ','MIRE OK','PS2 •')) or 'Starting core =' in line:
                 print(line,flush=True)
         if status and status!=2:
-            for line in lines[-22:]:
+            errors=[line for line in lines[:-22] if any(k in line.lower() for k in ('bios','failed to load','[error]','[libretro error]','firmware','fatal'))]
+            for line in errors[-8:]+lines[-22:]:
                 print(line[:300])
         return status
 
@@ -107,7 +117,7 @@ def main(args):
     if args and args[0]=='--child':
         return child(args[1:])
     if args==['--fixtures']:
-        return int(any([launch([s]) for s in ('wii','gamecube')]))
+        return int(any([launch([s]) for s in ('wii','gamecube','ps2',*CARDS)]))
     with tempfile.TemporaryDirectory() as work:
         data=Path(work)
         if (DATA/'salon.json').is_file():

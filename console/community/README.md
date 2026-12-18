@@ -1,0 +1,53 @@
+# PortallGames · Catalogue 3 · PAPP 0.10.0
+
+One ESP32-P4 running [P4 Launcher](https://github.com/giltal/ESP32_P4_Launcher), one x86-64 Unraid Docker host. No VM. Use the same trusted LAN with local broadcasts enabled. Screen IDs select a device and do not authenticate it. Do not expose these ports on the Internet. This is a test build, with no public image or commercial games.
+
+## Installation sur Unraid
+
+Prérequis pour une première installation · Unraid x86-64, Docker, Internet pour la construction, espace libre dans Docker et appdata, partage **PortallGames** privé et utilisateur SMB en lecture/écriture. La carte graphique Intel est facultative. Ce script télécharge les cœurs Linux depuis Libretro, les ressources Dolphin, LRPS2 et PPSSPP, VirtualGL et les paquets Debian. Il vérifie l’index, le type des modules et l’empreinte de VirtualGL. Les versions nightly de Libretro peuvent changer. Les cœurs s’exécutent comme du code natif. Utiliser uniquement des fichiers de confiance.
+
+1. Décompresser [le ZIP SD](../../downloads/PortallGames-0100-SD.zip). Sauvegarder l’ancienne application hors de `apps`. Copier `apps/PortallGames` sur la carte SD. Relancer le Launcher et ouvrir PortallGames. Relever les huit caractères affichés.
+2. Enregistrer [Portall-Community.sh](../../downloads/Portall-Community.sh) dans un nouveau dossier sous `/mnt/user/appdata/portall-games`. Vérifier l’empreinte de la révision choisie.
+3. **Si PortallGames-Plus existe**, lancer `bash Portall-Community.sh preparer`. Conserver l’ancien référentiel pour le retour arrière. Les images catalogue 1 ou 2 locales sont réutilisées si présentes. Un autre testeur peut partir de zéro avec `bash Portall-Community.sh installer ID_ECRAN` en remplaçant ID_ECRAN par ses huit caractères.
+4. Attendre **Catalogue 3 prêt**. Pour tester ses jeux avant la bascule, utiliser les commandes ci-dessous. Quitter les parties avant toute modification du conteneur.
+5. Pour une mise à jour, **Docker → PortallGames-Plus → Modifier → Référentiel**. Saisir `portall-games:1.0-catalogue3`, conserver les réglages, appliquer. Pour une première installation, **Docker → Ajouter un conteneur → PortallGames-Plus**. Le modèle permet de régler les volumes, la langue initiale, l’ID, la cadence et le rendu. Le serveur peut rester en attente de l’écran jusqu’à l’ouverture de la PAPP.
+6. Sur le P4, **Settings → Language → Français**, puis **Réglages → Manettes**. Le menu est aussi disponible en anglais, espagnol, allemand, italien, portugais, néerlandais, polonais, turc et japonais. Le premier lancement utilise `PG_LANG` ou l’anglais. Le choix enregistré dans `/data/salon.json` a priorité. Les journaux, les messages techniques du client, les jeux et les émulateurs gardent leur propre langue.
+
+Le programme ne supprime ni conteneur ni VM et ne change aucun service actif. Pour revenir en arrière, remettre le précédent référentiel dans Unraid, par exemple `portall-games:1.0-catalogue2`. Garder l’ancienne image et la copie SD. Ne pas utiliser « Forcer la mise à jour » sur une image construite localement.
+
+## Jouer et tester
+
+- **Select** ouvre les réglages. **Select + B** ferme le diagnostic. **Start** ouvre l’import. **X** actualise. **Y** marque un favori. **A** lance. **L + R** ou la commande tactile en haut à droite ouvre la pause et la sortie.
+- Jusqu’à quatre ports RetroPad sur la PAPP 0.10.0, selon le Launcher, la connexion USB/Bluetooth, l’émulateur et le jeu. Aucune priorité de marque. Seul P1 contrôle les menus. Le tactile complète P1. L’ancienne PAPP PG2 reste en mode un joueur. Les mouvements, le pointage Wii et les accessoires spécialisés ne sont pas reproduits par une manette ordinaire.
+- Copier les jeux dans le partage privé, par exemple `\\Tower\PortallGames\roms\wii` et `\\Tower\PortallGames\roms\ps2`. Garder les images multi-fichiers ensemble. Une ISO déposée à la racine peut demander de choisir la console dans **Ajouter**. Les dossiers de ROM restent en lecture seule dans Docker.
+- Wii et GameCube utilisent Dolphin et ses [ressources Sys](https://docs.libretro.com/library/dolphin/#setup). Formats courants Wii · WBFS, ISO, RVZ, GCZ. Ne pas déposer une archive ZIP à la place du disque. Certains titres demandent une configuration de manette spécifique.
+- PS2 · si disponible, déposer le BIOS personnel décompressé et les fichiers associés dans `roms/bios/ps2`, ou directement dans `one-data/system/pcsx2/bios`. [PCSX2](https://docs.libretro.com/library/lrps2/#bios) vérifie la validité du BIOS. Le sélecteur repère seulement les fichiers candidats par taille. Sans candidat, [Play!](https://docs.libretro.com/library/play/) accepte ISO, CSO, CHD, CUE, ELF et ISZ sans BIOS externe. Sa compatibilité varie selon le jeu. La sélection a lieu avant le lancement. Un échec après démarrage ne bascule pas de cœur. On peut ajouter la variable Docker `PG_PS2` et choisir `auto`, `pcsx2` ou `play`. Les sauvegardes de Play! et PCSX2 sont séparées.
+- Les jaquettes en ligne envoient le titre du jeu à GitHub si l’option est activée. L’audio expérimental utilise la sortie du Launcher. Les deux options sont désactivées par défaut.
+
+Le test de préparation vérifie les symboles et les formats de 21 cœurs pour 27 systèmes. Des programmes originaux vérifient l’image pour PS2 via Play!, Wii, GameCube, SNES, GB, GBC, GBA, Master System, Game Gear et Mega Drive. Comète sur NES vérifie le parcours complet sur deux écrans simulés. Aucune de ces vérifications ne certifie la compatibilité des jeux commerciaux.
+
+Pour faire un diagnostic avec les ROM locales, fermer la partie et lancer **une** des commandes sur l’hôte après préparation. Un conteneur temporaire utilise les mêmes dossiers en lecture seule, sans réseau. Les sauvegardes de test restent temporaires. Une absence d’image en 24 secondes peut aussi indiquer un démarrage lent. Vérifier les jeux à la main. Le journal peut contenir leurs noms.
+
+```bash
+bash Portall-Community.sh jeux ps2 wii
+bash Portall-Community.sh jeux
+```
+
+La première commande cible les consoles indiquées. La seconde essaie le premier jeu reconnu de chaque système. `IMAGE DÉTECTÉE` signifie que des images contrastées ont été observées, y compris d’éventuels écrans d’erreur. Les autres résultats distinguent blocage, arrêt, absence de jeu et image non confirmée. Pour un titre particulier, le lancer sur l’écran puis lire `docker logs --since 2m PortallGames-Plus 2>&1 | tail -100` sur Unraid.
+
+## Quick setup in English
+
+Extract the [SD ZIP](../../downloads/PortallGames-0100-SD.zip) and copy `apps/PortallGames` to the SD card. Keep old versions outside the apps folder. Open the app and note its eight-character ID. Create a private PortallGames share in Unraid. Download the [installer](../../downloads/Portall-Community.sh) into appdata and verify its hash. Run `bash Portall-Community.sh installer YOUR_ID` for a new setup. Choose Docker → Add Container → PortallGames-Plus. Existing users run `bash Portall-Community.sh preparer`, wait for the tests, then edit the existing repository field to `portall-games:1.0-catalogue3`. Keep your old tag for rollback.
+
+Copy your own games to `PortallGames/roms/<system>`. The guest reads this folder and writes saves under `/data`. Select opens settings, Start imports, A plays, L + R pauses. Use **Settings → Controllers** to inspect up to four slots. Hold Select + B to leave. Compatibility depends on your Launcher, controller and game. Enable covers and audio only if wanted. Online covers send game titles to GitHub. Run `bash Portall-Community.sh jeux ps2 wii` to probe one title per selected system without touching real saves. PCSX2 needs a personal BIOS under `roms/bios/ps2`. Play! is an alternative for compatible formats. Image detection alone cannot confirm playability.
+
+## Developer checks
+
+```bash
+bash console/salon/stage.sh python3 -m unittest test_salon test_team test_resources test_unraid
+bash console/salon/stage.sh python3 ../community/check_input.py
+python3 -B console/community/package.py
+bash downloads/Portall-Community.sh ci
+```
+
+Rebuild the client with `python3 client/build.py --sdk /path/to/papp-sdk --one` and copy the resulting PAPP to `console/community/portallgames/portallgames.papp` before packaging. The [Store ZIP](../../downloads/PortallGames-0100-Store.zip) contains only the community folder. Validate in the Launcher checkout with `python3 tools/community.py`. Hardware testing should precede an upstream submission.

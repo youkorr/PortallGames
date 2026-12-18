@@ -82,7 +82,7 @@ jobs:
           python3 -B console/salon/test_unraid.py
           unzip -p downloads/PortallGames-0100-SD.zip apps/PortallGames/PortallGames.papp | cmp - console/community/portallgames/portallgames.papp
           unzip -p downloads/PortallGames-0100-Store.zip community/portallgames/portallgames.papp | cmp - console/community/portallgames/portallgames.papp
-      - name: Build standalone server and run 20 API checks, Wii, GameCube and NES
+      - name: Build standalone server and run 21 API checks and video diagnostics
         run: |
           bash -n downloads/Portall-Community.sh
           bash downloads/Portall-Community.sh ci

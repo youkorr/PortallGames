@@ -24,7 +24,7 @@ COPY inputs/ inputs/
 COPY adapters.sh pad.c cores.py install.py library.py resources.py ./
 RUN python3 -B install.py && sh adapters.sh && mkdir -p /stage/system && \
     cp -a pad /stage/ && cp -a system/dolphin-emu system/pcsx2 /stage/system/ && \
-    if [ -f inputs/index ]; then cp -a system/PPSSPP /stage/system/ && cp *_libretro.so /stage/; fi && \
+    if [ -f inputs/assets.zip ]; then cp -a system/PPSSPP /stage/system/ && cp *_libretro.so /stage/; else cp play_libretro.so /stage/; fi && \
     chmod -R a+rX /stage
 FROM runtime
 LABEL org.portall.owner="community-03"

@@ -18,7 +18,7 @@ papp=src/'portallgames'
 def script():
     files={}
     for folder,names in [
-        (src,'Dockerfile pad.c install.py probe.py dol.py games.py'),
+        (src,'Dockerfile pad.c install.py probe.py dol.py games.py cards.py ps2card.py'),
         (src.parent,'app.py ui.py adapters.sh'),
         (salon,'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py test_resources.py test_team.py strings.txt language.py players.py resources.py'),
         (repo/'auto','connect.py'),(repo/'client','icon.png')]:
@@ -30,12 +30,7 @@ def script():
             files[f]=(Path(work)/f).read_bytes()
     with tarfile.open(out/'PortallGames-1-preview1-Unraid.tgz') as old:
         files['Comete.nes']=old.extractfile('one/Comete.nes').read()
-    cores=(src.parent/'cores.py').read_text()
-    cores=cores.replace('for core in ("ppsspp", "genesis_plus_gx", "pcsx_rearmed"):',
-        'for core in sorted(p.stem for p in source.glob("*.zip") if p.stem not in ("Dolphin","LRPS2","assets")):')
-    cores=cores.replace('item.file_size > 64','item.file_size > 600')
-    assert 'item.file_size > 600' in cores and 'for core in sorted' in cores
-    files['cores.py']=cores.encode()
+    files['cores.py']=(src/'cores.py').read_bytes()
     blob=io.BytesIO()
     with gzip.GzipFile(fileobj=blob,mode='wb',mtime=0,compresslevel=9) as zipped:
         with tarfile.open(fileobj=zipped,mode='w',format=tarfile.USTAR_FORMAT) as tar:

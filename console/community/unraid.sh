@@ -12,6 +12,7 @@ folder=/mnt/user/appdata/portall-games
 roms=/mnt/user/PortallGames/roms
 data=$folder/one-data
 mode=cpu
+ps2=auto
 group=
 device=
 action=${1:-aide}
@@ -30,6 +31,7 @@ case "$action" in
             mkdir -p "$folder"
         else
             mode=$(docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app" | sed -n 's/^PG_RENDER=//p')
+            ps2=$(docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app" | sed -n 's/^PG_PS2=//p')
             roms=$(docker container inspect -f '{{range .Mounts}}{{if eq .Destination "/roms"}}{{.Source}}{{end}}{{end}}' "$app")
             data=$(docker container inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$app")
             [[ -d $roms && -d $data && $roms != / && $data != / ]] || fail 'Vérifier /roms et /data dans le modèle.'
@@ -64,7 +66,7 @@ if [[ $action == jeux ]]; then
     echo 'Essai isolé, sans réseau. Les jeux et les données sont montés en lecture seule.'
     docker run "${opts[@]}" --mount "type=bind,src=$roms,dst=/roms,readonly" \
         --mount "type=bind,src=$data,dst=/reference,readonly" \
-        --entrypoint python3 "$image" -Bu games.py "$@"
+        -e PG_PS2="${ps2:-auto}" --entrypoint python3 "$image" -Bu games.py "$@"
     exit
 fi
 tmp=$(mktemp -d "$folder/.build-pg3.XXXXXXXX")
@@ -81,17 +83,21 @@ echo "Base $base • rendu $mode • téléchargement des ressources Dolphin et 
 assets=https://buildbot.libretro.com/assets/system
 get "$assets/Dolphin.zip" Dolphin.zip
 get "$assets/LRPS2.zip" LRPS2.zip
+lib=https://buildbot.libretro.com/nightly/linux/x86_64/latest
+get "$lib/.index-extended?pg=$(date +%s)" index
+download_core(){
+    local file=${1}_libretro.so.zip crc
+    crc=$(awk -v file="$file" '$3==file {print $2}' "$tmp/inputs/index")
+    [[ $crc =~ ^[0-9a-f]{8}$ ]] || fail "Index Libretro invalide pour $1."
+    echo "$1 $crc"
+    get "$lib/$file?crc=$crc" "$1.zip"
+}
+download_core play
 if [[ $base == debian:* ]]; then
     get https://github.com/VirtualGL/virtualgl/releases/download/3.1.5/virtualgl_3.1.5_amd64.deb virtualgl.deb
     get "$assets/PPSSPP.zip" assets.zip
-    lib=https://buildbot.libretro.com/nightly/linux/x86_64/latest
-    get "$lib/.index-extended?pg=$(date +%s)" index
     for core in ppsspp genesis_plus_gx pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn fbneo mame pcsx2 cemu xemu rpcs3 xenia_edge; do
-        file=${core}_libretro.so.zip
-        crc=$(awk -v file="$file" '$3==file {print $2}' "$tmp/inputs/index")
-        [[ $crc =~ ^[0-9a-f]{8}$ ]] || fail "Index Libretro invalide pour $core."
-        echo "$core $crc"
-        get "$lib/$file?crc=$crc" "$core.zip"
+        download_core "$core"
     done
 else
     touch "$tmp/inputs/virtualgl.local"
@@ -101,7 +107,7 @@ docker build --pull=false --build-arg BASE="$base" --iidfile "$tmp/.built" "$tmp
 built=$(cat "$tmp/.built")
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu probe.py
 docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_salon test_team test_resources
-echo 'Test vidéo Dolphin sans ROM utilisateur'
+echo 'Tests vidéo Play!, Dolphin et consoles rétro sans jeux utilisateur'
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu games.py --fixtures
 echo 'Test RetroArch sur deux écrans simulés'
 if ! docker run "${opts[@]}" "$built" --check >"$tmp/check.log" 2>&1; then
@@ -152,6 +158,7 @@ cat > "$xml" <<XML
 <Config Name="ID écran" Target="PG_SCREEN" Default="" Mode="" Description="ID de la PAPP" Type="Variable" Display="always" Required="true" Mask="false">$screen</Config>
 <Config Name="Rendu" Target="PG_RENDER" Default="intel|cpu" Mode="" Description="Intel EGL ou logiciel" Type="Variable" Display="always" Required="true" Mask="false">$mode</Config>
 $device
+<Config Name="PS2" Target="PG_PS2" Default="auto|pcsx2|play" Mode="" Description="Auto sélectionne Play! en absence de BIOS pour les formats compatibles" Type="Variable" Display="always" Required="true" Mask="false">auto</Config>
 <Config Name="Cadence cible" Target="PG_FPS" Default="60|45|30|0" Mode="" Description="0 pour cadence libre" Type="Variable" Display="always" Required="true" Mask="false">60</Config>
 <Config Name="Langue initiale" Target="PG_LANG" Default="en|fr|es|de|it|pt|nl|pl|tr|ja" Mode="" Description="La langue choisie dans le menu a priorité" Type="Variable" Display="always" Required="true" Mask="false">en</Config>
 </Container>
