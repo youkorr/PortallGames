@@ -14,9 +14,14 @@ get() {
 }
 base=https://buildbot.libretro.com/nightly/linux/x86_64/latest
 echo "Téléchargement des cœurs supplémentaires depuis Libretro"
-get "$base/.index-extended" index
+# "latest" is cached independently from its index. Ask for the current
+# index and version the ZIP URL by its expected CRC. cores.py checks it again.
+get "$base/.index-extended?pg=$(date +%s)" index
 for core in ppsspp genesis_plus_gx pcsx_rearmed; do
-    get "$base/${core}_libretro.so.zip" "$core.zip"
+    file="${core}_libretro.so.zip"
+    crc=$(awk -v file="$file" '$3==file {print $2}' "$context/inputs/index")
+    [[ $crc =~ ^[0-9a-f]{8}$ ]] || { echo "Index Libretro invalide pour $core" >&2; exit 1; }
+    get "$base/$file?crc=$crc" "$core.zip"
 done
 get https://buildbot.libretro.com/assets/system/PPSSPP.zip assets.zip
 docker build -t "$image" "$context"

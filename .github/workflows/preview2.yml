@@ -12,11 +12,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test full upgrade from previous archive
+      - name: Rebuild Preview 1 with current downloader and upgrade to Preview 2
         run: |
           sha256sum -c downloads/PortallGames-1-preview1.sha256
           sha256sum -c downloads/PortallGames-1-preview2.sha256
           tar xzf downloads/PortallGames-1-preview1-Unraid.tgz
+          cp console/build.sh one/build.sh
           bash one/build.sh
           tar xzf downloads/PortallGames-1-preview2-Unraid.tgz
           bash gpu/build.sh
