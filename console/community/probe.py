@@ -30,6 +30,8 @@ def probe(key):
         if core==key:
             systems.append(system)
             expected=set(exts.split())
+            if key=='pcsx2':
+                expected.discard('isz') # routed to Play! only
             if not formats & expected:
                 raise RuntimeError(system+' has no usable format')
             if expected-formats:

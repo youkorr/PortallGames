@@ -58,3 +58,15 @@ class ResourceTest(unittest.TestCase):
             f.truncate(4*1024**2)
         self.assertEqual(select_core(game,self.data,self.roms,'auto'),(game,None))
         self.assertEqual(select_core(game,self.data,self.roms,'play'),(alt,None))
+
+    def test_small_shm(self):
+        from unittest.mock import Mock,patch
+        from salon import Session
+        from language import t
+        s=Mock()
+        s.pending.platform='wii'
+        with patch('shutil.disk_usage',return_value=Mock(free=64*1024**2)):
+            Session.launch(s)
+        self.assertIsNone(s.pending)
+        self.assertEqual(s.notice,t('shm'))
+        s.retro.start.assert_not_called()

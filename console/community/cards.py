@@ -67,3 +67,45 @@ def md():
 CARDS={'gb':('gb',lambda:gb(False)),'gbc':('gbc',lambda:gb(True)),
        'gba':('gba',gba),'snes':('sfc',snes),'mastersystem':('sms',lambda:sega8(False)),
        'gamegear':('gg',lambda:sega8(True)),'megadrive':('md',md)}
+
+def nds():
+    data=bytearray(0x20000)
+    data[:16]=b'PG TEST     PGTE'
+    struct.pack_into('<8I',data,32,0x4000,0x02000000,0x02000000,64,0x8000,0x02300000,0x02300000,4)
+    struct.pack_into('<2I',data,128,len(data),512)
+    # ARM9, select 2-D video for both screens. Write green backdrop colour.
+    struct.pack_into('<14I',data,0x4000,0xe3a00301,0xe3a0100f,0xe5801304,
+                     0xe3a01801,0xe5801000,0xe2800a01,0xe5801000,
+                     0xe3a00405,0xe3a01e3e,0xe1c010b0,0xe2800b01,0xe1c010b0,0xeafffffe,0)
+    struct.pack_into('<I',data,0x8000,0xeafffffe)
+    crc=65535
+    for v in data[:350]:
+        crc^=v
+        for bit in range(8):
+            crc=(crc>>1)^(0xa001 if crc&1 else 0)
+    struct.pack_into('<H',data,350,crc)
+    return data
+
+def sg():
+    data=bytearray(32768)
+    code=bytes.fromhex('f3 3e 02 d3 bf 3e 87 d3 bf 3e 40 d3 bf 3e 81 d3 bf 18 fe')
+    data[:len(code)]=code
+    return data
+
+def psx():
+    data=bytearray(4096)
+    data[0:8]=b'PS-X EXE'
+    struct.pack_into('<4I',data,0x10,0x80010000,0,0x80010000,2048)
+    struct.pack_into('<I',data,0x30,0x801fff00)
+    words=[0x3c081f80]
+    def gpu(reg,v):
+        words.extend([0x3c090000|(v>>16),0x35290000|(v&65535),0xad091810+reg*4])
+    for v in [0,0x03000000,0x05000000,0x06c60260,0x07042018,0x08000001]:
+        gpu(1,v)
+    for v in [0x0200ff00,0,0x00f00140]:
+        gpu(0,v)
+    words.extend([0x1000ffff,0])
+    struct.pack_into('<%dI'%len(words),data,2048,*words)
+    return data
+
+CARDS.update({'nds':('nds',nds),'sg1000':('sg',sg),'psx':('exe',psx)})

@@ -2,6 +2,8 @@
 
 [Setup / Installation](console/community/README.md) · [PAPP 0.10.0 SD](downloads/PortallGames-0100-SD.zip) · [Serveur Unraid](downloads/Portall-Community.sh) · [Dossier Store pour relecture](downloads/PortallGames-0100-Store.zip)
 
+**Mise à jour Unraid** · Ajouter `--shm-size=512m` aux paramètres supplémentaires du conteneur existant pour Dolphin.
+
 Dix langues, diagnostic de quatre ports manette et détection de la résolution du Launcher. Le serveur x86-64 utilise RetroArch. Dolphin inclut ses ressources Sys. La PS2 dispose de PCSX2 et de Play! en secours. Les tests de lancement sont documentés dans le guide.
 
 ![PortallGames, bibliothèque de démonstration](console/community/portallgames/screenshot.png)

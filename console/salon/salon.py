@@ -174,6 +174,15 @@ class Session(app.Session):
     def launch(self):
         self.retro.sound_enabled=bool(self.lib.cfg.get('audio'))
         try:
+            if self.pending.platform in ('wii','gamecube'):
+                import shutil
+                free=shutil.disk_usage('/dev/shm').free
+                if free<(97 if self.pending.platform=='wii' else 65)*1024**2:
+                    print('Dolphin • /dev/shm',free,'bytes free • add --shm-size=512m',flush=True)
+                    self.pending=None
+                    self.notice=t('shm')
+                    self.dirty=True
+                    return
             self.pending,reason=select_core(self.pending,app.DATA,app.ROMS)
             if reason:
                 print('PortallGames',self.pending.platform,reason,flush=True)

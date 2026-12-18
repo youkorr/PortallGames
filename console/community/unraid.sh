@@ -46,7 +46,7 @@ case "$action" in
 esac
 [[ $(uname -m) == x86_64 ]] || fail 'Hôte x86-64 requis.'
 [[ $mode == intel || $mode == cpu ]] || fail 'Choisir intel ou cpu.'
-opts=(--rm --init --network none --read-only --memory=2g --cpus=2 --pids-limit=192
+opts=(--rm --init --network none --shm-size=512m --read-only --memory=2g --cpus=2 --pids-limit=192
     --cap-drop=ALL --security-opt=no-new-privileges
     --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777
     --tmpfs /data:rw,nosuid,nodev,size=64m,mode=1777 -e PG_RENDER="$mode")
@@ -124,6 +124,7 @@ docker image tag "$built" "$image"
 echo "Catalogue 3 prêt • $image"
 if [[ $action == ci ]]; then exit; fi
 if [[ $action == preparer ]]; then
+    echo 'Important • Vue avancée → Paramètres supplémentaires → ajouter --shm-size=512m (remplacer une éventuelle option --shm-size existante).'
     echo "Aucun service modifié. Unraid → Docker → $app → Modifier → Référentiel → $image → Appliquer."
     exit
 fi
@@ -150,7 +151,7 @@ cat > "$xml" <<XML
 <Overview>PortallGames. Image locale. Un écran sur un réseau de confiance. CPU Pinning en vue avancée.</Overview>
 <Category>GameServers:</Category>
 <Icon>https://raw.githubusercontent.com/youkorr/PortallGames/1f9609cf25bb17dfca9e7b787123b0a83794552e/client/icon.png</Icon>
-<ExtraParams>--init --read-only --cpus=2 --pids-limit 192 $group --cap-drop=ALL --security-opt=no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 --log-opt max-size=5m --log-opt max-file=2</ExtraParams>
+<ExtraParams>--init --shm-size=512m --read-only --cpus=2 --pids-limit 192 $group --cap-drop=ALL --security-opt=no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 --log-opt max-size=5m --log-opt max-file=2</ExtraParams>
 <CPUset/>
 <Memory>2g</Memory>
 <Config Name="Jeux" Target="/roms" Default="$roms" Mode="ro" Description="Partage privé en lecture seule" Type="Path" Display="always" Required="true" Mask="false">$roms</Config>

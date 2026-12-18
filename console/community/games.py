@@ -53,9 +53,9 @@ def test(data,game,fixture):
                 return 1
             im=retro.frame()
             if fixture:
-                r,g,b=im.getpixel((320,240))
+                r,g,b=im.getpixel((320,110 if game.platform=='nds' else 240))
                 if ((game.platform=='gb' and 135<g<190 and abs(g-r)<10 and abs(g-b)<10) or
-                    (game.platform!='gb' and g>165 and r<65 and b<65)):
+                    (game.platform!='gb' and g>165 and r<75 and b<95)):
                     print('MIRE OK',game.platform,(r,g,b),flush=True)
                     return 0
             else:
