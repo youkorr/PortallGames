@@ -17,6 +17,8 @@ Le programme ne supprime ni conteneur ni VM et ne change aucun service actif. Po
 
 ## Jouer et tester
 
+[Tableau des 27 systèmes, formats et prérequis](SYSTEMS.md)
+
 - **Select** ouvre les réglages. **Select + B** ferme le diagnostic. **Start** ouvre l’import. **X** actualise. **Y** marque un favori. **A** lance. **L + R** ou la commande tactile en haut à droite ouvre la pause et la sortie.
 - Jusqu’à quatre ports RetroPad sur la PAPP 0.10.0, selon le Launcher, la connexion USB/Bluetooth, l’émulateur et le jeu. Aucune priorité de marque. Seul P1 contrôle les menus. Le tactile complète P1. L’ancienne PAPP PG2 reste en mode un joueur. Les mouvements, le pointage Wii et les accessoires spécialisés ne sont pas reproduits par une manette ordinaire.
 - Copier les jeux dans le partage privé, par exemple `\\Tower\PortallGames\roms\wii` et `\\Tower\PortallGames\roms\ps2`. Garder les images multi-fichiers ensemble. Une ISO déposée à la racine peut demander de choisir la console dans **Ajouter**. Les dossiers de ROM restent en lecture seule dans Docker.
@@ -24,7 +26,7 @@ Le programme ne supprime ni conteneur ni VM et ne change aucun service actif. Po
 - PS2 · si disponible, déposer le BIOS personnel décompressé et les fichiers associés dans `roms/bios/ps2`, ou directement dans `one-data/system/pcsx2/bios`. [PCSX2](https://docs.libretro.com/library/lrps2/#bios) vérifie la validité du BIOS. Le sélecteur repère seulement les fichiers candidats par taille. Sans candidat, [Play!](https://docs.libretro.com/library/play/) accepte ISO, CSO, CHD, CUE, ELF et ISZ sans BIOS externe. Sa compatibilité varie selon le jeu. La sélection a lieu avant le lancement. Un échec après démarrage ne bascule pas de cœur. On peut ajouter la variable Docker `PG_PS2` et choisir `auto`, `pcsx2` ou `play`. Les sauvegardes de Play! et PCSX2 sont séparées.
 - Les jaquettes en ligne envoient le titre du jeu à GitHub si l’option est activée. L’audio expérimental utilise la sortie du Launcher. Les deux options sont désactivées par défaut.
 
-Le test de préparation vérifie les symboles et les formats de 21 cœurs pour 27 systèmes. Des programmes originaux vérifient l’image pour PS2 via Play!, Wii, GameCube, SNES, GB, GBC, GBA, Master System, Game Gear Mega Drive, SG-1000, DS et PlayStation. Comète sur NES vérifie le parcours complet sur deux écrans simulés. Aucune de ces vérifications ne certifie la compatibilité des jeux commerciaux.
+Le test de préparation vérifie les symboles et les formats de 21 cœurs pour 27 systèmes. Des programmes originaux vérifient l’image pour PS2 via Play!, Wii, GameCube, SNES, GB, GBC, GBA, Master System, Game Gear, Mega Drive, SG-1000, DS et PlayStation. Comète sur NES vérifie le parcours complet sur deux écrans simulés. Aucune de ces vérifications ne certifie la compatibilité des jeux commerciaux.
 
 Pour faire un diagnostic avec les ROM locales, fermer la partie et lancer **une** des commandes sur l’hôte après préparation. Un conteneur temporaire utilise les mêmes dossiers en lecture seule, sans réseau. Les sauvegardes de test restent temporaires. Une absence d’image en 24 secondes peut aussi indiquer un démarrage lent. Vérifier les jeux à la main. Le journal peut contenir leurs noms.
 
