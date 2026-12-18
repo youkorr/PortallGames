@@ -1,3 +1,9 @@
+# PortallGames 1.0 · Aperçu 2 Intel
+
+[Extension Unraid](downloads/PortallGames-1-preview2-Unraid.tgz) · [Guide Intel et retour arrière](console/gpu/README.md) · [SHA-256](downloads/PortallGames-1-preview2.sha256)
+
+Cette extension réutilise la Preview 1 déjà installée. Les clients PortallGames et PortallAuto 0.7.1 restent compatibles. Lancer `bash gpu/start.sh` depuis le dossier d’extraction. L’archive se reconstruit avec `python console/gpu/package.py`.
+
 # PortallGames 1.0 · Premier aperçu
 
 Un seul conteneur Unraid, un client P4 et une bibliothèque en français. RetroArch lance directement le jeu sélectionné. PortallAuto 0.7.1 reste compatible.

@@ -17,6 +17,31 @@ from library import APP
 NEUTRAL = bytes(16)
 
 
+def launcher(mode):
+    if mode == "cpu":
+        return ["retroarch"]
+    if mode not in ("intel", "egl-test"):
+        raise ValueError("Mode de rendu inconnu")
+    # egl0 is the first *usable* EGL device. The host checks both the DRM fd
+    # and RetroArch's GL renderer before handing over the real screen.
+    return ["/opt/VirtualGL/bin/vglrun", "+v", "-d", "egl0", "-c", "proxy", "retroarch"]
+
+
+def using_render_node(pid, node="/dev/dri/renderD128"):
+    import stat
+    target = os.stat(node)
+    if not stat.S_ISCHR(target.st_mode):
+        return False
+    for fd in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            item = fd.stat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISCHR(item.st_mode) and item.st_rdev == target.st_rdev:
+            return True
+    return False
+
+
 def controls(mask, axes, platform):
     # Also provide digital directions for cores expecting a D-pad only.
     if platform not in ("psp","psx"):
@@ -102,7 +127,7 @@ class Retro:
         cfg.write_text(config(self.data, game))
         print("Démarrage", game.core.name, repr(game.path.name), self.size, flush=True)
         self.process = subprocess.Popen(
-            ["retroarch", "--verbose", "--config", str(cfg), "-L", str(game.core), str(game.path)],
+            launcher(os.getenv("PG_RENDER","cpu")) + ["--verbose", "--config", str(cfg), "-L", str(game.core), str(game.path)],
             env=dict(os.environ, DISPLAY=self.name, SDL_AUDIODRIVER="dummy", PG_PAD_FD=str(self.pad.fileno())),
             pass_fds=(self.pad.fileno(),), cwd=self.data)
         self.paused = False

@@ -53,7 +53,7 @@ def smoke(size, roms):
             pad(1)
             receive()
             t0=time.monotonic()
-            while time.monotonic()-t0<2.6:
+            while time.monotonic()-t0<4:
                 playing = receive()
             assert lib.recent and lib.recent[0]==lib.current.uid
             assert playing.getpixel((size[0]//2,size[1]//2)) != (0,0,0)

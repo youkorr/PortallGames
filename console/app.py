@@ -15,7 +15,7 @@ from PIL import Image, features
 
 import connect
 from library import SYSTEMS, Library, Game
-from retro import Retro, controls
+from retro import Retro, controls, using_render_node
 from ui import View
 
 DATA = Path("/data")
@@ -112,6 +112,11 @@ class Session:
             if status is not None:
                 self.finish("Jeu fermé. Vérifie le fichier et les journaux." if status or not self.tracked else "")
             elif not self.tracked and time.monotonic() - self.retro.started > 2:
+                if os.getenv("PG_RENDER") == "intel":
+                    if using_render_node(self.retro.process.pid):
+                        print("DRM OK • RetroArch utilise renderD128", flush=True)
+                    else:
+                        print("Attention, renderD128 absent des fichiers ouverts par RetroArch",flush=True)
                 self.lib.played(self.game)
                 self.tracked = True
 
@@ -189,10 +194,33 @@ def serve(sock, lib):
         retro.close()
 
 
+def fps_limit(value):
+    if value not in ("0", "30", "45", "60"):
+        raise ValueError("Cadence attendue 30, 45, 60 ou 0 (libre)")
+    return int(value)
+
+
+def rate():
+    try:
+        return fps_limit(Path("/tmp/pg-fps").read_text().strip())
+    except FileNotFoundError:
+        return fps_limit(os.getenv("PG_FPS", "30"))
+
+
+def next_frame(start, fps):
+    # Budget includes capture + JPEG + send. One outstanding frame at most.
+    return start + 1/fps if fps else start
+
+
 def pump(sock, session):
-    last = sent = waiting = 0
-    start = last_report = time.monotonic()
+    last = due = sent = 0
+    last_report = time.monotonic()
+    waiting = timing = None
+    fps = rate()
+    print("Cadence", fps or "libre", flush=True)
+    stats_at = None
     count = 0
+    totals = [0.0]*4
     while True:
         now = time.monotonic()
         session.tick()
@@ -201,24 +229,48 @@ def pump(sock, session):
         if waiting and now - waiting > 6:
             raise TimeoutError("Pas de confirmation du P4")
         live = session.game and not session.retro.paused
-        if not waiting and (session.dirty or (live and now-last>=1/30)):
+        if not live:
+            stats_at = None
+            timing = None
+            due = 0
+        elif stats_at is None:
+            stats_at = now
+            count = 0
+            totals = [0.0]*4
+            fps = rate()
+        if not waiting and (session.dirty or (live and now>=due)):
             frame = session.render()
-            sock.sendall(picture(frame,sent,76 if live else 91))
+            captured = time.monotonic()
+            packet = picture(frame,sent,76 if live else 91)
+            encoded = time.monotonic()
+            sock.sendall(packet)
             waiting = last = time.monotonic()
+            timing = (captured-now, encoded-captured, waiting-encoded) if live else None
+            due = next_frame(now,fps) if live else 0
             sent += 1
             if session.pending:
                 session.launch()
-        elif not waiting and now-last >= 3:
+        elif not waiting and not live and now-last >= 3:
             sock.sendall(struct.pack("<HBBHHHHI",0,255,0,0,0,0,0,0))
             last = now
-        delay = max(0, last+1/30-time.monotonic()) if live and not waiting else .1
+        delay = max(0, due-time.monotonic()) if live and not waiting else .1
         if not select.select([sock],[],[],delay)[0]:
             continue
         key = read(sock,1)
         if key == b"R":
-            if waiting:
+            if waiting and timing and stats_at is not None:
+                stamp = time.monotonic()
                 count += 1
-                waiting = 0
+                for i, t in enumerate((*timing, stamp-waiting)):
+                    totals[i] += t
+                duration = stamp - stats_at
+                if duration >= 5:
+                    capture,jpeg,send,ack = (t*1000/count for t in totals)
+                    print(f"En jeu • {count/duration:.1f} ACK/s • cible={fps or 'libre'} "
+                          f"capture_ms={capture:.1f} jpeg_ms={jpeg:.1f} "
+                          f"envoi_ms={send:.1f} attente_ACK_ms={ack:.1f}",flush=True)
+                    stats_at = None
+            waiting = timing = None
         elif key == b"J":
             session.pad(read(sock,16))
             last_report = time.monotonic()
@@ -229,11 +281,6 @@ def pump(sock, session):
             session.fingers(read(sock,5*n))
         else:
             raise ValueError("Commande P4 inconnue")
-        if now-start >= 5:
-            if live:
-                print(f"En jeu • {count/(now-start):.1f} ACK/s",flush=True)
-            count = 0
-            start = now
 
 
 def check():
@@ -269,7 +316,7 @@ def main():
         return
     panel = connect.config(os.environ["PG_SCREEN"].upper())
     lib = Library(ROMS, DATA)
-    print("PortallGames 1.0 • aperçu 1 •", len(lib.all)-1, "jeu(x) + Comète", flush=True)
+    print("PortallGames 1.0 • aperçu 2 •", len(lib.all)-1, "jeu(x) + Comète", flush=True)
     while True:
         try:
             target = connect.discover(panel)
