@@ -21,6 +21,9 @@
 #include <string.h>
 
 #include "glyphs.h"
+#ifdef PG_ONE
+#include "pg_time.h"
+#endif
 
 
 extern "C" {
@@ -221,7 +224,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   (void)status;
   const uint16_t cyan = PAPP_RGB565(0, 224, 240);
   fill(W/2-25, H/10-6, 50, 5, cyan);
-  centred(H*21/100, "PortallGames", W >= 480 && H >= 360, INK);
+  centred(H*21/100, "PortallGames " PAPP_APP_VERSION, W >= 640 && H >= 360, INK);
   centred(H*32/100, !strcmp(ip, "0.0.0.0") ? "Connexion au Wi-Fi..." : "Recherche du serveur...", false, FAINT);
   snprintf(line, sizeof line, "ID   %s", panel_id);
   centred(H*47/100, line, W >= 480 && H >= 360, cyan);
@@ -445,6 +448,9 @@ struct Item {
   uint8_t slot, type;  // type CLOSED: the reader stopped (closed or failed)
   uint16_t x, y, w, h;
   uint32_t len;
+#ifdef PG_ONE
+  PgTimes times;
+#endif
 };
 static const uint8_t CLOSED = 0xEE;
 static uint8_t *slot_mem[SLOTS];
@@ -490,6 +496,13 @@ static int reader_main(void *arg) {
     uint32_t packed = header[12] | header[13] << 8 |
                       (uint32_t)header[14] << 16 | (uint32_t)header[15] << 24;
     it.len = packed >> 10;
+#ifdef PG_ONE
+    if (it.type == TYPE_JPEG && header[3] == 0xd1) {
+      it.times.active = true;
+      it.times.id = (uint16_t)(packed & 1023);
+      it.times.header = (uint32_t)r->heard;
+    }
+#endif
     if (it.type == TYPE_PCM && (it.w != 2 || it.h != 48000 || it.len % 4)) break;
     if (!it.len || it.type == TYPE_END)
       continue;  // a heartbeat, or nothing
@@ -508,6 +521,10 @@ static int reader_main(void *arg) {
       papp_queue_send(r->free_q, &slot, 0);
       break;
     }
+#ifdef PG_ONE
+    if (it.times.active)
+      it.times.payload = (uint32_t)r->heard;
+#endif
     it.slot = slot;
     papp_queue_send(r->ready_q, &it, PAPP_WAIT_FOREVER);
   }
@@ -564,6 +581,9 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
 
   bool changed = false, failed = false, closed = false, quit = false;
   bool sized = false;
+#ifdef PG_ONE
+  PgTimes pending{};
+#endif
   int64_t presented = 0, three_since = 0, four_since = 0;
   bool four_done = false;
   stats_since = papp_time_us();
@@ -605,10 +625,22 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
         }
       }
       if (it.type == TYPE_JPEG) {
-        if (i >= from)
-          changed |= draw_jpeg(slot_mem[it.slot], it.len, it.x, it.y, it.w, it.h);
-        else
+        if (i >= from) {
+#ifdef PG_ONE
+          if (it.times.active)
+            it.times.begin = (uint32_t)papp_time_us();
+#endif
+          if (draw_jpeg(slot_mem[it.slot], it.len, it.x, it.y, it.w, it.h)) {
+#ifdef PG_ONE
+            pending = it.times;
+            if (pending.active)
+              pending.decoded = (uint32_t)papp_time_us();
+#endif
+            changed = true;
+          }
+        } else {
           stat.dropped++;
+        }
       } else
         play(slot_mem[it.slot], it.len, it.w ? it.w : 1, it.h ? it.h : 48000);
       papp_queue_send(r.free_q, &it.slot, 0);
@@ -619,9 +651,17 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
         now - presented >= PRESENT_US) {
       int64_t t = papp_time_us();
       present();
-      stat.present_us += papp_time_us() - t;
+      const int64_t locked = papp_time_us();
+      stat.present_us += locked - t;
       stat.presents++;
+#ifdef PG_ONE
+      uint8_t ack[23];
+      unsigned len = pending.encode(ack, (uint32_t)t, (uint32_t)locked);
+      pending.active = false;
+      if (!send_all(net,s,ack,len)) failed=true;
+#else
       const uint8_t ack=82; if(!send_all(net,s,&ack,1)) failed=true;
+#endif
       presented = now;
       changed = false;
     }

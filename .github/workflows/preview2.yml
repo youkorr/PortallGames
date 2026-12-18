@@ -33,3 +33,21 @@ jobs:
           grep -F 'Autotest PortallGames OK' smoke.log
           if bash gpu/check.sh smoke.log; then exit 1; fi
           docker run "${opts[@]}" -e PG_RENDER=cpu -e PG_FPS=0 "$image" --check
+      - name: Check single-frame real-game session with both PG2 reply formats
+        run: |
+          bash -n downloads/Portall-Jeu-P4.sh
+          mkdir -p test
+          cp console/essai/test_trial.py test/
+          sed -n '/^import math, os, select/,/^PYTHON$/p' downloads/Portall-Jeu-P4.sh | sed '$d' > test/trial.py
+          g++ -Wall -Wextra -Werror -std=c++17 console/essai/test_timing.cpp -o checktiming
+          ./checktiming > test/ack.bin
+          chmod 755 test
+          chmod 644 test/*
+          docker run --rm --init --network none --read-only --memory=2g --cpus=2 --pids-limit=192 \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
+            --mount "type=bind,src=$PWD/test,dst=/test,readonly" \
+            -e PG_RENDER=egl-test -e PYTHONPATH=/opt/pg --entrypoint python3 \
+            portall-games:1.0-preview2 -Bu /test/test_trial.py 2>&1 | tee trial.log
+          grep -F 'JEU ' trial.log
+          grep -F 'P4   réception' trial.log
