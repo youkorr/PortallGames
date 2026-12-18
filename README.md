@@ -1,3 +1,15 @@
+# PortallGames 1.0 · Premier aperçu
+
+Un seul conteneur Unraid, un client P4 et une bibliothèque en français. RetroArch lance directement le jeu sélectionné. PortallAuto 0.7.1 reste compatible.
+
+[Guide et commandes](console/README.md) · [Unraid](downloads/PortallGames-1-preview1-Unraid.tgz) · [Carte SD](downloads/PortallGames-1-preview1-SD.zip) · [Empreintes SHA-256](downloads/PortallGames-1-preview1.sha256)
+
+![Bibliothèque sur écran simulé](console/preview.png)
+
+Pour compiler le client avec la chaîne Espressif et pyelftools, lancer `python client/build.py --sdk /chemin/papp-sdk --one`. Pour recréer les archives, exécuter `python console/package.py client/build/PortallGames.papp`. Le guide décrit le test à partir de ces archives.
+
+## Prototypes précédents
+
 # PortallGames 0.3.2 · Unraid
 
 [Installation pour les testeurs et mise à jour de l’icône VM](batocera/README.md) · Client ESP32-P4 inchangé (0.3.0).

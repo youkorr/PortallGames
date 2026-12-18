@@ -28,10 +28,10 @@ __attribute__((section(".papp_manifest"),
                used)) extern const papp_manifest_t __papp_manifest = {
     .magic = PAPP_MANIFEST_MAGIC,
     .sdk_version = PAPP_SDK_VERSION,
-#ifdef PG_AUTO
+#if defined(PG_AUTO) && !defined(PG_ONE)
     .id = "game.portallauto",
     .name = "PortallAuto",
-#elif defined(PG_PAD)
+#elif defined(PG_PAD) && !defined(PG_ONE)
     .id = "game.portallpad",
     .name = "PortallPad",
 #else
@@ -217,6 +217,21 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   fill(0, 0, W, H, BG);
   char ip[20], line[96];
   ipv4_text(net, ip, sizeof ip);
+#ifdef PG_ONE
+  (void)status;
+  const uint16_t cyan = PAPP_RGB565(0, 224, 240);
+  fill(W/2-25, H/10-6, 50, 5, cyan);
+  centred(H*21/100, "PortallGames", W >= 480 && H >= 360, INK);
+  centred(H*32/100, !strcmp(ip, "0.0.0.0") ? "Connexion au Wi-Fi..." : "Recherche du serveur...", false, FAINT);
+  snprintf(line, sizeof line, "ID   %s", panel_id);
+  centred(H*47/100, line, W >= 480 && H >= 360, cyan);
+  snprintf(line, sizeof line, "%s:%u    /    %dx%d", ip, (unsigned)PORT, W, H);
+  centred(H*57/100, line, false, FAINT);
+  papp_gamepad_t pad{};
+  const bool pad_ok = selected_pad(pad) >= 0 && (pad.vid || pad.pid);
+  if (H >= 400)
+    centred(H*66/100, pad_ok ? "Manette disponible" : "Commandes tactiles disponibles", false, INK);
+#else
   int y = H / 6;
 #ifdef PG_PAD
 #ifdef PG_AUTO
@@ -258,18 +273,28 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   centred(y + 228, status, false, INK);
   centred(y+254,"Bluetooth: Launcher  /  Y: Menu - Game",false,ACCENT);
 #endif
+#endif
   button_w = W / 3 < 260 ? 260 : W / 3;
   button_h = 64;
   button_x = (W - button_w) / 2;
   button_y = H - button_h - H / 10;
   fill(button_x, button_y, button_w, button_h, PAPP_RGB565(44, 52, 66));
+#ifdef PG_ONE
+  const char *back = "Retour au Launcher";
+#else
   const char *back = "Back to the launcher";
+#endif
   text(button_x + (button_w - text(0, 0, back, false, 0, true)) / 2,
        button_y + 40, back, false, INK);
+#ifdef PG_ONE
+  if (H >= 420 && W >= 580)
+    centred(H - 18, "En jeu, touchez le menu en haut a droite.", false, FAINT);
+#else
   centred(H - 18,
           "Or hold three fingers on the screen, or press HOME. "
           "Four fingers: measurements",
           false, FAINT);
+#endif
   present();
 }
 static bool button_pressed() {
@@ -700,7 +725,11 @@ int main(int, char **) {
     if (!(slot_mem[i] = (uint8_t *)papp_alloc(PAYLOAD_MAX, PAPP_MEM_LARGE, 64)))
       return -1;
   fill(0, 0, W, H, BG);
+#ifdef PG_ONE
+  centred(H / 2, "Connexion au Wi-Fi...", false, INK);
+#else
   centred(H / 2, "Joining the network...", false, INK);
+#endif
   present();
   if (net->up && net->up(20000) != PAPP_E_OK) {
     papp_ui_message("PortallGames",

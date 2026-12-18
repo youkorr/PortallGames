@@ -13,6 +13,6 @@ dir=/mnt/user/domains/$vm
 cd /mnt/user/PortallGames
 [[ ! -L roms ]] || fail "Lien roms refusé"
 for d in roms roms/{psp,psx,ps2,nes,snes,gba,gb,gbc,nds,n64,gamecube,wii,arcade,fbneo,mame,dreamcast,saturn,megadrive,mastersystem,gamegear,pcengine,atari,amiga,dos,scummvm,autres}; do
-    if [[ ! -e $d && ! -L $d ]]; then install -d -o nobody -g users -m 0755 "$d"; fi
+    if [[ ! -e $d && ! -L $d ]]; then install -d -o nobody -g users -m 0775 "$d"; fi
 done
 cd - >/dev/null

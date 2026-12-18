@@ -1,0 +1,28 @@
+name: PortallGames standalone smoke test
+on:
+  push:
+    branches: [test/portallgames-1-preview1]
+permissions:
+  contents: read
+jobs:
+  unraid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check distribution and build from tester archive
+        run: |
+          sha256sum -c downloads/PortallGames-1-preview1.sha256
+          unzip -t downloads/PortallGames-1-preview1-SD.zip
+          tar xzf downloads/PortallGames-1-preview1-Unraid.tgz
+          bash one/build.sh
+      - name: Validate menu, modules and real headless RetroArch with Comète
+        run: |
+          opts=(--rm --init --network none --read-only --memory=2g --cpus=2 --pids-limit=192
+            --cap-drop=ALL --security-opt=no-new-privileges
+            --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777
+            --tmpfs /data:rw,nosuid,nodev,size=64m,mode=1777)
+          docker run "${opts[@]}" --entrypoint python3 portall-games:1.0-preview1 -B test_console.py
+          docker run "${opts[@]}" portall-games:1.0-preview1 --check

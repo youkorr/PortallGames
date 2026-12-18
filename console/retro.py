@@ -1,0 +1,164 @@
+"""One private virtual display and an anonymous file holding the latest pad state."""
+import ctypes as C
+import os
+from pathlib import Path
+import secrets
+import select
+import signal
+import struct
+import subprocess
+import tempfile
+import time
+
+from PIL import ImageGrab
+
+from library import APP
+
+NEUTRAL = bytes(16)
+
+
+def controls(mask, axes, platform):
+    # Also provide digital directions for cores expecting a D-pad only.
+    if platform not in ("psp","psx"):
+        for i, val in enumerate(axes[:2]):
+            if abs(val) >= 14500:
+                mask |= 1 << ((18 if i == 0 else 16) + int(val > 0))
+    for i, trigger in enumerate(axes[4:]):
+        if trigger >= 16000:
+            mask |= 1 << (6+i)
+    return struct.pack("<I4h2H", mask, *axes)
+
+
+def config(data, game):
+    saves = data / "saves" / game.platform
+    saves.mkdir(parents=True, exist_ok=True)
+    # PSP assets live in the image. Save files and optional BIOS files live on the host.
+    system = data / "system"
+    system.mkdir(exist_ok=True)
+    assets = system / "PPSSPP"
+    if not assets.exists():
+        assets.symlink_to(APP / "system/PPSSPP", target_is_directory=True)
+    options = dict(video_driver="gl", video_context_driver="x", video_fullscreen="true",
+                   video_windowed_fullscreen="true", video_vsync="false", vrr_runloop_enable="true", fastforward_ratio="1.0",
+                   midi_driver="null", video_smooth="false",
+                   video_force_aspect="true", video_threaded="false", audio_enable="true", audio_driver="sdl2", audio_sync="false",
+                   input_driver="x", input_autodetect_enable="false", input_joypad_driver="null",
+                   input_enable_hotkey="rctrl", input_exit_emulator="escape",
+                   quit_press_twice="false", config_save_on_exit="false", gamemode_enable="false",
+                   menu_driver="ozone", user_language="2", cache_directory="/tmp",
+                   system_directory=system, savefile_directory=saves, savestate_directory=saves,
+                   autosave_interval="10", core_info_cache_enable="false",
+                   libretro_info_path="/usr/share/libretro/info", assets_directory="/usr/share/libretro/assets")
+    return "".join(f'{key} = "{value}"\n' for key, value in options.items())
+
+
+def field(value):
+    return struct.pack(">H", len(value)) + value
+
+
+class Retro:
+    def __init__(self, data, size):
+        self.data = data
+        self.size = size
+        self.process = self.display = self.conn = None
+        self.pad = tempfile.TemporaryFile()
+        self.keys(NEUTRAL)
+        self.paused = False
+        self.temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        self.x = C.CDLL("libX11.so.6")
+        self.test = C.CDLL("libXtst.so.6")
+        self.x.XOpenDisplay.argtypes = [C.c_char_p]
+        self.x.XOpenDisplay.restype = C.c_void_p
+        self.x.XKeysymToKeycode.argtypes = [C.c_void_p, C.c_ulong]
+        self.x.XKeysymToKeycode.restype = C.c_ubyte
+        self.x.XFlush.argtypes = self.x.XCloseDisplay.argtypes = [C.c_void_p]
+        self.test.XTestFakeKeyEvent.argtypes = [C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
+
+    def screen(self):
+        # No TCP X server or public VNC. Authorize clients with a per-session X cookie.
+        auth = self.folder / "auth"
+        auth.write_bytes(b"\xff\xff" + field(b"") + field(b"") +
+                         field(b"MIT-MAGIC-COOKIE-1") + field(secrets.token_bytes(16)))
+        os.environ["XAUTHORITY"] = str(auth)
+        w, h = self.size
+        self.display = subprocess.Popen(
+            ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-noreset",
+             "-screen", "0", f"{w}x{h}x24", "-auth", str(auth)], stdout=subprocess.PIPE)
+        if not select.select([self.display.stdout], [], [], 6)[0]:
+            raise TimeoutError("Démarrage Xvfb")
+        number = self.display.stdout.readline().strip()
+        if not number.isdigit():
+            raise OSError("Affichage Xvfb indisponible")
+        self.name = ":" + number.decode()
+        self.conn = self.x.XOpenDisplay(self.name.encode())
+        if not self.conn:
+            raise OSError("Accès à l'écran virtuel")
+
+    def start(self, game):
+        if not self.conn:
+            self.screen()
+        cfg = self.folder / "retroarch.cfg"
+        cfg.write_text(config(self.data, game))
+        print("Démarrage", game.core.name, repr(game.path.name), self.size, flush=True)
+        self.process = subprocess.Popen(
+            ["retroarch", "--verbose", "--config", str(cfg), "-L", str(game.core), str(game.path)],
+            env=dict(os.environ, DISPLAY=self.name, SDL_AUDIODRIVER="dummy", PG_PAD_FD=str(self.pad.fileno())),
+            pass_fds=(self.pad.fileno(),), cwd=self.data)
+        self.paused = False
+        self.started = time.monotonic()
+
+    def frame(self):
+        return ImageGrab.grab(xdisplay=self.name)
+
+    def keys(self, state):
+        os.pwrite(self.pad.fileno(),state,0)
+
+    def quit_key(self, down):
+        # Only the RetroArch exit hotkey goes through the private X server.
+        for sym in (0xffe4,0xff1b) if down else (0xff1b,0xffe4):
+            code = self.x.XKeysymToKeycode(self.conn, sym)
+            self.test.XTestFakeKeyEvent(self.conn, code, down, 0)
+        self.x.XFlush(self.conn)
+
+    def pause(self, value):
+        self.keys(NEUTRAL)
+        if self.process and self.process.poll() is None and self.paused != value:
+            self.process.send_signal(signal.SIGSTOP if value else signal.SIGCONT)
+            self.paused = value
+
+    def stop(self):
+        self.pause(False)
+        proc = self.process
+        if proc and proc.poll() is None:
+            # Let RetroArch flush saves before considering a signal.
+            self.quit_key(True)
+            time.sleep(.15)
+            self.quit_key(False)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                terminate(proc)
+        self.process = None
+
+    def close(self):
+        try:
+            self.stop()
+        finally:
+            if self.conn:
+                self.x.XCloseDisplay(self.conn)
+                self.conn = None
+            if self.display:
+                terminate(self.display)
+                self.display.stdout.close()
+            self.pad.close()
+            self.temp.cleanup()
+
+
+def terminate(proc):
+    proc.terminate()
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
