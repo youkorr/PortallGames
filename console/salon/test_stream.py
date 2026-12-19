@@ -107,4 +107,4 @@ def exercise(panel,small,timed,audio):
 def check():
     exercise((1024,600),False,False,False)
     exercise((1280,720),True,True,True)
-    print('Autotest catalogue 3 OK',flush=True)
+    print('Autotest catalogue 4 OK',flush=True)

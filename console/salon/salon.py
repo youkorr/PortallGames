@@ -1,4 +1,4 @@
-"""PortallGames catalogue 3, using the existing RetroArch service and PG2 client."""
+"""PortallGames catalogue 4, using the existing RetroArch service and PG2 client."""
 from pathlib import Path
 import os
 import signal
@@ -246,7 +246,7 @@ def main():
     target=connect.config(os.environ['PG_SCREEN'].upper())
     books=Shelf(app.ROMS,app.DATA)
     covers=Covers(app.DATA)
-    print('PortallGames • catalogue 3 •',len(books.all)-1,'jeu(x) + Comète',flush=True)
+    print('PortallGames • catalogue 4 •',len(books.all)-1,'jeu(x) + Comète',flush=True)
     while True:
         try:
             address=connect.discover(target)

@@ -16,18 +16,24 @@ RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
       dpkg-deb -x /tmp/virtualgl.deb /; ldconfig; \
     fi; \
     test -x /opt/VirtualGL/bin/vglrun; \
-    apt-get -o Acquire::Retries=3 install -y --no-install-recommends fonts-noto-cjk; \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends fonts-noto-cjk libvulkan1 mesa-vulkan-drivers; \
+    test -s /usr/share/vulkan/icd.d/intel_icd.json; \
     rm -rf /var/lib/apt/lists/* /tmp/virtualgl.*
 FROM runtime AS compile
 RUN apt-get -o Acquire::Retries=3 update --error-on=any && apt-get -o Acquire::Retries=3 install -y --no-install-recommends gcc libc6-dev
 COPY inputs/ inputs/
 COPY adapters.sh pad.c cores.py install.py library.py resources.py ./
-RUN python3 -B install.py && sh adapters.sh && mkdir -p /stage/system && \
-    cp -a pad /stage/ && cp -a system/dolphin-emu system/pcsx2 /stage/system/ && \
-    if [ -f inputs/assets.zip ]; then cp -a system/PPSSPP /stage/system/ && cp *_libretro.so /stage/; else cp play_libretro.so /stage/; fi && \
+RUN set -eu; python3 -B install.py; sh adapters.sh; mkdir -p /stage/pad; \
+    for core in vita3k xemu xenia_edge; do \
+      cp "${core}_libretro.so" /stage/; cp "pad/${core}_libretro.so" /stage/pad/; \
+    done; \
+    if [ ! -f inputs/catalogue3 ]; then \
+      mkdir -p /stage/system; cp -a pad /stage/; cp -a system/dolphin-emu system/pcsx2 /stage/system/; \
+      if [ -f inputs/assets.zip ]; then cp -a system/PPSSPP /stage/system/; cp *_libretro.so /stage/; else cp play_libretro.so /stage/; fi; \
+    fi; \
     chmod -R a+rX /stage
 FROM runtime
-LABEL org.portall.owner="community-03"
+LABEL org.portall.owner="community-04"
 COPY --from=compile /stage/ ./
 COPY --chmod=644 *.py strings.txt Comete.nes icon.png ./
 RUN chmod 755 /opt /opt/pg && test -s system/PPSSPP/ppge_atlas.zim

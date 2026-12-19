@@ -7,6 +7,10 @@ from resources import DOLPHIN
 
 inputs=Path('inputs')
 system=Path('system')
+cores.modules(inputs,Path.cwd(),('vita3k','xemu','xenia_edge'))
+if (inputs/'catalogue3').exists():
+    # Keep the existing PS2 adapters (including PAL1), firmware and Dolphin data.
+    raise SystemExit(0)
 if (inputs/'assets.zip').exists():
     cores.install(inputs,Path.cwd())
 else:

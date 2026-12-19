@@ -53,7 +53,7 @@ def main():
             print('ÉCHEC',key,e,flush=True)
             failed.append(key)
     print(f'API libretro {len(cores)-len(failed)}/{len(cores)} • {len(SYSTEMS)} systèmes • démarrage des jeux à tester')
-    if failed or len(cores)!=21 or len(SYSTEMS)!=27:
+    if failed or len(cores)!=22 or len(SYSTEMS)!=28:
         raise SystemExit(1)
 
 if __name__=='__main__':

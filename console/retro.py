@@ -17,7 +17,29 @@ from library import APP
 NEUTRAL = bytes(16)
 
 
-def launcher(mode):
+def driver_for(platform):
+    if platform == "xbox360":
+        return "vulkan"
+    if platform == "psvita":
+        return "glcore" if os.getenv("PG_VITA_VIDEO") == "glcore" else "vulkan"
+    return "glcore" if platform == "xbox" else "gl"
+
+
+def video_env(driver, mode):
+    if driver != "vulkan":
+        return {}
+    # Xvfb has no DRI3. Present via the Mesa X11 copy path. The Vulkan
+    # device still does the rendering, without VirtualGL.
+    env = {"MESA_VK_WSI_DEBUG": "sw,noshm"}
+    if mode == "intel":
+        # Never silently fall back to llvmpipe when Intel was requested.
+        env["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/intel_icd.json"
+    return env
+
+
+def launcher(mode, driver="gl"):
+    if driver == "vulkan":
+        return ["retroarch"]
     if mode == "cpu":
         return ["retroarch"]
     if mode not in ("intel", "egl-test"):
@@ -63,7 +85,8 @@ def config(data, game):
     assets = system / "PPSSPP"
     if not assets.exists():
         assets.symlink_to(APP / "system/PPSSPP", target_is_directory=True)
-    options = dict(video_driver="gl", video_context_driver="x", video_fullscreen="true",
+    driver = driver_for(game.platform)
+    options = dict(video_driver=driver, video_context_driver="vk_x" if driver=="vulkan" else "x", video_fullscreen="true",
                    video_windowed_fullscreen="true", video_vsync="false", vrr_runloop_enable="true", fastforward_ratio="1.0",
                    midi_driver="null", video_smooth="false",
                    video_force_aspect="true", video_threaded="false", audio_enable="true", audio_driver="sdl2", audio_sync="false",
@@ -125,10 +148,14 @@ class Retro:
             self.screen()
         cfg = self.folder / "retroarch.cfg"
         cfg.write_text(config(self.data, game))
+        mode = os.getenv("PG_RENDER","cpu")
+        driver = driver_for(game.platform)
+        if game.platform in ("xbox", "xbox360", "psvita"):
+            print("PG vidéo",game.platform,driver,mode,flush=True)
         print("Démarrage", game.core.name, repr(game.path.name), self.size, flush=True)
         self.process = subprocess.Popen(
-            launcher(os.getenv("PG_RENDER","cpu")) + ["--verbose", "--config", str(cfg), "-L", str(game.core), str(game.path)],
-            env=dict(os.environ, DISPLAY=self.name, SDL_AUDIODRIVER="dummy", PG_PAD_FD=str(self.pad.fileno())),
+            launcher(mode,driver) + ["--verbose", "--config", str(cfg), "-L", str(game.core), str(game.path)],
+            env=dict(os.environ, **video_env(driver,mode), DISPLAY=self.name, SDL_AUDIODRIVER="dummy", PG_PAD_FD=str(self.pad.fileno())),
             pass_fds=(self.pad.fileno(),), cwd=self.data)
         self.paused = False
         self.started = time.monotonic()

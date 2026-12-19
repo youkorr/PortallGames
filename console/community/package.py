@@ -18,7 +18,7 @@ papp=src/'portallgames'
 def script():
     files={}
     for folder,names in [
-        (src,'Dockerfile pad.c install.py probe.py dol.py games.py cards.py ps2card.py'),
+        (src,'Dockerfile pad.c install.py probe.py dol.py games.py cards.py ps2card.py diagnostic.py test_platforms.py'),
         (src.parent,'app.py ui.py adapters.sh'),
         (salon,'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py test_resources.py test_team.py strings.txt language.py players.py resources.py'),
         (repo/'auto','connect.py'),(repo/'client','icon.png')]:

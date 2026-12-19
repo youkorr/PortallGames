@@ -44,4 +44,4 @@ def install(source,dest):
         print("SHA256 ressources PPSSPP", digest.hexdigest())
         archive.extractall(dest / "system")
 
-    modules(source,dest,'play ppsspp genesis_plus_gx pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn fbneo mame pcsx2 cemu xemu rpcs3 xenia_edge'.split())
+    modules(source,dest,'play ppsspp genesis_plus_gx pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn fbneo mame pcsx2 cemu rpcs3'.split())

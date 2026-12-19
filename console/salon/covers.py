@@ -15,6 +15,7 @@ from PIL import Image, ImageOps
 from shelf import iso_dir, iso_bytes
 
 REPOS = dict(psp='Sony_-_PlayStation_Portable', psx='Sony_-_PlayStation',
+    psvita='Sony_-_PlayStation_Vita',
     ps2='Sony_-_PlayStation_2', ps3='Sony_-_PlayStation_3',
     nes='Nintendo_-_Nintendo_Entertainment_System', snes='Nintendo_-_Super_Nintendo_Entertainment_System',
     gb='Nintendo_-_Game_Boy', gbc='Nintendo_-_Game_Boy_Color', gba='Nintendo_-_Game_Boy_Advance',

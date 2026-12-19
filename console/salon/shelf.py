@@ -93,7 +93,7 @@ class Shelf(Library):
         current = self.current
         self.unresolved = []
         self.ignored = 0
-        # The catalogue already handles all 27 subfolders, including multi-file layouts.
+        # The catalogue handles the system folders, including multi-file layouts.
         if games is None:
             games = scan(self.root)
         items = [g for g in games if g.uid != '@demo' and '/' in g.uid]

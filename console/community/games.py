@@ -23,7 +23,7 @@ def link_existing(data):
     dst=data/'system'
     dst.mkdir(exist_ok=True)
     for path in src.iterdir():
-        if path.is_symlink() or path.name in ('pcsx2','dolphin-emu','PPSSPP'):
+        if path.is_symlink() or path.name in ('pcsx2','dolphin-emu','PPSSPP','vita3k','xemu','Xenia-Edge'):
             continue
         (dst/path.name).symlink_to(path)
     bios=src/'pcsx2/bios'
@@ -37,7 +37,8 @@ def link_existing(data):
 def test(data,game,fixture):
     if not fixture:
         link_existing(data)
-    game,reason=select_core(game,data,ROMS,'play' if fixture else None)
+    game,reason=select_core(game,data,ROMS,'play' if fixture else None,
+                            reference=None if fixture else DATA)
     if reason:
         print('BLOQUÉ',game.platform,reason,'roms/bios/ps2' if reason=='ps2bios' else '',flush=True)
         return 2
@@ -104,7 +105,8 @@ def launch(args):
         logs.seek(0)
         lines=logs.read(2*1024**2).decode(errors='replace').splitlines()
         for line in lines:
-            if line.startswith(('IMAGE ','ARRÊT','BLOQUÉ','MIRE OK','PS2 •')) or 'Starting core =' in line:
+            if line.startswith(('IMAGE ','ARRÊT','BLOQUÉ','MIRE OK','PS2 •','PG système','PG vidéo')) or any(
+                k in line for k in ('Starting core =','[Vulkan]: Using GPU:', '[GLCore]: Vendor:')):
                 print(line,flush=True)
         if status and status!=2:
             errors=[line for line in lines[:-22] if any(k in line.lower() for k in ('bios','failed to load','[error]','[libretro error]','firmware','fatal'))]
@@ -132,6 +134,10 @@ def main(args):
             games=[g for g in books.all if g.platform==system and g.uid!='@demo']
             if not games:
                 print('NON TESTÉ',system,'• aucun jeu reconnu')
+                continue
+            if system=='psvita':
+                # The disposable 256 MiB /tmp cannot hold a Vita installation.
+                print('NON TESTÉ psvita • installer et lancer depuis la PAPP avec /data persistant')
                 continue
             count+=1
             print('TEST',system,repr(games[0].uid),flush=True)
