@@ -11,6 +11,7 @@ from library import APP, Game, SYSTEMS
 from shelf import Shelf
 from sound import SoundRetro
 from retro import driver_for
+from bios import SPECS, vita_status
 from resources import FIRMWARE, firmware
 
 
@@ -21,11 +22,14 @@ def inventory(roms, reference):
         if settings.is_file():
             (data/'salon.json').symlink_to(settings)
         shelf=Shelf(roms,data)
-        for system in ('psvita','xbox','xbox360'):
+        for system in ('psvita','xbox','saturn','xbox360'):
             name,core,_=SYSTEMS[system]
             count=sum(g.platform==system for g in shelf.all)
             print(f'PG inventaire • {name} • {core} • {driver_for(system)} • {count} jeu(x)',flush=True)
-            if system in FIRMWARE:
+            if system in SPECS:
+                firmware(system,data,roms,reference,inventory=True)
+            elif system in FIRMWARE:
+                vita_status(reference,roms)
                 if not firmware(system,data,roms,reference,inventory=True):
                     print(f'PG {name} • fichiers obligatoires trouvés, contenu à valider',flush=True)
             else:

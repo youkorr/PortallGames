@@ -180,7 +180,7 @@ echo "Catalogue 4 prêt • $image"
 if [[ $action == ci ]]; then exit; fi
 create_console_dirs(){
     [[ -d $roms && ! -L $roms ]] || fail 'Racine des jeux absente ou lien symbolique.'
-    for dir in "$roms"/{psvita,xbox,xbox360,bios,bios/psvita,bios/xbox}; do
+    for dir in "$roms"/{psvita,xbox,xbox360,saturn,bios,bios/psvita,bios/xbox,bios/saturn}; do
         [[ ! -L $dir ]] || fail "Lien symbolique inattendu $dir"
         if [[ ! -e $dir ]]; then install -d -o nobody -g users -m 2775 "$dir"; fi
         [[ -d $dir ]] || fail "Dossier attendu $dir"

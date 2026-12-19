@@ -1,4 +1,5 @@
 code|en|fr|es|de|it|pt|nl|pl|tr|ja
+saturnbios|Check region BIOS in roms/bios/saturn|Vérifie le BIOS régional dans roms/bios/saturn|Revisa la BIOS regional en roms/bios/saturn|Regionales BIOS in roms/bios/saturn prüfen|Verifica il BIOS regionale in roms/bios/saturn|Verifica o BIOS regional em roms/bios/saturn|Controleer de regionale BIOS in roms/bios/saturn|Sprawdź BIOS regionu w roms/bios/saturn|Bölge BIOS dosyasını kontrol et (roms/bios/saturn)|roms/bios/saturn の地域別 BIOS を確認
 name|English|Français|Español|Deutsch|Italiano|Português|Nederlands|Polski|Türkçe|日本語
 games|My games|Mes jeux|Mis juegos|Spiele|I miei giochi|Meus jogos|Mijn games|Moje gry|Oyunlarım|ゲーム
 favs|Favorites|Favoris|Favoritos|Favoriten|Preferiti|Favoritos|Favorieten|Ulubione|Favoriler|お気に入り

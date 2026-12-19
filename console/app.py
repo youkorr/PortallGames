@@ -110,6 +110,7 @@ class Session:
         if self.game:
             status = self.retro.process.poll()
             if status is not None:
+                print("PG arrêt RetroArch •", self.game.platform, "• code", status, flush=True)
                 self.finish("Jeu fermé. Vérifie le fichier et les journaux." if status or not self.tracked else "")
             elif not self.tracked and time.monotonic() - self.retro.started > 2:
                 if os.getenv("PG_RENDER") == "intel":

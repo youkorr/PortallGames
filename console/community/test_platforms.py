@@ -6,6 +6,10 @@ from unittest.mock import patch
 from contextlib import redirect_stdout
 from io import StringIO
 import os
+import hashlib
+import zipfile
+
+from bios import SPECS, ensure_bios, game_status, vita_status
 
 from library import Game, SYSTEMS
 from resources import ensure, firmware
@@ -29,6 +33,15 @@ class Platforms(TestCase):
         with path.open('wb') as out:
             out.truncate(size)
         return path
+
+    def fake_digest(self, platform, n=0):
+        # Substitute the identifier only, leaving the full file/size/hash checks in place.
+        specs = list(SPECS[platform])
+        name, sizes, _, label = specs[n]
+        specs[n] = (name, sizes, hashlib.md5(bytes(sizes[0]),usedforsecurity=False).hexdigest(), label)
+        mock = patch.dict(SPECS, {platform: tuple(specs)})
+        mock.start()
+        self.addCleanup(mock.stop)
 
     def test_library(self):
         good = ['psvita/A.VPK', 'psvita/B.pkg', 'psvita/C.zip', 'psvita/D/eboot.bin',
@@ -54,6 +67,7 @@ class Platforms(TestCase):
         self.assertIn('xbox360',[g.platform for g in Shelf(self.roms,self.data).all])
 
     def test_xbox(self):
+        self.fake_digest('xbox')
         def check():
             return ensure('xbox',self.data,self.roms)
         self.assertEqual(check(),'mcpx')
@@ -71,6 +85,76 @@ class Platforms(TestCase):
         self.assertTrue((root/'mcpx_1.0.bin').samefile(src))
         self.assertIsNone(ensure('xbox360',self.data,self.roms))
         self.assertFalse((self.data/'system/xenia_edge').exists())
+
+    def test_existing_catalogue(self):
+        self.fake_digest('xbox')
+        mcpx = self.deposit('BIOS/XBOX/My files/MCPX_1.0.bin.BIN',512)
+        flash = self.deposit('BIOS/XBOX/My files/Complex 4627 v1.03.bin',262144)
+        self.assertIsNone(ensure_bios('xbox',self.data,self.roms,write=False))
+        self.assertFalse((self.data/'system').exists())
+        self.assertIsNone(ensure_bios('xbox',self.data,self.roms))
+        target = self.data/'system/xemu'
+        self.assertTrue((target/'mcpx_1.0.bin').samefile(mcpx))
+        self.assertTrue((target/'Complex_4627v1.03.bin').samefile(flash))
+        mcpx.unlink()
+        self.deposit('bios/xbox/mcpx_1.0.bin',512)
+        with redirect_stdout(StringIO()) as log:
+            self.assertEqual(ensure('xbox',self.data,self.roms),'mcpx')
+        self.assertIn('lien cassé',log.getvalue())
+        self.assertEqual((target/'mcpx_1.0.bin').readlink(),mcpx)
+
+    def test_invalid_or_ambiguous(self):
+        self.deposit('bios/xbox/mcpx_1.0.bin',512)
+        self.deposit('bios/xbox/Complex_4627.bin',262144)
+        self.deposit('bios/xemu/Complex_4627v1.03.bin',524288)
+        with redirect_stdout(StringIO()) as log:
+            self.assertEqual(ensure('xbox',self.data,self.roms),'mcpx')
+        self.assertIn('empreinte différente',log.getvalue())
+        self.assertIn('plusieurs versions',log.getvalue())
+        self.assertFalse(list((self.data/'system/xemu').iterdir()))
+
+    def test_saturn(self):
+        self.assertEqual(ensure('saturn',self.data,self.roms),'saturnbios')
+        path=self.deposit('bios/saturn/euro.bin',524288)
+        self.assertEqual(ensure('saturn',self.data,self.roms),'saturnbios')
+        self.fake_digest('saturn')
+        self.assertIsNone(ensure('saturn',self.data,self.roms))
+        self.assertTrue((self.data/'system/mpr-17933.bin').samefile(path))
+        self.assertFalse((self.data/'system/sega_101.bin').exists())
+        self.assertIsNone(ensure('saturn',self.data,self.roms))
+        self.assertIsNone(ensure('saturn',self.root/'temp',self.roms,reference=self.data))
+
+    def test_saturn_jp_in_existing_system(self):
+        self.fake_digest('saturn',1)
+        bios=self.data/'system/sega_101.bin'
+        bios.parent.mkdir()
+        bios.write_bytes(bytes(524288))
+        self.assertIsNone(ensure('saturn',self.data,self.roms))
+        self.assertFalse(bios.is_symlink())
+        self.assertFalse((self.data/'system/mpr-17933.bin').exists())
+
+    def test_game_status(self):
+        cue=self.deposit('saturn/Test/Game.cue')
+        cue.write_text('FILE "Track 01.bin" BINARY\n    FILE "Track 02.bin" BINARY\n')
+        game=Game('a',cue,'saturn','Example')
+        self.deposit('saturn/Test/Track 01.bin')
+        self.assertIn('piste 2 absente',game_status(game))
+        self.deposit('saturn/Test/Track 02.bin')
+        self.assertIn('2 piste',game_status(game))
+        cue.write_text('FILE "../outside.bin" BINARY')
+        self.assertIn('hors du dossier',game_status(game))
+        iso=self.deposit('xbox/Test.iso')
+        game=Game('a',iso,'xbox','Example')
+        self.assertIn('non détecté',game_status(game))
+        iso.write_bytes(bytes(65536)+b'MICROSOFT*XBOX*MEDIA')
+        self.assertIn('XISO détecté',game_status(game))
+        pkg=self.deposit('psvita/test.vpk')
+        game=Game('a',pkg,'psvita','Example')
+        self.assertIn('non lisible',game_status(game))
+        with zipfile.ZipFile(pkg,'w') as archive:
+            archive.writestr('folder/eboot.bin',b'example')
+            archive.writestr('folder/sce_sys/param.sfo',b'example')
+        self.assertIn('repérés',game_status(game))
 
     def test_vita(self):
         self.assertEqual(ensure('psvita',self.data,self.roms),'vitafw')
@@ -94,6 +178,9 @@ class Platforms(TestCase):
         with redirect_stdout(StringIO()) as log:
             self.assertIsNone(firmware('psvita',self.root/'temp',self.roms,self.data,inventory=True))
         self.assertEqual(log.getvalue(),'')
+        with redirect_stdout(StringIO()) as log:
+            vita_status(self.data,self.roms)
+        self.assertEqual(log.getvalue().count('1 élément(s)'),3)
 
     def test_unsafe(self):
         (self.roms/'bios').symlink_to(self.root)

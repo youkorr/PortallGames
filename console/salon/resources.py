@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from library import APP
+from bios import SPECS, ensure_bios
 
 DOLPHIN=('codehandler.bin','GC/dsp_coef.bin','GC/dsp_rom.bin','Wii','GameSettings')
 
@@ -23,10 +24,6 @@ def candidate(path):
 
 FIRMWARE = {
     # Name expected by the core, accepted alternatives, diagnostic, installed folder.
-    'xbox': ('xemu', (
-        ('mcpx_1.0.bin', (), 'mcpx', None),
-        ('Complex_4627v1.03.bin', ('Complex_4627.bin',), 'xboxbios', None),
-    )),
     'psvita': ('vita3k', (
         ('firmware.pup', ('PSP2UPDAT.PUP', 'PSVUPDAT.PUP'), 'vitafw', 'vs0/sys/external'),
         ('preinst.pup', (), 'vitapre', 'pd0'),
@@ -37,6 +34,10 @@ FIRMWARE = {
 
 def firmware(platform,data,roms,reference=None,inventory=False):
     """Keep writable state in /data. Only link individual read-only firmware files."""
+    if platform in SPECS:
+        if inventory:
+            return ensure_bios(platform,reference or data,roms,write=False,verbose=True)
+        return ensure_bios(platform,data,roms,reference)
     core, specs = FIRMWARE[platform]
     target = data/'system'/core
     if target.is_symlink() or (data/'system').is_symlink():
@@ -74,17 +75,12 @@ def firmware(platform,data,roms,reference=None,inventory=False):
                   '• roms/bios/'+platform,flush=True)
             if reason:
                 issues.append(reason)
-        elif platform=='xbox':
-            n=dest.stat().st_size
-            if n not in ((512,) if reason=='mcpx' else (262144,524288,1048576)):
-                print('PG système xbox • taille inattendue',name,n,flush=True)
-                issues.append(reason)
     return issues[0] if issues else None
 
 
 def ensure(platform,data,roms,bundle=APP/'system',reference=None):
     system=data/'system'
-    if platform in FIRMWARE:
+    if platform in FIRMWARE or platform in SPECS:
         return firmware(platform,data,roms,reference)
     if platform in ('gamecube','wii'):
         root=system/'dolphin-emu'

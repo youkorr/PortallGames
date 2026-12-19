@@ -15,7 +15,19 @@ Prérequis pour une première installation · Unraid x86-64, Docker, Internet po
 
 Le programme ne supprime ni conteneur ni VM et ne change aucun service actif. Pour revenir en arrière, remettre le précédent référentiel dans Unraid, par exemple `portall-games:1.0-catalogue3-pal1`. Garder l’ancienne image et la copie SD. Ne pas utiliser « Forcer la mise à jour » sur une image construite localement.
 
-## PS Vita, Xbox et Xbox 360
+## Vérifier les BIOS sur un Catalogue 4 déjà installé
+
+Revenir au menu sur l’écran. Garder le conteneur démarré. Depuis le dossier contenant le fichier [bios.py](../salon/bios.py), exécuter le contrôle en lecture seule sur Unraid.
+
+```bash
+docker exec -i -u 99:100 -w /opt/pg PortallGames-Plus python3 -Bu - bilan < bios.py
+```
+
+Remplacer `bilan` par `relier` pour ajouter uniquement les liens Xbox et Saturn manquants sous `/data/system`. Les fichiers et liens existants restent en place, y compris les liens cassés signalés. Garder les sources dans le partage. Avec cette révision du serveur, la liaison s’effectue aussi au lancement d’un jeu. Avec une ancienne image, relancer la commande après l’ajout de nouveaux BIOS.
+
+Le rapport vérifie que les trois cœurs se chargent, compte les éléments installés par Vita3K et contrôle la structure des cinq premiers jeux de chaque système lorsque le format le permet. Il ne valide ni une licence ni le démarrage effectif du titre. Le compteur `oom_kill` concerne tout le conteneur. Comparer les relevés avant et après un arrêt inattendu.
+
+## PS Vita, Xbox, Saturn et Xbox 360
 
 Garder la PAPP 0.10.0. Dans le dossier du script, lancer `bash Portall-Community.sh diagnostic` pour compter les titres détectés, contrôler les fichiers système et vérifier l’affichage OpenGL Core et Vulkan avec Comète. Ce diagnostic utilise les dossiers des jeux et des données en lecture seule. La détection d’un fichier ne garantit ni son intégrité ni son fonctionnement.
 

@@ -22,7 +22,7 @@ RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
 FROM runtime AS compile
 RUN apt-get -o Acquire::Retries=3 update --error-on=any && apt-get -o Acquire::Retries=3 install -y --no-install-recommends gcc libc6-dev
 COPY inputs/ inputs/
-COPY adapters.sh pad.c cores.py install.py library.py resources.py ./
+COPY adapters.sh pad.c cores.py install.py library.py resources.py bios.py ./
 RUN set -eu; python3 -B install.py; sh adapters.sh; mkdir -p /stage/pad; \
     for core in vita3k xemu xenia_edge; do \
       cp "${core}_libretro.so" /stage/; cp "pad/${core}_libretro.so" /stage/pad/; \
