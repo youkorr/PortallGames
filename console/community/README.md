@@ -17,6 +17,8 @@ Le programme ne supprime ni conteneur ni VM et ne change aucun service actif. Po
 
 ## Vérifier les BIOS sur un Catalogue 4 déjà installé
 
+Pour regrouper cette détection et la correction du retour au menu de Vita3K, voir la [mise à jour hors ligne BIOS et Vita](vita/README.md). La PAPP reste inchangée.
+
 Revenir au menu sur l’écran. Garder le conteneur démarré. Depuis le dossier contenant le fichier [bios.py](../salon/bios.py), exécuter le contrôle en lecture seule sur Unraid.
 
 ```bash

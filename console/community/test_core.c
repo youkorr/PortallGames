@@ -1,6 +1,21 @@
 #include <assert.h>
+#define PG_VITA_OPTIONS_V1
 #include "pad.c"
+
+static bool options_cb(unsigned cmd, void *data) {
+    if (!data || cmd==999) return false;
+    *(unsigned *)data = cmd==52 ? 2 : 7;
+    return true;
+}
+
 int main(void) {
+    frontend=options_cb;
+    unsigned value=0;
+    assert(vita_environment(52,&value) && value==1);
+    assert(vita_environment(52,&value) && value==1);
+    assert(vita_environment(39,&value) && value==7);
+    assert(!vita_environment(999,&value));
+    assert(!vita_environment(52,NULL));
     fd=STDIN_FILENO;
     poll_pad();
     const int buttons[]={0,8,1,9};

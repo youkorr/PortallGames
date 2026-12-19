@@ -13,6 +13,37 @@ static poll_cb upstream_poll;
 static state_cb upstream_state;
 static int fd = -1;
 
+#ifdef PG_VITA_OPTIONS_V1
+// RetroArch 1.20 aborts when Vita3K registers V2_INTL options again after
+// reading the title metadata. Negotiate V1 so the core can still refresh the
+// option list. This concerns the options interface, not the Libretro ABI.
+#include <stdbool.h>
+#include <stdio.h>
+typedef bool (*env_cb)(unsigned, void *);
+static env_cb frontend;
+enum { GET_CORE_OPTIONS_VERSION = 52 };
+
+static bool vita_environment(unsigned cmd, void *data) {
+    bool ok = frontend(cmd, data);
+    if (ok && cmd == GET_CORE_OPTIONS_VERSION && data && *(unsigned *)data > 1) {
+        static bool logged;
+        *(unsigned *)data = 1;
+        if (!logged) {
+            fputs("PG Vita3K • interface options v1\n", stderr);
+            logged = true;
+        }
+    }
+    return ok;
+}
+
+void retro_set_environment(env_cb cb) {
+    void (*next)(env_cb) = dlsym(RTLD_NEXT, "retro_set_environment");
+    if (!next) abort();
+    frontend = cb;
+    next(cb ? vita_environment : NULL);
+}
+#endif
+
 // Direct copy of the PG2 little-endian J payload on x86-64.
 struct pad {
     uint32_t buttons;

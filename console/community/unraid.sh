@@ -177,7 +177,15 @@ if [[ $mode == intel ]]; then
 fi
 docker image tag "$built" "$image"
 echo "Catalogue 4 prêt • $image"
-if [[ $action == ci ]]; then exit; fi
+if [[ $action == ci ]]; then
+    # In a repository checkout, exercise the offline upgrade against the local image too.
+    patch="$(dirname "$0")/Portall-Vita-BIOS1.tar.gz"
+    if [[ -f $patch ]]; then
+        echo 'Test de la mise à jour hors ligne BIOS et Vita3K'
+        docker build --network=none --pull=false - < "$patch"
+    fi
+    exit 0
+fi
 create_console_dirs(){
     [[ -d $roms && ! -L $roms ]] || fail 'Racine des jeux absente ou lien symbolique.'
     for dir in "$roms"/{psvita,xbox,xbox360,saturn,bios,bios/psvita,bios/xbox,bios/saturn}; do
