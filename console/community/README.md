@@ -61,6 +61,7 @@ For Vita3K, xemu and Xenia Edge, see the [system requirements](SYSTEMS.md#fichie
 bash console/salon/stage.sh python3 -m unittest test_salon test_team test_resources test_unraid
 bash console/salon/stage.sh python3 ../community/check_input.py
 python3 -B console/community/package.py
+python3 -B console/community/test_download.py
 bash downloads/Portall-Community.sh ci
 ```
 

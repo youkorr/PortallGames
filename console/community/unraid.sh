@@ -107,13 +107,36 @@ get(){
 echo "Base $base • rendu $mode • Vita3K, xemu et Xenia Edge"
 assets=https://buildbot.libretro.com/assets/system
 lib=https://buildbot.libretro.com/nightly/linux/x86_64/latest
-get "$lib/.index-extended?pg=$(date +%s)" index
+refresh_index(){
+    get "$lib/.index-extended?pg=$(date +%s)-$RANDOM" latest
+}
+refresh_index
 download_core(){
-    local file=${1}_libretro.so.zip crc
-    crc=$(awk -v file="$file" '$3==file {print $2}' "$tmp/inputs/index")
-    [[ $crc =~ ^[0-9a-f]{8}$ ]] || fail "Index Libretro invalide pour $1."
-    echo "$1 $crc"
-    get "$lib/$file?crc=$crc" "$1.zip"
+    local file=${1}_libretro.so.zip row crc seen= attempt
+    for attempt in 1 2 3 4; do
+        row=$(awk -v file="$file" '$3==file {print $1,$2,$3}' "$tmp/inputs/latest")
+        [[ $row =~ ^[0-9-]+\ ([0-9a-f]{8})\ [a-z0-9_]+\.so\.zip$ ]] || fail "Index Libretro invalide pour $1."
+        crc=${BASH_REMATCH[1]}
+        if [[ $seen != "$crc" ]]; then
+            echo "$1 $crc"
+            get "$lib/$file?crc=$crc&pg=$RANDOM" "$1.zip"
+            # The buildbot ships one ELF per ZIP. On x86-64 the first local
+            # header has a little-endian CRC at byte 14. This is only an
+            # early stale-cache check. Python still verifies the actual member.
+            seen=$(od -An -tx4 -j14 -N4 "$tmp/inputs/$1.zip" | tr -d '[:space:]')
+        fi
+        if [[ $seen == "$crc" || $seen == 00000000 ]]; then
+            # Freeze each verified index row separately across nightly changes.
+            printf '%s\n' "$row" >> "$tmp/inputs/index"
+            return 0
+        fi
+        if [[ $attempt != 4 ]]; then
+            echo "Publication Libretro en cours pour $1 • nouvelle vérification de l’index"
+            sleep "$((attempt * 2))"
+            refresh_index
+        fi
+    done
+    fail "Archive et index Libretro différents pour $1. Conserver l’image actuelle et réessayer plus tard."
 }
 for core in vita3k xemu xenia_edge; do download_core "$core"; done
 if [[ $base == portall-games:1.0-catalogue3* ]]; then
