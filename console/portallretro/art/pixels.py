@@ -1,3 +1,4 @@
+# Fonctions de dessin partagées par icon.py. La fin du fichier sert seulement aux aperçus.
 from PIL import Image, ImageDraw
 S=4; N=88*S
 BG=(18,20,28,255)

@@ -1,9 +1,10 @@
+# Dessin original de l’icône PortallRetro. Exécuter depuis ce dossier : python3 icon.py
 import math
 from PIL import Image, ImageDraw, ImageFilter
 import importlib.util
-spec=importlib.util.spec_from_file_location('mk','make.py'); mk=importlib.util.module_from_spec(spec)
+spec=importlib.util.spec_from_file_location('mk','pixels.py'); mk=importlib.util.module_from_spec(spec)
 import sys; sys.argv=['x']
-src=open('make.py').read().split('for name,f in')[0]; exec(src, mk.__dict__)
+src=open('pixels.py').read().split('for name,f in')[0]; exec(src, mk.__dict__)
 S=mk.S; N=mk.N; BG=mk.BG
 
 def portal(ring=(98,108,128,255), accent=(255,138,61,255), studs=6):
