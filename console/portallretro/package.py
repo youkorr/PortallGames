@@ -52,6 +52,20 @@ def context():
     bios = edition.replace_once(bios, "    for platform in ('xbox','saturn','psvita'):", "    for platform in ('saturn',):")
     bios = edition.replace_once(bios, "print('PortallGames •',", "print('PortallRetro •',")
     files['bios.py'] = bios.encode()
+    files['strings.txt'] = edition.strings(files['strings.txt'].decode()).encode()
+    deck = edition.replace_once(files['deck.py'].decode(), "label(d,(77,40),'PortallGames',23,WHITE,True)",
+                                "label(d,(77,40),'PortallRetro',23,WHITE,True)")
+    files['deck.py'] = deck.encode()
+    ui = edition.replace_once(files['ui.py'].decode(), 'label(d, (84,42), "PortallGames", 27, bold=True)',
+                              'label(d, (84,42), "PortallRetro", 27, bold=True)')
+    files['ui.py'] = ui.encode()
+    files['icon.png'] = (here/'icon.png').read_bytes()
+    hall = edition.replace_once(files['salon.py'].decode(), "print('PortallGames • catalogue 4 •'",
+                                 "print('PortallRetro • catalogue 4 •'")
+    files['salon.py'] = hall.encode()
+    covers = edition.replace_once(files['covers.py'].decode(), "'User-Agent':'PortallGames/1.0'",
+                                  "'User-Agent':'PortallRetro/1.0'")
+    files['covers.py'] = covers.encode()
     return files
 
 
@@ -71,6 +85,7 @@ def main(args):
     files = context()
     if args[:1] == ['--stage']:
         target = Path(args[1])
+        target.mkdir(parents=True, exist_ok=True)
         for name, data in files.items():
             (target/name).write_bytes(data)
         return

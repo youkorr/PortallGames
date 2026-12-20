@@ -29,12 +29,21 @@
 #endif
 
 
+#ifdef PG_RETRO
+#define PG_NAME "PortallRetro"
+#else
+#define PG_NAME "PortallGames"
+#endif
+
 extern "C" {
 __attribute__((section(".papp_manifest"),
                used)) extern const papp_manifest_t __papp_manifest = {
     .magic = PAPP_MANIFEST_MAGIC,
     .sdk_version = PAPP_SDK_VERSION,
-#if defined(PG_AUTO) && !defined(PG_ONE)
+#if defined(PG_RETRO)
+    .id = "youkorr.portallretro",
+    .name = "PortallRetro",
+#elif defined(PG_AUTO) && !defined(PG_ONE)
     .id = "game.portallauto",
     .name = "PortallAuto",
 #elif defined(PG_PAD) && !defined(PG_ONE)
@@ -229,7 +238,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
   (void)status;
   const uint16_t cyan = PAPP_RGB565(0, 224, 240);
   fill(W/2-25, H/10-6, 50, 5, cyan);
-  centred(H*21/100, "PortallGames " PAPP_APP_VERSION, W >= 640 && H >= 360, INK);
+  centred(H*21/100, PG_NAME " " PAPP_APP_VERSION, W >= 640 && H >= 360, INK);
   centred(H*32/100, !strcmp(ip, "0.0.0.0") ? "Wi-Fi  ..." : "Wi-Fi  /  LAN  ...", false, FAINT);
   snprintf(line, sizeof line, "ID   %s", panel_id);
   centred(H*47/100, line, W >= 480 && H >= 360, cyan);
@@ -270,7 +279,7 @@ static void waiting_screen(const papp_if_net_t *net, const char *status) {
 #endif
   centred(y+(H<440?209:238),line,false,FAINT);
 #else
-  centred(y + 40, "PortallGames", true, INK);
+  centred(y + 40, PG_NAME, true, INK);
   centred(y + 90, "Batocera  /  Waiting for Unraid", false,
           FAINT);
   snprintf(line, sizeof line, "host: %s    port: %u", ip, PORT);
@@ -357,7 +366,7 @@ static void stats_tick(int64_t now, unsigned queued) {
   double s = (now - stats_since) / 1e6;
   snprintf(stats_line,sizeof stats_line,"%.1ffps %.0fK Q%u D%u",
            stat.presents/s,stat.bytes/1024.0/s,queued,(unsigned)stat.dropped);
-  papp_log("PortallGames: %s", stats_line);
+  papp_log(PG_NAME ": %s", stats_line);
   memset(&stat, 0, sizeof stat);
   stats_since = now;
 }
@@ -389,7 +398,7 @@ static bool draw_jpeg(const uint8_t *jpg, size_t len, int x, int y, int w,
   stat.decoded_px += (uint32_t)w * h;
   if (rc != PAPP_E_OK || dw != w || dh != h) {
     if (!refused++)
-      papp_log("PortallGames: a %dx%d picture was not decoded (%d)", w, h, rc);
+      papp_log(PG_NAME ": a %dx%d picture was not decoded (%d)", w, h, rc);
     return false;
   }
   if (whole)
@@ -630,10 +639,10 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       if (first && it.x == 0 && it.y == 0 && (it.w != W || it.h != H) &&
           it.w <= disp.width && it.h <= disp.height && it.w >= 64 &&
           it.h >= 64) {
-        papp_log("PortallGames: pictures are %ux%u, drawn on a %dx%d panel", it.w,
+        papp_log(PG_NAME ": pictures are %ux%u, drawn on a %dx%d panel", it.w,
                  it.h, disp.width, disp.height);
         if (!make_surface(it.w, it.h)) {
-          papp_log("PortallGames: no surface of that size");
+          papp_log(PG_NAME ": no surface of that size");
           closed = true;
         }
       }
@@ -731,7 +740,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     } else
       three_since = 0;
     if (now - r.heard > SILENCE_US) {
-      papp_log("PortallGames: nothing from the add-on for 30 s, waiting again");
+      papp_log(PG_NAME ": nothing from the add-on for 30 s, waiting again");
       break;
     }
   }
@@ -757,19 +766,19 @@ static void free_slots() {
 
 int main(int, char **) {
   if (!open_screen()) {
-    papp_log("PortallGames: no display");
+    papp_log(PG_NAME ": no display");
     return -1;
   }
   const papp_if_net_t *net = papp_net();
   codec = papp_codc();
   if (!codec || !codec->jpeg_decode) {
-    papp_ui_message("PortallGames",
+    papp_ui_message(PG_NAME,
                     "This launcher has no hardware JPEG decoder for apps.\n"
                     "Update the P4 Launcher to 0.37 or later.");
     return -1;
   }
   if (!net) {
-    papp_ui_message("PortallGames", "This launcher has no network service.");
+    papp_ui_message(PG_NAME, "This launcher has no network service.");
     return -1;
   }
   for (int i = 0; i < SLOTS; i++)
@@ -783,7 +792,7 @@ int main(int, char **) {
 #endif
   present();
   if (net->up && net->up(20000) != PAPP_E_OK) {
-    papp_ui_message("PortallGames",
+    papp_ui_message(PG_NAME,
                     "No network. Join a Wi-Fi network in Settings first.");
     free_slots();
     return -1;
@@ -810,7 +819,7 @@ int main(int, char **) {
     listener=NULL;
   }
   if (!listener) {
-    papp_ui_message("PortallGames", "Port is not free on this device.");
+    papp_ui_message(PG_NAME, "Port is not free on this device.");
     if (listener)
       net->close(listener);
     free_slots();
@@ -851,7 +860,7 @@ int main(int, char **) {
 #endif
     if (!client)
       break;
-    papp_log("PortallGames: the add-on connected");
+    papp_log(PG_NAME ": the add-on connected");
     quit = serve(net, client);
     net->close(client);
     if (audio) {

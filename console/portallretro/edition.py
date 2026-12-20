@@ -61,3 +61,40 @@ def replace_once(text, old, new):
     if text.count(old) != 1:
         raise ValueError("Motif attendu une fois : " + old)
     return text.replace(old, new)
+
+
+# Player-facing texts of the public edition. Columns: en fr es de it pt nl pl tr ja.
+STRINGS = {
+    "frompc": ("Open the private PortallRetro share on your PC.", "Ouvre le partage privé PortallRetro sur ton PC.",
+               "Abre la carpeta privada PortallRetro en el PC.", "Öffne die private Freigabe PortallRetro auf dem PC.",
+               "Apri la condivisione privata PortallRetro sul PC.", "Abra a pasta privada PortallRetro no PC.",
+               "Open de privémap PortallRetro op je pc.", "Otwórz prywatny udział PortallRetro na komputerze.",
+               "Bilgisayarda özel PortallRetro paylaşımını aç.", "PC で非公開の共有フォルダー PortallRetro を開きます。"),
+    "drop": ("Copy your own games into PortallRetro\\roms, then refresh.",
+             "Copie tes propres jeux dans PortallRetro\\roms puis actualise.",
+             "Copia tus propios juegos en PortallRetro\\roms y actualiza.",
+             "Eigene Spiele nach PortallRetro\\roms kopieren, dann neu laden.",
+             "Copia i tuoi giochi in PortallRetro\\roms e aggiorna.",
+             "Copie os seus próprios jogos para PortallRetro\\roms e atualize.",
+             "Kopieer je eigen games naar PortallRetro\\roms en ververs.",
+             "Skopiuj własne gry do PortallRetro\\roms i odśwież.",
+             "Kendi oyunlarını PortallRetro\\roms klasörüne kopyala ve yenile.",
+             "自分のゲームを PortallRetro\\roms にコピーして更新します。"),
+}
+
+
+def strings(text):
+    """Replace whole rows of strings.txt, keeping their column count."""
+    out = []
+    done = set()
+    for line in text.splitlines(keepends=True):
+        key = line.split("|", 1)[0]
+        if key in STRINGS:
+            if line.count("|") != len(STRINGS[key]):
+                raise ValueError("strings.txt • colonnes inattendues pour " + key)
+            line = "|".join((key,) + STRINGS[key]) + "\n"
+            done.add(key)
+        out.append(line)
+    if done != set(STRINGS):
+        raise ValueError("strings.txt • lignes absentes")
+    return "".join(out)

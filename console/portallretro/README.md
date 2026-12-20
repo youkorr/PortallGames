@@ -48,6 +48,11 @@ restent dans le partage et dans `appdata/portallretro`.
 
 ## Sur le P4
 
+Installe l’app **PortallRetro** depuis le Store du P4 Launcher (rubrique Community → Games), une fois la PR
+acceptée par Gil. En attendant, décompresse `downloads/PortallRetro-100-SD.zip` à la racine de la carte SD
+(dossier `apps/PortallRetro`). Le dossier du Store est dans [`store/portallretro`](store/portallretro).
+La procédure de PR est dans [`store/PR-GIL.md`](store/PR-GIL.md).
+
 **Select** ouvre les réglages (langue, manettes), **A** lance, **L + R** met en pause. Jusqu’à quatre manettes
 selon le Launcher, l’émulateur et le jeu.
 
@@ -60,7 +65,7 @@ Unraid x86-64 server to an ESP32-P4 running P4 Launcher. **No games, BIOS, syste
 are included**: use your own, legally obtained files ([legal notice](MENTIONS-LEGALES.md),
 [licences](LICENCES.md)). No PS Vita, Xbox or Xbox 360, and no non-commercial emulators.
 
-Install the PortallRetro app from the P4 Launcher Store and note its eight-character ID. Create a private
+Install the PortallRetro app from the P4 Launcher Store (or unzip `PortallRetro-100-SD.zip` to the SD card) and note its eight-character ID. Create a private
 `PortallRetro` share, then run `bash PortallRetro.sh installer YOUR_ID` as root and choose
 **Docker → Add Container → PortallRetro**. Copy your games to `PortallRetro/roms/<system>`. Run only one of
 PortallRetro and PortallGames at a time: they use the same ports.

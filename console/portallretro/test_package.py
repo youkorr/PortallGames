@@ -40,12 +40,18 @@ class Package(unittest.TestCase):
             names = set(tar.getnames())
             dockerfile = tar.extractfile('Dockerfile').read().decode()
             probe = tar.extractfile('probe.py').read().decode()
+            screens = {n: tar.extractfile(n).read().decode() for n in ('deck.py', 'ui.py', 'strings.txt', 'salon.py')}
         for name in ('MENTIONS-LEGALES.md', 'LICENCES.md', 'edition.py', 'test_edition.py', 'install.py'):
             self.assertIn(name, names)
         self.assertNotIn('test_platforms.py', names)
         self.assertIn('FROM debian:13-slim', dockerfile)
         self.assertNotRegex(dockerfile, r'vita3k_libretro|xemu_libretro|xenia_edge_libretro')
         self.assertIn('len(cores)!=19 or len(SYSTEMS)!=24', probe)
+        for name in ('deck.py', 'ui.py', 'salon.py'):
+            self.assertIn('PortallRetro', screens[name])
+            self.assertNotIn("'PortallGames',23", screens[name])
+            self.assertNotIn('"PortallGames", 27', screens[name])
+        self.assertIn('Copie tes propres jeux dans PortallRetro', screens['strings.txt'])
         for name in names:
             self.assertFalse(name.lower().endswith(('.bin', '.rif', '.zrif', '.pup', '.iso')), name)
 
