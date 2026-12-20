@@ -8,7 +8,7 @@ Add PortallRetro 1.0.0 (Wi-Fi game streaming client, no games or BIOS included)
 
 Adds `community/portallretro/`: **PortallRetro 1.0.0**, id `youkorr.portallretro`, category `games`, MIT.
 
-**What it is.** A Wi-Fi client. The games run in RetroArch on a PortallRetro Docker container on the user's own x86-64 host (Unraid or any Docker machine) on the local network. The P4 receives video and sound and sends the pad and touch input. The app shows an eight-character screen ID that the user enters in the server template to pair them.
+**What it is.** A Wi-Fi client. The games run in RetroArch on a PortallRetro Docker container on the user's own x86-64 Linux machine with Docker (Unraid, Proxmox VM or LXC, Debian, Ubuntu...) on the local network. The P4 receives video and sound and sends the pad and touch input. The app shows an eight-character screen ID that the user enters in the server template to pair them.
 
 **Server and setup guide:** https://github.com/youkorr/PortallGames/tree/claude/eloquent-wright-8rxrli/console/portallretro
 

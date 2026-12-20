@@ -1,6 +1,7 @@
 #!/bin/bash
 # PortallRetro • édition publique de PortallGames. Aucun jeu, BIOS, firmware, clé ni licence de jeu inclus.
-# Construit et teste une image isolée. Ne modifie ni ne supprime aucun autre conteneur, image ou VM.
+# Construit et teste une image isolée sur Unraid ou toute machine Linux x86-64 avec Docker (Proxmox, Debian, Ubuntu…).
+# Ne modifie ni ne supprime aucun autre conteneur, image ou VM.
 set -euo pipefail
 fail(){ echo "$*" >&2; exit 1; }
 image=portallretro:1.0
@@ -9,10 +10,20 @@ app=PortallRetro
 node=/dev/dri/renderD128
 templates=/boot/config/plugins/dockerMan/templates-user
 xml=$templates/my-$app.xml
-share=/mnt/user/PortallRetro
-folder=/mnt/user/appdata/portallretro
-roms=$share/roms
+if [[ -f /etc/unraid-version && -d /mnt/user/appdata ]]; then
+    platform=unraid
+    share=/mnt/user/PortallRetro
+    folder=/mnt/user/appdata/portallretro
+    roms=$share/roms
+else
+    # Any other Docker host. PORTALLRETRO_DIR chooses another folder.
+    platform=docker
+    folder=${PORTALLRETRO_DIR:-/opt/portallretro}
+    roms=$folder/roms
+fi
+[[ $folder == /* && $folder != / ]] || { echo 'PORTALLRETRO_DIR doit être un chemin absolu.' >&2; exit 1; }
 data=$folder/data
+compose=$folder/docker-compose.yml
 mode=cpu
 ps2=auto
 group=
@@ -27,15 +38,23 @@ notice(){
 case "$action" in
     ci) folder=$PWD ;;
     installer|preparer|jeux|diagnostic)
-        [[ -f /etc/unraid-version && -d /mnt/user/appdata ]] || fail 'Unraid requis.'
+        [[ $(id -u) == 0 ]] || fail 'Exécuter en root (sudo bash PortallRetro.sh …).'
+        command -v docker >/dev/null || fail 'Docker est requis : installer Docker Engine puis relancer.'
+        docker info >/dev/null 2>&1 || fail 'Docker ne répond pas : démarrer le service Docker.'
+        for tool in curl base64 tar od awk; do command -v "$tool" >/dev/null || fail "Outil manquant : $tool"; done
         if [[ $action == installer ]]; then
             screen=${2:-}
             screen=${screen^^}
             [[ $screen =~ ^[0-9A-F]{8}$ && $screen != 00000000 ]] || fail 'Indiquer les 8 caractères affichés par la PAPP.'
-            [[ ! -e $xml && ! -L $xml ]] || fail 'Modèle PortallRetro existant. Utiliser preparer.'
             if docker container inspect "$app" >/dev/null 2>&1; then fail 'Conteneur PortallRetro existant. Utiliser preparer.'; fi
-            [[ -d $share && ! -L $share ]] || fail 'Créer d’abord le partage privé PortallRetro dans Unraid.'
-            if [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor) == 0x8086 ]]; then mode=intel; fi
+            if [[ $platform == unraid ]]; then
+                [[ ! -e $xml && ! -L $xml ]] || fail 'Modèle PortallRetro existant. Utiliser preparer.'
+                [[ -d $share && ! -L $share ]] || fail 'Créer d’abord le partage privé PortallRetro dans Unraid.'
+            else
+                [[ ! -e $compose && ! -L $compose ]] || fail "$compose existe déjà. Utiliser preparer."
+                [[ ! -L $folder ]] || fail "Lien symbolique inattendu $folder"
+            fi
+            if [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor 2>/dev/null) == 0x8086 ]]; then mode=intel; fi
             mkdir -p "$folder"
         else
             docker container inspect "$app" >/dev/null 2>&1 || fail 'Conteneur PortallRetro absent. Utiliser installer.'
@@ -56,7 +75,7 @@ opts=(--rm --init --network none --shm-size=512m --read-only --memory=2g --cpus=
     --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777
     --tmpfs /data:rw,nosuid,nodev,size=64m,mode=1777 -e PG_RENDER="$mode")
 if [[ $mode == intel ]]; then
-    [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor) == 0x8086 ]] || fail 'GPU Intel renderD128 absent.'
+    [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor 2>/dev/null) == 0x8086 ]] || fail 'GPU Intel renderD128 absent.'
     group=--group-add=$(stat -c %g "$node")
     opts+=(--device "$node:$node:rw" "$group")
     device="<Config Name=\"GPU Intel\" Target=\"\" Default=\"\" Mode=\"\" Description=\"Intel DRM\" Type=\"Device\" Display=\"always\" Required=\"false\" Mask=\"false\">$node:$node:rw</Config>"
@@ -1529,16 +1548,77 @@ docker image tag "$built" "$image"
 echo "PortallRetro prêt • $image"
 [[ $action == ci ]] && exit 0
 if [[ $action == preparer ]]; then
-    echo "Aucun service modifié. Unraid → Docker → $app → Modifier → Appliquer pour utiliser la nouvelle image."
+    if [[ $platform == unraid ]]; then
+        echo "Aucun service modifié. Unraid → Docker → $app → Modifier → Appliquer pour utiliser la nouvelle image."
+    else
+        echo "Aucun service modifié. Pour utiliser la nouvelle image : cd $folder && docker compose up -d --force-recreate"
+    fi
     exit
 fi
+# The image runs as UID 99 GID 100 (nobody:users on Unraid), numeric everywhere else.
 for dir in "$data" "$roms" "$roms/bios"; do
     [[ ! -L $dir ]] || fail "Lien symbolique inattendu $dir"
-    if [[ ! -e $dir ]]; then install -d -o nobody -g users -m 2775 "$dir"; fi
+    if [[ ! -e $dir ]]; then install -d -o 99 -g 100 -m 2775 "$dir"; fi
 done
 for sys in $systems; do
-    if [[ ! -e $roms/$sys && ! -L $roms/$sys ]]; then install -d -m 2775 -o nobody -g users "$roms/$sys"; fi
+    if [[ ! -e $roms/$sys && ! -L $roms/$sys ]]; then install -d -m 2775 -o 99 -g 100 "$roms/$sys"; fi
 done
+warn_plus(){
+    if docker container inspect PortallGames-Plus >/dev/null 2>&1 &&
+       [[ $(docker container inspect -f '{{.State.Running}}' PortallGames-Plus) == true ]]; then
+        echo 'PortallGames-Plus est démarré. Les deux serveurs utilisent les mêmes ports : arrêter l’un avant de démarrer l’autre.'
+    fi
+}
+if [[ $platform == docker ]]; then
+    devices=
+    if [[ $mode == intel ]]; then
+        devices="    devices: [\"$node:$node:rw\"]
+    group_add: [\"$(stat -c %g "$node")\"]"
+    fi
+    set -C
+    cat > "$compose" <<YAML
+# PortallRetro • aucun jeu, BIOS, clé ni licence de jeu inclus.
+# Chaque joueur fournit ses propres fichiers, obtenus légalement. Voir MENTIONS-LEGALES.md.
+# Réseau local de confiance uniquement : ne jamais rediriger ces ports vers Internet.
+services:
+  portallretro:
+    image: $image
+    container_name: $app
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    read_only: true
+    shm_size: 512m
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 192
+    oom_score_adj: 1000
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+$devices
+    volumes:
+      - $roms:/roms:ro
+      - $data:/data:rw
+    environment:
+      PG_SCREEN: "$screen"
+      PG_RENDER: "$mode"
+      PG_PS2: auto
+      PG_FPS: "60"
+      PG_LANG: en
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "2"}
+YAML
+    set +C
+    chmod 600 "$compose"  # holds the private screen ID
+    echo "Fichier prêt : $compose"
+    echo "Démarrer : cd $folder && docker compose up -d"
+    echo "Copier ses propres jeux dans $roms/<console>, par exemple $roms/snes."
+    warn_plus
+    exit 0
+fi
 mkdir -p "$templates"
 set -C
 cat > "$xml" <<XML
@@ -1569,7 +1649,4 @@ $device
 </Container>
 XML
 echo "Modèle prêt. Docker → Ajouter un conteneur → $app."
-if docker container inspect PortallGames-Plus >/dev/null 2>&1 &&
-   [[ $(docker container inspect -f '{{.State.Running}}' PortallGames-Plus) == true ]]; then
-    echo 'PortallGames-Plus est démarré. Les deux serveurs utilisent les mêmes ports : arrêter l’un avant de démarrer l’autre.'
-fi
+warn_plus

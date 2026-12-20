@@ -1,7 +1,8 @@
 # PortallRetro • édition publique de PortallGames
 
 PortallRetro affiche sur un écran ESP32-P4 ([P4 Launcher](https://github.com/giltal/ESP32_P4_Launcher)) des jeux
-exécutés par des émulateurs open source sur un serveur Unraid x86-64 du même réseau local.
+exécutés par des émulateurs open source sur une machine Linux x86-64 du même réseau local, avec Docker :
+Unraid, Proxmox (VM ou conteneur LXC), Debian, Ubuntu ou un autre Linux.
 
 **Aucun jeu, BIOS, logiciel système, clé ni licence de jeu n’est fourni.** Chaque joueur utilise ses propres
 fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md) et le
@@ -14,7 +15,9 @@ fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md)
   Game Gear, SG-1000) et MAME (arcade, Neo Geo) remplacent Genesis Plus GX et FinalBurn Neo.
 - L’image est toujours construite à partir de Debian, sans reprendre une ancienne image PortallGames.
 - Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.0`, `PortallRetro`,
-  `/mnt/user/appdata/portallretro`, partage `PortallRetro`.
+  `/mnt/user/appdata/portallretro` et partage `PortallRetro` sur Unraid, `/opt/portallretro` ailleurs.
+- L’image est construite sur la machine de chaque joueur : les émulateurs viennent directement de Libretro et
+  PortallRetro n’en redistribue aucun binaire.
 
 ## Installation sur Unraid
 
@@ -46,6 +49,66 @@ modifie ni ne supprime aucun autre conteneur, image, VM ou sauvegarde.
 Pour le désinstaller, supprimer le conteneur et le modèle **PortallRetro** dans Unraid. Les jeux et sauvegardes
 restent dans le partage et dans `appdata/portallretro`.
 
+## Installation sur Proxmox, Debian, Ubuntu ou un autre Linux
+
+Prérequis :
+- une machine Linux **x86-64** avec **Docker Engine** et l’extension **compose** (`docker compose version`
+  doit répondre) ;
+- un accès root ou sudo, Internet pendant la construction, et quelques Go libres dans `/opt` ;
+- un GPU Intel est conseillé mais facultatif.
+
+**Proxmox.** Installer Docker dans une VM Debian (le plus simple) ou dans un conteneur LXC avec les options
+`nesting=1` et `keyctl=1`. La VM ou le LXC doit être sur le pont du réseau local (par exemple `vmbr0`), pas
+derrière un NAT : le P4 doit pouvoir le joindre directement. Pour le GPU Intel, transmettre
+`/dev/dri/renderD128` à la VM ou au LXC ; sinon le rendu se fait par le processeur.
+
+Docker Desktop sous Windows ou macOS n’est pas pris en charge, car le serveur a besoin du réseau de l’hôte.
+
+1. Installer l’app **PortallRetro** sur le P4, l’ouvrir et noter les huit caractères affichés.
+2. Télécharger le script et vérifier son empreinte :
+
+   ```bash
+   curl -fLO https://raw.githubusercontent.com/youkorr/PortallGames/claude/eloquent-wright-8rxrli/downloads/PortallRetro.sh
+   ```
+
+   ```bash
+   curl -fLO https://raw.githubusercontent.com/youkorr/PortallGames/claude/eloquent-wright-8rxrli/downloads/PortallRetro.sh.sha256
+   ```
+
+   ```bash
+   sha256sum -c PortallRetro.sh.sha256
+   ```
+
+   La dernière commande doit afficher `PortallRetro.sh: OK`.
+3. Construire et tester l’image :
+
+   ```bash
+   sudo bash PortallRetro.sh installer ID_ECRAN
+   ```
+
+   Le script crée `/opt/portallretro` avec `roms`, `data` et un fichier `docker-compose.yml` lisible par root
+   seulement, car il contient l’ID de l’écran. Pour un autre dossier, préfixer la commande par
+   `PORTALLRETRO_DIR=/chemin/absolu`, par exemple `sudo PORTALLRETRO_DIR=/srv/portallretro bash PortallRetro.sh installer ID_ECRAN`.
+4. Démarrer le serveur :
+
+   ```bash
+   cd /opt/portallretro && sudo docker compose up -d
+   ```
+
+5. Copier ses propres jeux dans `/opt/portallretro/roms/<console>` (par SFTP, WinSCP ou un partage Samba), puis
+   les rendre lisibles par le serveur :
+
+   ```bash
+   sudo chmod -R a+rX /opt/portallretro/roms
+   ```
+
+Mise à jour : `sudo bash PortallRetro.sh preparer`, puis
+`cd /opt/portallretro && sudo docker compose up -d --force-recreate`. Diagnostic et essai d’un jeu : comme sur
+Unraid. Désinstallation : `cd /opt/portallretro && sudo docker compose down`. Les jeux et sauvegardes restent dans
+le dossier.
+
+Réseau local de confiance uniquement : ne jamais rediriger les ports de PortallRetro vers Internet.
+
 ## Sur le P4
 
 Installe l’app **PortallRetro** depuis le Store du P4 Launcher (rubrique Community → Games), une fois la PR
@@ -61,11 +124,19 @@ selon le Launcher, l’émulateur et le jeu.
 ## English
 
 PortallRetro is the public edition of PortallGames. It streams games run by open-source emulators on your
-Unraid x86-64 server to an ESP32-P4 running P4 Launcher. **No games, BIOS, system software, keys or game licences
+own x86-64 Linux machine with Docker (Unraid, Proxmox VM or LXC, Debian, Ubuntu…) to an ESP32-P4 running
+P4 Launcher. The image is built on your machine: the emulators come straight from Libretro. **No games, BIOS, system software, keys or game licences
 are included**: use your own, legally obtained files ([legal notice](MENTIONS-LEGALES.md),
 [licences](LICENCES.md)). No PS Vita, Xbox or Xbox 360, and no non-commercial emulators.
 
-Install the PortallRetro app from the P4 Launcher Store (or unzip `PortallRetro-100-SD.zip` to the SD card) and note its eight-character ID. Create a private
+Install the PortallRetro app from the P4 Launcher Store (or unzip `PortallRetro-100-SD.zip` to the SD card) and note its eight-character ID. On Unraid, create a private
 `PortallRetro` share, then run `bash PortallRetro.sh installer YOUR_ID` as root and choose
 **Docker → Add Container → PortallRetro**. Copy your games to `PortallRetro/roms/<system>`. Run only one of
 PortallRetro and PortallGames at a time: they use the same ports.
+
+On Proxmox, Debian, Ubuntu or another Linux with Docker Engine and compose: download `PortallRetro.sh` and
+`PortallRetro.sh.sha256`, check them with `sha256sum -c PortallRetro.sh.sha256`, run
+`sudo bash PortallRetro.sh installer YOUR_ID`, then `cd /opt/portallretro && sudo docker compose up -d`. Copy
+your own games to `/opt/portallretro/roms/<system>` and run `sudo chmod -R a+rX /opt/portallretro/roms`. On
+Proxmox, put the VM or LXC (`nesting=1`, `keyctl=1`) on the LAN bridge, not behind NAT. Docker Desktop on Windows
+or macOS is not supported.
