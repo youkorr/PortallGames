@@ -1437,7 +1437,7 @@ cat > "$xml" <<XML
 <Project>https://github.com/youkorr/PortallGames</Project>
 <Overview>PortallRetro, édition publique de PortallGames. Image locale. Un écran sur un réseau de confiance. Aucun jeu, BIOS, clé ni licence de jeu inclus : chaque joueur fournit ses propres fichiers obtenus légalement.</Overview>
 <Category>GameServers:</Category>
-<Icon>https://raw.githubusercontent.com/youkorr/PortallGames/1f9609cf25bb17dfca9e7b787123b0a83794552e/client/icon.png</Icon>
+<Icon>https://raw.githubusercontent.com/youkorr/PortallGames/9e90b3aa0053e251f4a1945e1366853595e802f5/console/portallretro/icon.png</Icon>
 <ExtraParams>--init --shm-size=512m --read-only --cpus=2 --pids-limit 192 $group --cap-drop=ALL --security-opt=no-new-privileges --oom-score-adj=1000 --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 --log-opt max-size=5m --log-opt max-file=2</ExtraParams>
 <CPUset/>
 <Memory>2g</Memory>
