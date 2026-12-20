@@ -29,6 +29,11 @@ def install_play(source,dest):
     modules(source,dest,('play',))
 
 def install(source,dest):
+    install_assets(source,dest)
+    modules(source,dest,'play ppsspp genesis_plus_gx pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn fbneo mame pcsx2 cemu rpcs3'.split())
+
+
+def install_assets(source,dest):
     # Hash names and contents, not ZIP timestamps, which change every day.
     with zipfile.ZipFile(source / "assets.zip") as archive:
         digest = hashlib.sha256()
@@ -43,5 +48,3 @@ def install(source,dest):
             archive.getinfo(key)
         print("SHA256 ressources PPSSPP", digest.hexdigest())
         archive.extractall(dest / "system")
-
-    modules(source,dest,'play ppsspp genesis_plus_gx pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn fbneo mame pcsx2 cemu rpcs3'.split())

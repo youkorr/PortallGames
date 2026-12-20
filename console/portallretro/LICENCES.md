@@ -1,4 +1,4 @@
-# PortallGames • Édition publique • Licences
+# PortallRetro • Édition publique de PortallGames • Licences
 
 Licences relevées dans les [métadonnées officielles de Libretro](https://github.com/libretro/libretro-super/tree/master/dist/info)
 et dans les paquets Debian. Aucun de ces composants n’est inclus dans l’application PAPP. L’installation les
@@ -8,8 +8,8 @@ télécharge sur la machine de l’utilisateur.
 
 | Composant | Licence | Usage commercial |
 | --- | --- | --- |
-| Serveur PortallGames, application PAPP, démo Comète | MIT | Oui, avec la notice de licence |
-| Police DejaVu intégrée à la PAPP | Licence Bitstream Vera ([FONT-LICENSE](../../../FONT-LICENSE)) | Oui |
+| Serveur PortallRetro (code PortallGames), application PAPP, démo Comète | MIT | Oui, avec la notice de licence |
+| Police DejaVu intégrée à la PAPP | Licence Bitstream Vera ([FONT-LICENSE](../../FONT-LICENSE)) | Oui |
 
 ## Émulateurs de l’édition publique
 

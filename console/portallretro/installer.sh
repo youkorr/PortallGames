@@ -1,0 +1,196 @@
+#!/bin/bash
+# PortallRetro • édition publique de PortallGames. Aucun jeu, BIOS, firmware, clé ni licence de jeu inclus.
+# Construit et teste une image isolée. Ne modifie ni ne supprime aucun autre conteneur, image ou VM.
+set -euo pipefail
+fail(){ echo "$*" >&2; exit 1; }
+image=portallretro:1.0
+owner=portallretro-1
+app=PortallRetro
+node=/dev/dri/renderD128
+templates=/boot/config/plugins/dockerMan/templates-user
+xml=$templates/my-$app.xml
+share=/mnt/user/PortallRetro
+folder=/mnt/user/appdata/portallretro
+roms=$share/roms
+data=$folder/data
+mode=cpu
+ps2=auto
+group=
+device=
+systems='psp psx nes snes gb gbc gba nds megadrive megacd mastersystem gamegear sg1000 n64 3ds gamecube wii wiiu dreamcast saturn neogeo mame ps2 ps3'
+cores='play ppsspp clownmdemu gearsystem pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn mame pcsx2 cemu rpcs3'
+action=${1:-aide}
+notice(){
+    echo 'PortallRetro ne fournit aucun jeu, BIOS, logiciel système, clé ni licence de jeu.'
+    echo 'Chaque joueur fournit ses propres fichiers, obtenus légalement. Voir MENTIONS-LEGALES.md.'
+}
+case "$action" in
+    ci) folder=$PWD ;;
+    installer|preparer|jeux|diagnostic)
+        [[ -f /etc/unraid-version && -d /mnt/user/appdata ]] || fail 'Unraid requis.'
+        if [[ $action == installer ]]; then
+            screen=${2:-}
+            screen=${screen^^}
+            [[ $screen =~ ^[0-9A-F]{8}$ && $screen != 00000000 ]] || fail 'Indiquer les 8 caractères affichés par la PAPP.'
+            [[ ! -e $xml && ! -L $xml ]] || fail 'Modèle PortallRetro existant. Utiliser preparer.'
+            if docker container inspect "$app" >/dev/null 2>&1; then fail 'Conteneur PortallRetro existant. Utiliser preparer.'; fi
+            [[ -d $share && ! -L $share ]] || fail 'Créer d’abord le partage privé PortallRetro dans Unraid.'
+            if [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor) == 0x8086 ]]; then mode=intel; fi
+            mkdir -p "$folder"
+        else
+            docker container inspect "$app" >/dev/null 2>&1 || fail 'Conteneur PortallRetro absent. Utiliser installer.'
+            env=$(docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")
+            mode=$(sed -n 's/^PG_RENDER=//p' <<<"$env")
+            ps2=$(sed -n 's/^PG_PS2=//p' <<<"$env")
+            roms=$(docker container inspect -f '{{range .Mounts}}{{if eq .Destination "/roms"}}{{.Source}}{{end}}{{end}}' "$app")
+            data=$(docker container inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$app")
+            [[ -d $roms && -d $data && $roms != / && $data != / ]] || fail 'Vérifier /roms et /data dans le modèle.'
+        fi ;;
+    *) echo "bash $0 installer ID_ECRAN | preparer | diagnostic | jeux [console ...]"; notice; exit 0 ;;
+esac
+notice
+[[ $(uname -m) == x86_64 ]] || fail 'Hôte x86-64 requis.'
+[[ $mode == intel || $mode == cpu ]] || fail 'Choisir intel ou cpu.'
+opts=(--rm --init --network none --shm-size=512m --read-only --memory=2g --cpus=2 --pids-limit=192
+    --cap-drop=ALL --security-opt=no-new-privileges
+    --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777
+    --tmpfs /data:rw,nosuid,nodev,size=64m,mode=1777 -e PG_RENDER="$mode")
+if [[ $mode == intel ]]; then
+    [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor) == 0x8086 ]] || fail 'GPU Intel renderD128 absent.'
+    group=--group-add=$(stat -c %g "$node")
+    opts+=(--device "$node:$node:rw" "$group")
+    device="<Config Name=\"GPU Intel\" Target=\"\" Default=\"\" Mode=\"\" Description=\"Intel DRM\" Type=\"Device\" Display=\"always\" Required=\"false\" Mask=\"false\">$node:$node:rw</Config>"
+fi
+if docker image inspect "$image" >/dev/null 2>&1; then
+    [[ $(docker image inspect -f '{{index .Config.Labels "org.portall.owner"}}' "$image") == "$owner" ]] || fail 'Tag déjà utilisé par une autre image.'
+elif [[ $action == jeux || $action == diagnostic ]]; then
+    fail 'Exécuter installer ou preparer avant ce test.'
+fi
+if [[ $action == diagnostic ]]; then
+    docker run "${opts[@]}" --mount "type=bind,src=$roms,dst=/roms,readonly" \
+        --mount "type=bind,src=$data,dst=/reference,readonly" \
+        --entrypoint python3 "$image" -Bu diagnostic.py --inventory
+    docker run "${opts[@]}" --entrypoint python3 "$image" -Bu probe.py
+    exit
+fi
+if [[ $action == jeux ]]; then
+    shift
+    echo 'Essai isolé, sans réseau. Les jeux et les données sont montés en lecture seule.'
+    docker run "${opts[@]}" --mount "type=bind,src=$roms,dst=/roms,readonly" \
+        --mount "type=bind,src=$data,dst=/reference,readonly" \
+        -e PG_PS2="${ps2:-auto}" --entrypoint python3 "$image" -Bu games.py "$@"
+    exit
+fi
+tmp=$(mktemp -d "$folder/.build-retro.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+base64 -d <<'PG_FILES' | tar xzf - -C "$tmp"
+@ARCHIVE@
+PG_FILES
+mkdir "$tmp/inputs"
+get(){
+    curl --proto '=https' --proto-redir '=https' -fLsS --retry 3 --connect-timeout 15 --max-time 360 \
+        --max-filesize 314572800 "$1" -o "$tmp/inputs/$2"
+}
+echo "Construction de $image à partir de Debian • rendu $mode"
+assets=https://buildbot.libretro.com/assets/system
+lib=https://buildbot.libretro.com/nightly/linux/x86_64/latest
+refresh_index(){
+    get "$lib/.index-extended?pg=$(date +%s)-$RANDOM" latest
+}
+refresh_index
+download_core(){
+    local file=${1}_libretro.so.zip row crc seen= attempt
+    for attempt in 1 2 3 4; do
+        row=$(awk -v file="$file" '$3==file {print $1,$2,$3}' "$tmp/inputs/latest")
+        [[ -n $row ]] || fail "Le cœur $1 n’est pas publié pour Linux x86-64 par Libretro. Aucune image créée."
+        [[ $row =~ ^[0-9-]+\ ([0-9a-f]{8})\ [a-z0-9_]+\.so\.zip$ ]] || fail "Index Libretro invalide pour $1."
+        crc=${BASH_REMATCH[1]}
+        if [[ $seen != "$crc" ]]; then
+            echo "$1 $crc"
+            get "$lib/$file?crc=$crc&pg=$RANDOM" "$1.zip"
+            # Early stale-cache check only. Python verifies the member itself.
+            seen=$(od -An -tx4 -j14 -N4 "$tmp/inputs/$1.zip" | tr -d '[:space:]')
+        fi
+        if [[ $seen == "$crc" || $seen == 00000000 ]]; then
+            printf '%s\n' "$row" >> "$tmp/inputs/index"
+            return 0
+        fi
+        if [[ $attempt != 4 ]]; then
+            echo "Publication Libretro en cours pour $1 • nouvelle vérification de l’index"
+            sleep "$((attempt * 2))"
+            refresh_index
+        fi
+    done
+    fail "Archive et index Libretro différents pour $1. Réessayer plus tard."
+}
+get "$assets/Dolphin.zip" Dolphin.zip
+get "$assets/LRPS2.zip" LRPS2.zip
+get "$assets/PPSSPP.zip" assets.zip
+get https://github.com/VirtualGL/virtualgl/releases/download/3.1.5/virtualgl_3.1.5_amd64.deb virtualgl.deb
+for core in $cores; do download_core "$core"; done
+# The release tag moves only after every test has passed.
+docker build --pull=false --iidfile "$tmp/.built" "$tmp"
+built=$(cat "$tmp/.built")
+docker run "${opts[@]}" --entrypoint python3 "$built" -Bu probe.py
+docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_salon test_team test_resources
+echo 'Tests vidéo Play!, Dolphin et consoles rétro avec des programmes originaux, sans jeux utilisateur'
+docker run "${opts[@]}" --entrypoint python3 "$built" -Bu games.py --fixtures
+echo 'Test RetroArch sur deux écrans simulés'
+if ! docker run "${opts[@]}" "$built" --check >"$tmp/check.log" 2>&1; then
+    tail -65 "$tmp/check.log"
+    fail 'Échec du test. Aucune image publiée.'
+fi
+grep -E '^OK •|^Autotest|^DRM OK|\[GL\]: Vendor:' "$tmp/check.log" || true
+grep -Fq 'Autotest catalogue 4 OK' "$tmp/check.log" || fail 'Test incomplet.'
+if [[ $mode == intel ]]; then
+    renderer=$(grep -F '[GL]: Vendor:' "$tmp/check.log" | tail -1)
+    [[ $renderer =~ Renderer:.*[Ii]ntel && $(grep -c '^DRM OK' "$tmp/check.log") == 2 ]] || fail 'Rendu Intel non confirmé.'
+fi
+docker image tag "$built" "$image"
+echo "PortallRetro prêt • $image"
+[[ $action == ci ]] && exit 0
+if [[ $action == preparer ]]; then
+    echo "Aucun service modifié. Unraid → Docker → $app → Modifier → Appliquer pour utiliser la nouvelle image."
+    exit
+fi
+for dir in "$data" "$roms" "$roms/bios"; do
+    [[ ! -L $dir ]] || fail "Lien symbolique inattendu $dir"
+    if [[ ! -e $dir ]]; then install -d -o nobody -g users -m 2775 "$dir"; fi
+done
+for sys in $systems; do
+    if [[ ! -e $roms/$sys && ! -L $roms/$sys ]]; then install -d -m 2775 -o nobody -g users "$roms/$sys"; fi
+done
+mkdir -p "$templates"
+set -C
+cat > "$xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<Container version="2">
+<Name>$app</Name>
+<Repository>$image</Repository>
+<Registry/>
+<Network>host</Network>
+<Shell>sh</Shell>
+<Privileged>false</Privileged>
+<Support>https://github.com/youkorr/PortallGames</Support>
+<Project>https://github.com/youkorr/PortallGames</Project>
+<Overview>PortallRetro, édition publique de PortallGames. Image locale. Un écran sur un réseau de confiance. Aucun jeu, BIOS, clé ni licence de jeu inclus : chaque joueur fournit ses propres fichiers obtenus légalement.</Overview>
+<Category>GameServers:</Category>
+<Icon>https://raw.githubusercontent.com/youkorr/PortallGames/1f9609cf25bb17dfca9e7b787123b0a83794552e/client/icon.png</Icon>
+<ExtraParams>--init --shm-size=512m --read-only --cpus=2 --pids-limit 192 $group --cap-drop=ALL --security-opt=no-new-privileges --oom-score-adj=1000 --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 --log-opt max-size=5m --log-opt max-file=2</ExtraParams>
+<CPUset/>
+<Memory>2g</Memory>
+<Config Name="Jeux" Target="/roms" Default="$roms" Mode="ro" Description="Partage privé en lecture seule. Vos propres jeux, obtenus légalement" Type="Path" Display="always" Required="true" Mask="false">$roms</Config>
+<Config Name="Sauvegardes et BIOS" Target="/data" Default="$data" Mode="rw" Description="Écriture requise pour UID 99 GID 100" Type="Path" Display="always" Required="true" Mask="false">$data</Config>
+<Config Name="ID écran" Target="PG_SCREEN" Default="" Mode="" Description="ID affiché par la PAPP" Type="Variable" Display="always" Required="true" Mask="false">$screen</Config>
+<Config Name="Rendu" Target="PG_RENDER" Default="intel|cpu" Mode="" Description="Intel EGL ou logiciel" Type="Variable" Display="always" Required="true" Mask="false">$mode</Config>
+$device
+<Config Name="PS2" Target="PG_PS2" Default="auto|pcsx2|play" Mode="" Description="Auto choisit Play! sans BIOS personnel" Type="Variable" Display="always" Required="true" Mask="false">auto</Config>
+<Config Name="Cadence cible" Target="PG_FPS" Default="60|45|30|0" Mode="" Description="0 pour cadence libre" Type="Variable" Display="always" Required="true" Mask="false">60</Config>
+<Config Name="Langue initiale" Target="PG_LANG" Default="en|fr|es|de|it|pt|nl|pl|tr|ja" Mode="" Description="La langue choisie dans le menu a priorité" Type="Variable" Display="always" Required="true" Mask="false">en</Config>
+</Container>
+XML
+echo "Modèle prêt. Docker → Ajouter un conteneur → $app."
+if docker container inspect PortallGames-Plus >/dev/null 2>&1 &&
+   [[ $(docker container inspect -f '{{.State.Running}}' PortallGames-Plus) == true ]]; then
+    echo 'PortallGames-Plus est démarré. Les deux serveurs utilisent les mêmes ports : arrêter l’un avant de démarrer l’autre.'
+fi

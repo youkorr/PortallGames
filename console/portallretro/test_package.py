@@ -1,0 +1,64 @@
+"""Repository checks for the PortallRetro installer. No network, no Docker."""
+import base64
+import io
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import unittest
+
+here = Path(__file__).resolve().parent
+repo = here.parents[1]
+sys.path.insert(0, str(here))
+import edition  # noqa: E402
+
+SCRIPT = repo/'downloads/PortallRetro.sh'
+
+
+def payload():
+    text = SCRIPT.read_text()
+    blob = text.split("<<'PG_FILES' | tar xzf - -C \"$tmp\"\n", 1)[1].split('\nPG_FILES\n', 1)[0]
+    return tarfile.open(fileobj=io.BytesIO(base64.b64decode(blob)))
+
+
+class Package(unittest.TestCase):
+    def test_lists_match_edition(self):
+        text = SCRIPT.read_text()
+        cores = re.search(r"^cores='([^']+)'", text, re.M)[1].split()
+        self.assertEqual(cores, list(edition.BUILDBOT))
+        systems = set(re.search(r"^systems='([^']+)'", text, re.M)[1].split())
+        with payload() as tar:
+            library = tar.extractfile('library.py').read().decode()
+        keys = set(re.findall(r'^    "(\w+)": \(', library, re.M))
+        self.assertEqual(systems, keys)
+        for name in edition.FORBIDDEN_CORES:
+            self.assertNotIn(name, cores)
+
+    def test_context(self):
+        with payload() as tar:
+            names = set(tar.getnames())
+            dockerfile = tar.extractfile('Dockerfile').read().decode()
+            probe = tar.extractfile('probe.py').read().decode()
+        for name in ('MENTIONS-LEGALES.md', 'LICENCES.md', 'edition.py', 'test_edition.py', 'install.py'):
+            self.assertIn(name, names)
+        self.assertNotIn('test_platforms.py', names)
+        self.assertIn('FROM debian:13-slim', dockerfile)
+        self.assertNotRegex(dockerfile, r'vita3k_libretro|xemu_libretro|xenia_edge_libretro')
+        self.assertIn('len(cores)!=19 or len(SYSTEMS)!=24', probe)
+        for name in names:
+            self.assertFalse(name.lower().endswith(('.bin', '.rif', '.zrif', '.pup', '.iso')), name)
+
+    def test_help(self):
+        out = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, check=True).stdout
+        self.assertIn('installer ID_ECRAN', out)
+        self.assertIn('aucun jeu, BIOS', out)
+
+    def test_reproducible(self):
+        before = SCRIPT.read_bytes()
+        subprocess.run([sys.executable, '-B', str(here/'package.py')], check=True)
+        self.assertEqual(before, SCRIPT.read_bytes())
+
+
+if __name__ == '__main__':
+    unittest.main()
