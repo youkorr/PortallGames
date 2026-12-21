@@ -40,7 +40,7 @@ class Package(unittest.TestCase):
             names = set(tar.getnames())
             dockerfile = tar.extractfile('Dockerfile').read().decode()
             probe = tar.extractfile('probe.py').read().decode()
-            screens = {n: tar.extractfile(n).read().decode() for n in ('deck.py', 'ui.py', 'strings.txt', 'salon.py')}
+            screens = {n: tar.extractfile(n).read().decode() for n in ('deck.py', 'ui.py', 'strings.txt', 'salon.py', 'cards.py', 'games.py')}
         for name in ('MENTIONS-LEGALES.md', 'LICENCES.md', 'edition.py', 'test_edition.py', 'install.py'):
             self.assertIn(name, names)
         self.assertNotIn('test_platforms.py', names)
@@ -52,6 +52,8 @@ class Package(unittest.TestCase):
             self.assertNotIn("'PortallGames',23", screens[name])
             self.assertNotIn('"PortallGames", 27', screens[name])
         self.assertIn('Copie tes propres jeux dans PortallRetro', screens['strings.txt'])
+        self.assertIn('3e 00 d3 bf 3e 80 d3 bf', screens['cards.py'])
+        self.assertIn("g>(100 if game.platform=='megadrive' else 165)", screens['games.py'])
         for name in names:
             self.assertFalse(name.lower().endswith(('.bin', '.rif', '.zrif', '.pup', '.iso')), name)
 

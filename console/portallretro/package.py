@@ -60,6 +60,18 @@ def context():
                               'label(d, (84,42), "PortallRetro", 27, bold=True)')
     files['ui.py'] = ui.encode()
     files['icon.png'] = (here/'icon.png').read_bytes()
+    # Gearsystem starts its VDP in Master System mode: the SG-1000 test sets registers 0 to 6 like real software.
+    cards = edition.replace_once(files['cards.py'].decode(),
+        "code=bytes.fromhex('f3 3e 02 d3 bf 3e 87 d3 bf 3e 40 d3 bf 3e 81 d3 bf 18 fe')",
+        "code=bytes.fromhex('f3 3e 00 d3 bf 3e 80 d3 bf 3e 00 d3 bf 3e 82 d3 bf 3e 00 d3 bf 3e 83 d3 bf "
+        "3e 00 d3 bf 3e 84 d3 bf 3e 00 d3 bf 3e 85 d3 bf 3e 00 d3 bf 3e 86 d3 bf 3e 02 d3 bf 3e 87 d3 bf "
+        "3e 40 d3 bf 3e 81 d3 bf 18 fe')")
+    files['cards.py'] = cards.encode()
+    # ClownMDEmu shows full Mega Drive green at about 125 (measured on Tower), not 255.
+    probes = edition.replace_once(files['games.py'].decode(),
+        "(game.platform!='gb' and g>165 and r<75 and b<95)",
+        "(game.platform!='gb' and g>(100 if game.platform=='megadrive' else 165) and r<75 and b<95)")
+    files['games.py'] = probes.encode()
     hall = edition.replace_once(files['salon.py'].decode(), "print('PortallGames • catalogue 4 •'",
                                  "print('PortallRetro • catalogue 4 •'")
     files['salon.py'] = hall.encode()
