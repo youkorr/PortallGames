@@ -41,9 +41,9 @@ ORDER = ('nes snes n64 gamecube wii wiiu gb gbc gba nds 3ds sg1000 mastersystem 
          'dreamcast gamegear psx ps2 ps3 psp atari2600 atari7800 lynx atarist amiga neogeo mame').split()
 
 LEFT = 44                    # left edge of the text and of the focused tile
-BIG, FOCUSED, SMALL = 106, 120, 88   # tile widths: the focused shelf, its focused game, other shelves
+BIG, FOCUSED, SMALL = 150, 170, 122   # tile widths: the focused shelf, its focused game, other shelves
 RATIO = 1.4                  # tiles have the shape of a game box, taller than wide
-PITCH = 186                  # centre to centre between two shelves
+PITCH = 252                  # centre to centre between two shelves
 QUICK, CALM = 74, 91         # JPEG quality while moving, then for the settled frame
 
 
@@ -176,6 +176,12 @@ def fade(width, height):
 
 
 @lru_cache(maxsize=4)
+def rise(width, height):
+    # Soft edge where the shelves slide under the key hints.
+    return Image.linear_gradient('L').resize((width, height))
+
+
+@lru_cache(maxsize=4)
 def side(width, height):
     # Soft edge where the shelves slide under the cover column.
     return Image.linear_gradient('L').rotate(90).resize((width, height))
@@ -201,7 +207,7 @@ class Deck(Base):
         self.still = False
         self.tiles = {}
         self.favs = set()
-        self.badge = self.logo.resize((34, 34), Image.Resampling.LANCZOS)
+        self.badge = self.logo.resize((46, 46), Image.Resampling.LANCZOS)
         self.layout()
 
     def layout(self):
@@ -213,9 +219,9 @@ class Deck(Base):
             self.hero = (LEFT, 196, w - LEFT, 196 + min(440, h // 3))
             self.top = self.hero[3] + 60 + int(FOCUSED * RATIO) // 2
         else:
-            self.col = int(w * .62)
-            self.hero = (self.col + 20, 74, w - 36, h - 62)
-            self.top = 300
+            self.col = int(w * .6)
+            self.hero = (self.col + 16, 72, w - 28, h - 62)
+            self.top = 337
         self.mask = self.top - int(FOCUSED * RATIO) // 2 - 34   # shelves slide under the title above this line
 
     # Shelves ---------------------------------------------------------------
@@ -430,31 +436,31 @@ class Deck(Base):
 
     # Drawing ---------------------------------------------------------------
     def topbar(self, im, d, w):
-        im.paste(self.badge, (LEFT - 2, 18), self.badge)
-        write(d, (LEFT + 42, 43), 'PortallRetro', 20, TEXT, 'SemiBold')
+        im.paste(self.badge, (LEFT - 4, 12), self.badge)
+        write(d, (LEFT + 52, 45), 'PortallRetro', 27, TEXT, 'Bold')
         x = w - 28
         for i, name in reversed(list(enumerate((t('surprise'), '+ ' + t('add'), t('settings'))))):
-            width = int(plex(16).getlength(name)) + 30
-            box = (x - width, 17, x, 55)
+            width = int(plex(19).getlength(name)) + 34
+            box = (x - width, 13, x, 59)
             self.targets['bar:' + str(i)] = box
             on = self.zone == 'bar' and self.bar == i
-            d.rounded_rectangle(box, 19, TEXT if on else None, None if on else '#4a4b50', 1)
-            write(d, ((box[0] + box[2]) // 2, 42), name, 16, INK if on else TEXT, 'Medium', 'ms')
+            d.rounded_rectangle(box, 23, TEXT if on else None, None if on else '#5a5b60', 2)
+            write(d, ((box[0] + box[2]) // 2, 43), name, 19, INK if on else TEXT, 'Medium', 'ms')
             x -= width + 10
 
     def info(self, d, lib, row, c, w):
         game = lib.current
         key, title, tint, games = row
-        x, y = LEFT, 98
-        d.rounded_rectangle((x, y - 11, x + 8, y - 3), 2, TINTS.get(game.platform, tint))
-        spaced(d, (x + 16, y), game.system if key in ('recent', 'favs', 'demo') else title, 13, SOFT, 1.8)
+        x, y = LEFT, 100
+        d.rounded_rectangle((x, y - 13, x + 10, y - 3), 2, TINTS.get(game.platform, tint))
+        spaced(d, (x + 18, y), game.system if key in ('recent', 'favs', 'demo') else title, 15, SOFT, 1.8)
         if lib.all == [game]:
             write(d, (x, y + 44), t('welcome'), 38, TEXT, 'Bold', limit=self.col - LEFT - 24)
             for n, line in enumerate(deck.lines(t('frompc'), 17, min(620, self.col - LEFT - 24), 2)):
                 write(d, (x, y + 76 + n * 24), line, 17, SOFT, 'Regular')
             return
         room = self.col - LEFT - 24
-        pt = 38
+        pt = 40
         while pt > 26 and face(game.title, pt).getlength(game.title) > room:
             pt -= 2
         write(d, (x, y + 44), game.title, pt, TEXT, 'Bold', limit=room)
@@ -464,7 +470,7 @@ class Deck(Base):
         if len(games) > 1:
             meta.append(f'{c + 1} / {len(games)}')
         if meta:
-            write(d, (x, y + 73), '   ·   '.join(meta), 16, SOFT, 'Regular', limit=room)
+            write(d, (x, y + 76), '   ·   '.join(meta), 18, SOFT, 'Regular', limit=room)
 
     def shelf(self, im, d, row, r, s, hx, w, h, mask_y, focus_c):
         key, title, tint, games = row
@@ -473,7 +479,7 @@ class Deck(Base):
         tall = size * RATIO
         focused = FOCUSED * RATIO
         centre = self.top + (r - s) * PITCH
-        if centre - tall / 2 > h - 50 or centre + tall / 2 < mask_y + 12:
+        if centre - tall / 2 > h - 54 or centre + tall / 2 < mask_y + 12:
             return
         step = size + 14 + 4 * near
         head = int(centre - (tall + (focused - tall) * near) / 2 - 16)
@@ -497,41 +503,41 @@ class Deck(Base):
             if g.uid in self.favs and key != 'favs':
                 d.ellipse((left + pw - 22, top + 8, left + pw - 8, top + 22), STAR)
             if top + ph / 2 > mask_y and left >= -pw // 3 and left + pw <= self.col + pw // 3:
-                box = (max(0, left), max(int(mask_y), top), min(self.col, left + pw), min(h - 50, top + ph))
+                box = (max(0, left), max(int(mask_y), top), min(self.col, left + pw), min(h - 56, top + ph))
                 if box[2] - box[0] > 20 and box[3] - box[1] > 20:
                     self.targets[f'tile:{r}:{c}'] = box
             if self.zone == 'shelves' and key == self.row_key and c == focus_c and grow > .5:
                 d.rounded_rectangle((left - 5, top - 5, left + pw + 4, top + ph + 4), max(12, pw // 10), None, FOCUS, 3)
         if head > mask_y - 4:
             colour = TEXT if near > .5 else SOFT
-            end = LEFT + spaced(d, (LEFT, head), title, 13, colour, 1.8)
-            write(d, (end + 10, head), str(len(games)), 13, tint if near > .5 else '#8a8984', 'Medium')
+            end = LEFT + spaced(d, (LEFT, head), title, 15, colour, 1.8)
+            write(d, (end + 10, head), str(len(games)), 15, tint if near > .5 else '#8a8984', 'Medium')
 
     def footer(self, d, w, h, state):
-        d.line((LEFT, h - 46, w - LEFT, h - 46), LINE)
+        d.line((LEFT, h - 56, w - LEFT, h - 56), LINE)
         if state.notice:
-            write(d, (w // 2, h - 17), state.notice, 16, STAR, 'Medium', 'ms', w - 2 * LEFT)
+            write(d, (w // 2, h - 20), state.notice, 19, STAR, 'Medium', 'ms', w - 2 * LEFT)
             return
         x = LEFT
         for keyname, text in (('A', t('play')), ('Y', t('fav')), ('X', t('scan')), ('L R', t('page')),
                               ('SELECT', t('settings'))):
-            kw = int(plex(12, 'Bold').getlength(keyname)) + 14
-            if x + kw + 12 + plex(15, 'Regular').getlength(text) > w - LEFT:
+            kw = max(32, int(plex(15, 'Bold').getlength(keyname)) + 18)
+            if x + kw + 10 + plex(19, 'Regular').getlength(text) > w - LEFT:
                 break
-            d.rounded_rectangle((x, h - 34, x + kw, h - 12), 6, None, '#5a5a5e', 1)
-            write(d, (x + kw // 2, h - 18), keyname, 12, TEXT, 'Bold', 'ms')
-            x += kw + 8 + int(write(d, (x + kw + 8, h - 17), text, 15, SOFT, 'Regular')) + 22
+            d.rounded_rectangle((x, h - 45, x + kw, h - 13), 7, None, '#6a6a6e', 2)
+            write(d, (x + kw // 2, h - 23), keyname, 15, TEXT, 'Bold', 'ms')
+            x += kw + 10 + int(write(d, (x + kw + 10, h - 21), text, 19, TEXT, 'Regular')) + 26
 
     def launching(self, im, d, game, w, h):
         self.targets.clear()
         tint = TINTS.get(game.platform, '#8a8f98')
-        pic, _ = self.cover(game, tint, (0, 0, 230, 280))
-        x, y = (w - pic.width) // 2, h // 2 - 40 - pic.height // 2 - 20
+        pic, _ = self.cover(game, tint, (0, 0, min(330, w - 80), min(360, h - 200)))
+        x, y = (w - pic.width) // 2, h // 2 - 50 - pic.height // 2
         im.paste(glow(tint, self.canvas, (w // 2, y + pic.height // 2)))
         im.paste('#000000', (x - 48, y - 48), shadow(pic.size, 16))
         im.paste(pic, (x, y), rounded(pic.size, 12))
-        write(d, (w // 2, y + pic.height + 52), game.title, 30, TEXT, 'Bold', 'ms', w - 80)
-        write(d, (w // 2, y + pic.height + 86), t('starting') + '…', 17, SOFT, 'Regular', 'ms')
+        write(d, (w // 2, y + pic.height + 56), game.title, 34, TEXT, 'Bold', 'ms', w - 80)
+        write(d, (w // 2, y + pic.height + 92), t('starting') + '…', 20, SOFT, 'Regular', 'ms')
 
     def panel(self, d, lib, state):
         if state.page != 'settings':
@@ -609,6 +615,10 @@ class Deck(Base):
             bg = self.bg_new if k >= 1 else Image.blend(self.bg_old, self.bg_new, k)
             im.paste(bg.crop((0, 0, w, top)), (0, 0))
             im.paste(bg.crop((0, top, w, top + 10)), (0, top), fade(w, 10))
+            # Nor do they run into the key hints at the bottom.
+            low = h - 58
+            im.paste(bg.crop((0, low, w, h)), (0, low))
+            im.paste(bg.crop((0, low - 14, w, low)), (0, low - 14), rise(w, 14))
             if self.col < w:
                 # The shelves slide under the cover column, which stays whole.
                 edge = 32
