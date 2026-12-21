@@ -2,7 +2,7 @@
 
 - [x] The folder holds the `.papp` (or `url`, `sha256`, `size` in `app.json`), `icon.png` and `app.json`
 - [x] `python tools/community.py` passes
-- [ ] I tried the app on a board (which one?): not yet as PortallRetro. It is the PortallGames client I use on my P4 board, rebuilt with its own id, name and icon.
+- [x] I tried the app on a board (which one?): my ESP32-P4 board with P4 Launcher, against the PortallRetro server on Unraid (Intel UHD 770): the menu and the Comète demo run
 - [x] I wrote it, or I may share it; the licence is in `app.json`
 - [x] If it is built on GPL code, its source is published and linked in `source` (the client is not built on GPL code; `source` links the server and its sources)
 - [x] An update has a higher version than the one it replaces (new app, 1.0.0)
