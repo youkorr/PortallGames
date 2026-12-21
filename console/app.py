@@ -48,7 +48,8 @@ def resolution(hello):
 def picture(im, n, quality):
     for level in (quality, 42):
         buf = io.BytesIO()
-        im.save(buf, "JPEG", quality=level, subsampling=2)
+        # 4:2:0 by default; panel pictures ask for 4:2:2 (salon/transport.py).
+        im.save(buf, "JPEG", quality=level, subsampling=im.info.get("pg_subsampling", 2))
         if buf.tell() <= 1 << 20:
             return struct.pack("<HBBHHHHI",0,3,0,0,0,*im.size,(buf.tell()<<10)|(n%1024)) + buf.getvalue()
     raise ValueError("JPEG trop grand")

@@ -15,6 +15,17 @@ static inline bool pg_window_offer(const uint8_t *h) {
   return true;
 }
 
+// Panel pictures (PortallRetro 1.0.2): the add-on sends pictures of the
+// panel's size turned for the panel and in JPEG 4:2:2 once the app answers
+// 'O' and the panel's quarter turns. The app then decodes them straight into
+// the launcher's framebuffers (DISP v6 panel surfaces), with no PPA copy.
+static inline bool pg_panel_offer(const uint8_t *h) {
+  const uint8_t offer[16]={0,0,255,0xe4,'P','G','6',3};
+  for (unsigned i=0; i<sizeof offer; ++i)
+    if (h[i]!=offer[i]) return false;
+  return true;
+}
+
 struct PgTimes {
   bool active;
   uint16_t id;

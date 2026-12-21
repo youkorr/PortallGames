@@ -5,6 +5,7 @@ import select
 import statistics
 import struct
 import time
+from PIL import Image
 import app
 from players import OFFER
 
@@ -14,6 +15,20 @@ SCALED={(1024,600):(816,480),(1280,720):(1024,576),(800,480):(640,384)}
 # Offer of a second picture in flight. Apps that know it answer 'W' and then
 # answer every picture once, in order; older apps ignore this heartbeat.
 WINDOW=b'\0\0\xff\xe4PG5\x02'+bytes(8)
+# Offer of panel pictures. An app whose launcher lets it decode straight into the
+# panel's framebuffers (no PPA copy) answers 'O' and the panel's quarter turns
+# (0 or 2): pictures of the panel's own size are then sent turned that way and in
+# JPEG 4:2:2, whose 8-row blocks end exactly at 600 rows. Older apps ignore it.
+PANEL=b'\0\0\xff\xe4PG6\x03'+bytes(8)
+
+
+def panel_picture(im,size,turn):
+    """The picture as the panel takes it: turned, and marked for 4:2:2."""
+    if turn is None or im.size!=size:
+        return im
+    im=im.transpose(Image.Transpose.ROTATE_180) if turn==2 else im.copy()
+    im.info['pg_subsampling']=1
+    return im
 
 def logical_size(hello):
     # Some Launchers report the portrait orientation of the same panel.
@@ -82,7 +97,9 @@ class Pace:
 def pump(sock,session):
     sock.sendall(OFFER)
     sock.sendall(WINDOW)
+    sock.sendall(PANEL)
     window=1
+    turn=None
     flight=deque()
     number=0
     due=last=0
@@ -102,7 +119,7 @@ def pump(sock,session):
             pace=Pace()
             fps=app.rate()
         if len(flight)<window and (session.dirty or (live and now>=due)):
-            im=session.render()
+            im=panel_picture(session.render(),getattr(session,'panel',None),turn)
             captured=CLOCK()
             packet=app.picture(im,number,pace.q if live else 91)
             if live:
@@ -160,5 +177,11 @@ def pump(sock,session):
         elif key==b'W':
             window=2
             print('PG2 • deux images en vol',flush=True)
+        elif key==b'O':
+            turn=app.read(sock,1)[0]
+            if turn not in (0,2):
+                raise ValueError('Rotation du panneau non prise en charge')
+            session.dirty=True
+            print(f'PG2 • images directes sur le panneau, rotation {turn*90}°',flush=True)
         else:
             raise ValueError('Réponse PG2 inattendue')

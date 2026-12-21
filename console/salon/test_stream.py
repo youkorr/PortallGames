@@ -37,7 +37,7 @@ def exercise(panel,small,timed,audio,window=False):
                 _,kind,cmd,x,y,w,h,packed=struct.unpack('<HBBHHHHI',app.read(screen,16))
                 if kind==255:
                     if cmd==0xe4:
-                        assert (x,y) in ((0x4750,0x134),(0x4750,0x235))
+                        assert (x,y) in ((0x4750,0x134),(0x4750,0x235),(0x4750,0x336))
                         if (x,y)==(0x4750,0x235) and window:
                             screen.sendall(b'W')
                     continue

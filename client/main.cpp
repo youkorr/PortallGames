@@ -104,6 +104,21 @@ static uint16_t *shown;
 static bool fresh = true;
 static int W, H;
 
+// Panel surfaces (launcher DISP v6, papp_disp_info_t.panel_rot / caps, which
+// older SDK headers call reserved): with three framebuffers the launcher lets
+// a surface of the display's size be the panel itself. lock() then hands out a
+// framebuffer, the JPEG engine decodes straight into it and present() flips to
+// it: no PPA copy (21-26 ms a picture on a Waveshare 7B). The pictures must
+// come turned for the panel, which only the add-on can do cheaply, so this is
+// used once the add-on agreed ('O'), and only at the display's own size.
+static const uint32_t SURF_PANEL = 1u << 0;    // papp_surface_cfg_t.flags
+static int panel_turn() { return disp.reserved & 0xff; }
+static bool launcher_panels() {
+  return (disp.reserved >> 8 & 1) && (panel_turn() == 0 || panel_turn() == 2);
+}
+static bool panel_mode;     // the add-on sends panel pictures this session
+static bool panel_surface;  // the surface is the panel itself
+
 // The surface is the size of the pictures, which is the panel's unless the
 // add-on renders smaller (render_width / render_height on this screen): the
 // launcher's PPA then scales it up as it presents, for nothing. Decoding is
@@ -122,6 +137,9 @@ static bool make_surface(int w, int h) {
   cfg.scale = (W == disp.width && H == disp.height) ? PAPP_SCALE_NONE
                                                      : PAPP_SCALE_STRETCH;
   cfg.buffers = 2;
+  panel_surface = panel_mode && launcher_panels() && W == disp.width && H == disp.height;
+  if (panel_surface)
+    cfg.reserved[0] = SURF_PANEL;
   surface = papp_disp_surface_create(&cfg);
   if (!surface)
     return false;
@@ -371,7 +389,7 @@ static void stats_tick(int64_t now, unsigned queued) {
   stats_since = now;
 }
 static void draw_stats() {
-  if (!show_stats || !stats_line[0])
+  if (!show_stats || !stats_line[0] || panel_surface)  // it would be upside down
     return;
   make_fresh();
   fill(0, 0, text(0, 0, stats_line, false, 0, true) + 16, 30, 0);
@@ -477,6 +495,7 @@ struct Reader {
 #ifdef PG_ONE
   uint32_t team;
   uint32_t window;  // the add-on offered two pictures in flight
+  uint32_t panel;   // the add-on offered panel pictures
 #endif
   volatile int64_t heard;
 };
@@ -518,6 +537,7 @@ static int reader_main(void *arg) {
 #ifdef PG_ONE
     if (pg_team_request(header)) __atomic_store_n(&r->team,1,__ATOMIC_RELEASE);
     if (pg_window_offer(header)) __atomic_store_n(&r->window,1,__ATOMIC_RELEASE);
+    if (pg_panel_offer(header)) __atomic_store_n(&r->panel,1,__ATOMIC_RELEASE);
     if (it.type == TYPE_JPEG && header[3] == 0xd1) {
       it.times.active = true;
       it.times.id = (uint16_t)(packed & 1023);
@@ -586,6 +606,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
 #ifdef PG_ONE
   r.team = 0;
   r.window = 0;
+  r.panel = 0;
 #endif
   r.heard = papp_time_us();
   r.free_q = papp_queue_create(SLOTS, 1);
@@ -637,6 +658,18 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       if (!send_all(net, s, &yes, 1))
         failed = true;
       window = true;
+    }
+    // Panel pictures: offered before any picture, so nothing decoded is lost
+    // when the surface becomes the panel.
+    if (!panel_mode && !owed && launcher_panels() &&
+        __atomic_load_n(&r.panel, __ATOMIC_ACQUIRE)) {
+      const uint8_t yes[2] = {'O', (uint8_t)panel_turn()};
+      if (!send_all(net, s, yes, sizeof yes))
+        failed = true;
+      panel_mode = true;
+      papp_log(PG_NAME ": panel pictures, turned %d degrees, no copy", panel_turn() * 90);
+      if (W == disp.width && H == disp.height && !make_surface(W, H))
+        closed = true;
     }
     // A newer picture replaces the one waiting for its present: answer that
     // one first, so the answers keep the order of the pictures.
@@ -905,7 +938,9 @@ int main(int, char **) {
       audio = NULL;
     }
     status = "Disconnected. Waiting for server.";
-    if (!quit && (W != disp.width || H != disp.height) &&
+    bool was_panel = panel_surface;
+    panel_mode = false;     // the next add-on offers again
+    if (!quit && (was_panel || W != disp.width || H != disp.height) &&
         !make_surface(disp.width, disp.height))
       break;
   }

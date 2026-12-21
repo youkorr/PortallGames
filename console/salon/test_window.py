@@ -1,10 +1,12 @@
-"""PG2 window: one picture in flight for older apps, two once the app answers 'W'."""
+"""PG2 window: one picture in flight for older apps, two once the app answers 'W'.
+Panel pictures: turned and in 4:2:2 once the app answers 'O'."""
 import socket
 import struct
 import threading
+import io
 import unittest
 from unittest.mock import patch
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 import transport
 
 
@@ -44,8 +46,8 @@ class Window(unittest.TestCase):
                 done.set()
         with patch('app.rate', return_value=1000):
             threading.Thread(target=pump, daemon=True).start()
-            offers = [screen.recv(16, socket.MSG_WAITALL) for _ in range(2)]
-            self.assertEqual(offers[1], transport.WINDOW)
+            offers = [screen.recv(16, socket.MSG_WAITALL) for _ in range(3)]
+            self.assertEqual(offers[1:], [transport.WINDOW, transport.PANEL])
             if answer:
                 screen.sendall(b'W')
             pictures = []
@@ -82,6 +84,64 @@ class Window(unittest.TestCase):
         in_flight, pictures = self.run_pump(True)
         self.assertEqual(in_flight, 2)
         self.assertEqual(pictures, [0, 1, 2])
+
+
+class Corner(Live):
+    """A panel-sized picture with one red corner, top left."""
+    panel = (64, 48)
+
+    def render(self):
+        im = Image.new('RGB', (64, 48), 'green')
+        im.paste('red', (0, 0, 16, 16))
+        return im
+
+
+class Panel(unittest.TestCase):
+    def first_picture(self, session, answer):
+        server, screen = socket.socketpair()
+        screen.settimeout(3)
+        with patch('app.rate', return_value=1000):
+            threading.Thread(target=lambda: self.pump(server, session), daemon=True).start()
+            for _ in range(3):
+                screen.recv(16, socket.MSG_WAITALL)
+            if answer is not None:
+                screen.sendall(b'O' + bytes([answer]))
+            # The picture sent before the answer, then (dirty again) the one after it.
+            pictures = []
+            for _ in range(2 if answer is not None else 1):
+                head = screen.recv(16, socket.MSG_WAITALL)
+                self.assertEqual(head[2], 3)
+                data = screen.recv(struct.unpack_from('<I', head, 12)[0] >> 10, socket.MSG_WAITALL)
+                pictures.append(Image.open(io.BytesIO(data)))
+                screen.sendall(b'R')
+            screen.close()
+            server.close()
+        return pictures[-1]
+
+    def pump(self, server, session):
+        try:
+            transport.pump(server, session)
+        except (OSError, EOFError, ValueError):
+            pass
+
+    def test_older_app_gets_upright_4_2_0(self):
+        im = self.first_picture(Corner(), None)
+        self.assertEqual(JpegImagePlugin.get_sampling(im), 2)
+        self.assertGreater(im.convert('RGB').getpixel((4, 4))[0], 200)
+
+    def test_panel_turned_half_way_gets_upside_down_4_2_2(self):
+        im = self.first_picture(Corner(), 2)
+        self.assertEqual(JpegImagePlugin.get_sampling(im), 1)
+        rgb = im.convert('RGB')
+        self.assertGreater(rgb.getpixel((59, 43))[0], 200)     # the red corner, now bottom right
+        self.assertLess(rgb.getpixel((4, 4))[0], 100)
+
+    def test_other_sizes_stay_as_they_are(self):
+        session = Corner()
+        session.panel = (1024, 600)                            # pictures smaller than the panel
+        im = self.first_picture(session, 2)
+        self.assertEqual(JpegImagePlugin.get_sampling(im), 2)
+        self.assertGreater(im.convert('RGB').getpixel((4, 4))[0], 200)
 
 
 if __name__ == '__main__':
