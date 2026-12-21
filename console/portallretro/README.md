@@ -34,11 +34,10 @@ Prérequis : Unraid x86-64 avec Docker, accès Internet pendant la construction,
    bash PortallRetro.sh installer
    ```
 
-   Le script demande l’ID affiché par l’app ; on peut appuyer sur Entrée et le saisir plus tard. Il télécharge les
-   émulateurs depuis Libretro et Debian, construit l’image, la teste avec des programmes originaux, puis crée le
+   Le script télécharge les émulateurs depuis Libretro et Debian, construit l’image, la teste avec des programmes originaux, puis crée le
    modèle. Si un émulateur n’est pas publié, il s’arrête sans rien créer.
-4. **Docker → Ajouter un conteneur → PortallRetro**, vérifier ou saisir les huit caractères dans **ID écran**, puis
-   **Appliquer**. Pour changer d’écran plus tard : **Modifier**, nouvel ID, **Appliquer**.
+4. **Docker → Ajouter un conteneur → PortallRetro**, saisir les huit caractères affichés par l’app dans le champ
+   **ID écran**, puis **Appliquer**. Pour changer d’écran plus tard : **Modifier**, nouvel ID, **Appliquer**.
 5. Copier ses propres jeux dans `PortallRetro/roms/<console>`, par exemple `roms/snes`. Les BIOS personnels vont
    dans `roms/bios/<console>` (voir [LICENCES.md](LICENCES.md) pour savoir lesquels sont nécessaires).
 
@@ -88,9 +87,8 @@ Docker Desktop sous Windows ou macOS n’est pas pris en charge, car le serveur 
    sudo bash PortallRetro.sh installer
    ```
 
-   Le script demande l’ID affiché par l’app, puis crée `/opt/portallretro` avec `roms`, `data`,
-   `docker-compose.yml` et `.env`. L’ID est rangé dans `.env`, lisible par root seulement. Pour le saisir ou le
-   changer plus tard : `sudo nano /opt/portallretro/.env`, ligne `PG_SCREEN=`, puis relancer l’étape 4. Pour un
+   Le script crée `/opt/portallretro` avec `roms`, `data`, `docker-compose.yml` et `.env`, lisible par root
+   seulement. Écrire l’ID affiché par l’app dans `.env`, après `PG_SCREEN=`. Pour le saisir ou le changer : `sudo nano /opt/portallretro/.env`, ligne `PG_SCREEN=`, puis relancer l’étape 4. Pour un
    autre dossier : `sudo PORTALLRETRO_DIR=/srv/portallretro bash PortallRetro.sh installer`.
 4. Démarrer le serveur :
 
@@ -133,13 +131,13 @@ are included**: use your own, legally obtained files ([legal notice](MENTIONS-LE
 [licences](LICENCES.md)). No PS Vita, Xbox or Xbox 360, and no non-commercial emulators.
 
 Install the PortallRetro app from the P4 Launcher Store (or unzip `PortallRetro-100-SD.zip` to the SD card) and note its eight-character ID. On Unraid, create a private
-`PortallRetro` share, then run `bash PortallRetro.sh installer` as root (it asks for the ID, or press Enter and type it later) and
-choose **Docker → Add Container → PortallRetro**, with the ID in the **ID écran** field. Copy your games to `PortallRetro/roms/<system>`. Run only one of
+`PortallRetro` share, then run `bash PortallRetro.sh installer` as root and choose **Docker → Add Container → PortallRetro**, then type the ID in the
+**ID écran** field and apply. Copy your games to `PortallRetro/roms/<system>`. Run only one of
 PortallRetro and PortallGames at a time: they use the same ports.
 
 On Proxmox, Debian, Ubuntu or another Linux with Docker Engine and compose: download `PortallRetro.sh` and
 `PortallRetro.sh.sha256`, check them with `sha256sum -c PortallRetro.sh.sha256`, run
-`sudo bash PortallRetro.sh installer` (the ID goes to `/opt/portallretro/.env`), then `cd /opt/portallretro && sudo docker compose up -d`. Copy
+`sudo bash PortallRetro.sh installer` (then type the ID after `PG_SCREEN=` in `/opt/portallretro/.env`), then `cd /opt/portallretro && sudo docker compose up -d`. Copy
 your own games to `/opt/portallretro/roms/<system>` and run `sudo chmod -R a+rX /opt/portallretro/roms`. On
 Proxmox, put the VM or LXC (`nesting=1`, `keyctl=1`) on the LAN bridge, not behind NAT. Docker Desktop on Windows
 or macOS is not supported.

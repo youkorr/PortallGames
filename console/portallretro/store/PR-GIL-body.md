@@ -11,7 +11,7 @@ What the app does, and how to use it:
 
 Adds `community/portallretro/`: **PortallRetro 1.0.0**, id `youkorr.portallretro`, category `games`, MIT.
 
-**What it is.** A Wi-Fi client. The games run in RetroArch on a PortallRetro Docker container on the user's own x86-64 Linux machine with Docker (Unraid, Proxmox VM or LXC, Debian, Ubuntu...) on the local network. The P4 receives video and sound and sends the pad and touch input. The app shows an eight-character screen ID; the installer asks for it, or the user types it in the Unraid form or the .env file.
+**What it is.** A Wi-Fi client. The games run in RetroArch on a PortallRetro Docker container on the user's own x86-64 Linux machine with Docker (Unraid, Proxmox VM or LXC, Debian, Ubuntu...) on the local network. The P4 receives video and sound and sends the pad and touch input. The app shows an eight-character screen ID; the user types it in the server's Unraid form (or its .env file on other Docker hosts).
 
 **Server and setup guide:** https://github.com/youkorr/PortallGames/tree/claude/eloquent-wright-8rxrli/console/portallretro
 

@@ -65,7 +65,7 @@ class Package(unittest.TestCase):
 
     def test_help(self):
         out = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, check=True).stdout
-        self.assertIn('installer [ID_ECRAN]', out)
+        self.assertIn('installer | preparer', out)
         self.assertIn('aucun jeu, BIOS', out)
 
     def test_reproducible(self):

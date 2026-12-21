@@ -44,9 +44,6 @@ case "$action" in
         for tool in curl base64 tar od awk; do command -v "$tool" >/dev/null || fail "Outil manquant : $tool"; done
         if [[ $action == installer ]]; then
             screen=${2:-}
-            if [[ -z $screen && -t 0 ]]; then
-                read -r -p 'ID affiché par l’app PortallRetro (8 caractères, Entrée pour le saisir plus tard) : ' screen
-            fi
             screen=${screen^^}
             screen=${screen//[[:space:]]/}
             if [[ -n $screen ]]; then
@@ -72,7 +69,7 @@ case "$action" in
             data=$(docker container inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$app")
             [[ -d $roms && -d $data && $roms != / && $data != / ]] || fail 'Vérifier /roms et /data dans le modèle.'
         fi ;;
-    *) echo "bash $0 installer [ID_ECRAN] | preparer | diagnostic | jeux [console ...]"; notice; exit 0 ;;
+    *) echo "bash $0 installer | preparer | diagnostic | jeux [console ...]"; notice; exit 0 ;;
 esac
 notice
 [[ $(uname -m) == x86_64 ]] || fail 'Hôte x86-64 requis.'
@@ -85,7 +82,7 @@ if [[ $mode == intel ]]; then
     [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor 2>/dev/null) == 0x8086 ]] || fail 'GPU Intel renderD128 absent.'
     group=--group-add=$(stat -c %g "$node")
     opts+=(--device "$node:$node:rw" "$group")
-    device="<Config Name=\"GPU Intel\" Target=\"\" Default=\"\" Mode=\"\" Description=\"Intel DRM\" Type=\"Device\" Display=\"always\" Required=\"false\" Mask=\"false\">$node:$node:rw</Config>"
+    device="<Config Name=\"GPU Intel\" Target=\"\" Default=\"\" Mode=\"\" Description=\"Chemin hôte:chemin interne. Conserver renderD128 côté conteneur. Vérifier le groupe dans Extra Parameters si le GPU change.\" Type=\"Device\" Display=\"always\" Required=\"false\" Mask=\"false\">$node:$node:rw</Config>"
 fi
 if docker image inspect "$image" >/dev/null 2>&1; then
     [[ $(docker image inspect -f '{{index .Config.Labels "org.portall.owner"}}' "$image") == "$owner" ]] || fail 'Tag déjà utilisé par une autre image.'
@@ -1652,10 +1649,10 @@ cat > "$xml" <<XML
 <ExtraParams>--init --shm-size=512m --read-only --cpus=2 --pids-limit 192 $group --cap-drop=ALL --security-opt=no-new-privileges --oom-score-adj=1000 --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 --log-opt max-size=5m --log-opt max-file=2</ExtraParams>
 <CPUset/>
 <Memory>2g</Memory>
-<Config Name="Jeux" Target="/roms" Default="$roms" Mode="ro" Description="Partage privé en lecture seule. Vos propres jeux, obtenus légalement" Type="Path" Display="always" Required="true" Mask="false">$roms</Config>
-<Config Name="Sauvegardes et BIOS" Target="/data" Default="$data" Mode="rw" Description="Écriture requise pour UID 99 GID 100" Type="Path" Display="always" Required="true" Mask="false">$data</Config>
-<Config Name="ID écran" Target="PG_SCREEN" Default="" Mode="" Description="ID affiché par la PAPP" Type="Variable" Display="always" Required="true" Mask="false">$screen</Config>
-<Config Name="Rendu" Target="PG_RENDER" Default="intel|cpu" Mode="" Description="Intel EGL ou logiciel" Type="Variable" Display="always" Required="true" Mask="false">$mode</Config>
+<Config Name="Jeux" Target="/roms" Default="$roms" Mode="ro" Description="Partage privé en lecture seule pour le conteneur. Uniquement vos propres jeux, obtenus légalement" Type="Path" Display="always" Required="true" Mask="false">$roms</Config>
+<Config Name="Sauvegardes et BIOS" Target="/data" Default="$data" Mode="rw" Description="Écriture requise pour UID 99 et GID 100. BIOS personnels obtenus légalement" Type="Path" Display="always" Required="true" Mask="false">$data</Config>
+<Config Name="ID écran" Target="PG_SCREEN" Default="" Mode="" Description="8 caractères affichés par la PAPP" Type="Variable" Display="always" Required="true" Mask="false">$screen</Config>
+<Config Name="Rendu" Target="PG_RENDER" Default="intel|cpu" Mode="" Description="Intel EGL ou rendu logiciel" Type="Variable" Display="always" Required="true" Mask="false">$mode</Config>
 $device
 <Config Name="PS2" Target="PG_PS2" Default="auto|pcsx2|play" Mode="" Description="Auto choisit Play! sans BIOS personnel" Type="Variable" Display="always" Required="true" Mask="false">auto</Config>
 <Config Name="Cadence cible" Target="PG_FPS" Default="60|45|30|0" Mode="" Description="0 pour cadence libre" Type="Variable" Display="always" Required="true" Mask="false">60</Config>
