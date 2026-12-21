@@ -366,10 +366,12 @@ class Deck(Base):
         else:
             pic = ImageOps.fit(art, (32, 19), Image.Resampling.BILINEAR).resize((w, h), Image.Resampling.BICUBIC)
             pic = Image.composite(Image.new('RGB', (w, h), INK), pic, veil((w, h)))
-        self.bg_old = self.bg_new if self.bg_new is not None else pic
+        first = self.bg_new is None
+        self.bg_old = pic if first else self.bg_new
         self.bg_new = pic
         self.bg_key = key
-        self.bg_start = time.monotonic() if not self.still else 0
+        # The first picture appears at once: no fade, and the full JPEG quality.
+        self.bg_start = 0 if first or self.still else time.monotonic()
 
     # Drawing ---------------------------------------------------------------
     def topbar(self, im, d, w):

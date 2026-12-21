@@ -110,6 +110,21 @@ def context():
     check = edition.replace_once(check, "        s.action('next')\n        self.assertEqual(len(lib.games),1)\n",
         "        s.action('next')\n        self.assertEqual(lib.current.platform,'gamecube')\n")
     files['test_salon.py'] = check.encode()
+    # The stream test finds the pause card by colour, and the menu again after the game.
+    # The PortallRetro pause card is graphite with a light selected button, and the menu
+    # gains a Reprendre shelf after Comète: compare the title area, which stays the same.
+    stream = edition.replace_once(files['test_stream.py'].decode(),
+        "        def paused(im):\n            r,g,b=im.getpixel((size[0]*332//1024,size[1]*275//600))\n"
+        "            return g>198 and b>180 and r<140\n",
+        "        def near(im,x,y,colour):\n"
+        "            return all(abs(a-b)<24 for a,b in zip(im.getpixel((size[0]*x//1024,size[1]*y//600)),colour))\n"
+        "        def paused(im):\n"
+        "            return near(im,332,275,(233,228,218)) and near(im,293,159,(28,29,33))\n")
+    stream = edition.replace_once(stream,
+        "                until(lambda im:not ImageChops.difference(menu,im).getbbox())\n",
+        "                top=(0,0,size[0],size[1]*144//600)\n"
+        "                until(lambda im:not ImageChops.difference(menu.crop(top),im.crop(top)).getbbox())\n")
+    files['test_stream.py'] = stream.encode()
     covers = edition.replace_once(files['covers.py'].decode(), "'User-Agent':'PortallGames/1.0'",
                                   "'User-Agent':'PortallRetro/1.0'")
     files['covers.py'] = covers.encode()
