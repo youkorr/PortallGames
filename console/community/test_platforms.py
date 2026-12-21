@@ -196,7 +196,7 @@ class Platforms(TestCase):
 
     def test_video_profiles(self):
         with patch.dict(os.environ,PG_VITA_VIDEO='vulkan'):
-            for name,driver in [('xbox','glcore'),('xbox360','vulkan'),('psvita','vulkan'),
+            for name,driver in [('xbox','glcore'),('xbox360','vulkan'),('ps3','vulkan'),('psvita','vulkan'),
                                 ('ps2','gl'),('wii','gl'),('psp','gl')]:
                 self.assertEqual(driver_for(name),driver)
                 cfg = config(self.data,Game('x',self.root/'x',name,'test'))

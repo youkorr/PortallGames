@@ -136,6 +136,14 @@ class Salon(unittest.TestCase):
             p.adapt(.019)
         self.assertEqual(p.q,78)
 
+    def test_sticks_stay_sticks(self):
+        # Analog consoles get the stick alone; D-pad-only consoles also get directions from it.
+        from retro import controls, driver_for
+        for platform in ('ps2','ps3','wiiu','gamecube'):
+            self.assertEqual(controls(0,(18000,0,0,0,0,0),platform)[:4],bytes(4))
+        self.assertNotEqual(controls(0,(18000,0,0,0,0,0),'snes')[:4],bytes(4))
+        self.assertEqual(driver_for('ps3'),'vulkan')
+
     def test_budget_caps_heavy_pictures(self):
         from transport import budget
         p=Pace()

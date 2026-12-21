@@ -18,7 +18,8 @@ NEUTRAL = bytes(16)
 
 
 def driver_for(platform):
-    if platform == "xbox360":
+    # RPCS3 (PS3) and Xenia (Xbox 360) only render through Vulkan.
+    if platform in ("xbox360", "ps3"):
         return "vulkan"
     if platform == "psvita":
         return "glcore" if os.getenv("PG_VITA_VIDEO") == "glcore" else "vulkan"
@@ -150,7 +151,7 @@ class Retro:
         cfg.write_text(config(self.data, game))
         mode = os.getenv("PG_RENDER","cpu")
         driver = driver_for(game.platform)
-        if game.platform in ("xbox", "xbox360", "psvita"):
+        if game.platform in ("xbox", "xbox360", "psvita", "ps3"):
             print("PG vidéo",game.platform,driver,mode,flush=True)
         print("Démarrage", game.core.name, repr(game.path.name), self.size, flush=True)
         self.process = subprocess.Popen(
