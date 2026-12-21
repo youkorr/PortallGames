@@ -59,13 +59,13 @@ class Package(unittest.TestCase):
         script = (here/'installer.sh').read_text()
         self.assertNotIn("fail 'Unraid requis.'", script)
         for text in ('PORTALLRETRO_DIR', 'network_mode: host', 'container_name: $app', 'oom_score_adj: 1000',
-                     'read_only: true', 'cap_drop: [ALL]', '$roms:/roms:ro', 'chmod 600 "$compose"',
+                     'read_only: true', 'cap_drop: [ALL]', '$roms:/roms:ro', 'chmod 600 "$folder/.env"', '${PG_SCREEN:?',
                      'aucun jeu, BIOS, clé ni licence de jeu inclus', 'docker compose up -d'):
             self.assertIn(text, script)
 
     def test_help(self):
         out = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, check=True).stdout
-        self.assertIn('installer ID_ECRAN', out)
+        self.assertIn('installer [ID_ECRAN]', out)
         self.assertIn('aucun jeu, BIOS', out)
 
     def test_reproducible(self):

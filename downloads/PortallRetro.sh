@@ -44,14 +44,21 @@ case "$action" in
         for tool in curl base64 tar od awk; do command -v "$tool" >/dev/null || fail "Outil manquant : $tool"; done
         if [[ $action == installer ]]; then
             screen=${2:-}
+            if [[ -z $screen && -t 0 ]]; then
+                read -r -p 'ID affiché par l’app PortallRetro (8 caractères, Entrée pour le saisir plus tard) : ' screen
+            fi
             screen=${screen^^}
-            [[ $screen =~ ^[0-9A-F]{8}$ && $screen != 00000000 ]] || fail 'Indiquer les 8 caractères affichés par la PAPP.'
+            screen=${screen//[[:space:]]/}
+            if [[ -n $screen ]]; then
+                [[ $screen =~ ^[0-9A-F]{8}$ && $screen != 00000000 ]] || fail 'ID invalide : 8 caractères 0-9 et A-F, comme affiché par l’app.'
+            fi
             if docker container inspect "$app" >/dev/null 2>&1; then fail 'Conteneur PortallRetro existant. Utiliser preparer.'; fi
             if [[ $platform == unraid ]]; then
                 [[ ! -e $xml && ! -L $xml ]] || fail 'Modèle PortallRetro existant. Utiliser preparer.'
                 [[ -d $share && ! -L $share ]] || fail 'Créer d’abord le partage privé PortallRetro dans Unraid.'
             else
                 [[ ! -e $compose && ! -L $compose ]] || fail "$compose existe déjà. Utiliser preparer."
+                [[ ! -e $folder/.env && ! -L $folder/.env ]] || fail "$folder/.env existe déjà. Utiliser preparer."
                 [[ ! -L $folder ]] || fail "Lien symbolique inattendu $folder"
             fi
             if [[ -c $node && $(cat /sys/class/drm/renderD128/device/vendor 2>/dev/null) == 0x8086 ]]; then mode=intel; fi
@@ -65,7 +72,7 @@ case "$action" in
             data=$(docker container inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$app")
             [[ -d $roms && -d $data && $roms != / && $data != / ]] || fail 'Vérifier /roms et /data dans le modèle.'
         fi ;;
-    *) echo "bash $0 installer ID_ECRAN | preparer | diagnostic | jeux [console ...]"; notice; exit 0 ;;
+    *) echo "bash $0 installer [ID_ECRAN] | preparer | diagnostic | jeux [console ...]"; notice; exit 0 ;;
 esac
 notice
 [[ $(uname -m) == x86_64 ]] || fail 'Hôte x86-64 requis.'
@@ -1602,7 +1609,7 @@ $devices
       - $roms:/roms:ro
       - $data:/data:rw
     environment:
-      PG_SCREEN: "$screen"
+      PG_SCREEN: "\${PG_SCREEN:?Indiquer l’ID écran dans .env}"
       PG_RENDER: "$mode"
       PG_PS2: auto
       PG_FPS: "60"
@@ -1611,10 +1618,17 @@ $devices
       driver: json-file
       options: {max-size: 5m, max-file: "2"}
 YAML
+    # The private screen ID lives in .env, next to the compose file.
+    [[ ! -e $folder/.env && ! -L $folder/.env ]] || fail "$folder/.env existe déjà."
+    printf '# ID affiché par l’app PortallRetro sur le P4 (8 caractères)\nPG_SCREEN=%s\n' "$screen" > "$folder/.env"
     set +C
-    chmod 600 "$compose"  # holds the private screen ID
+    chmod 600 "$folder/.env"
     echo "Fichier prêt : $compose"
+    if [[ -z $screen ]]; then
+        echo "Écrire l’ID affiché par l’app après PG_SCREEN= dans $folder/.env (par exemple : nano $folder/.env)."
+    fi
     echo "Démarrer : cd $folder && docker compose up -d"
+    echo "Changer d’ID plus tard : modifier $folder/.env puis relancer cette commande."
     echo "Copier ses propres jeux dans $roms/<console>, par exemple $roms/snes."
     warn_plus
     exit 0
@@ -1649,4 +1663,7 @@ $device
 </Container>
 XML
 echo "Modèle prêt. Docker → Ajouter un conteneur → $app."
+if [[ -z $screen ]]; then
+    echo "Dans le formulaire, saisir dans « ID écran » les 8 caractères affichés par l’app PortallRetro, puis Appliquer."
+fi
 warn_plus
