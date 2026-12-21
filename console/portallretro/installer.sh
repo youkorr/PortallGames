@@ -152,6 +152,8 @@ get "$assets/PPSSPP.zip" assets.zip
 get https://github.com/VirtualGL/virtualgl/releases/download/3.1.5/virtualgl_3.1.5_amd64.deb virtualgl.deb
 # EmuTOS (GPL-2.0), free TOS replacement for the Atari ST. install.py checks its SHA-256.
 get https://downloads.sourceforge.net/project/emutos/emutos/1.4/emutos-192k-1.4.zip emutos.zip
+# IBM Plex Sans (OFL-1.1), the menu font, from IBM's npm package. install.py checks its SHA-256.
+get https://registry.npmjs.org/@ibm/plex-sans/-/plex-sans-2.0.0.tgz plex-sans.tgz
 for core in $cores; do download_core "$core"; done
 # The release tag moves only after every test has passed.
 docker build --pull=false --iidfile "$tmp/.built" "$tmp"

@@ -1,5 +1,6 @@
 """PortallRetro: add only open-source cores and their public data. No private file enters the build."""
 import hashlib
+import tarfile
 from pathlib import Path
 import zipfile
 import cores
@@ -44,6 +45,19 @@ with zipfile.ZipFile(inputs/'emutos.zip') as z:
 if (system/'emutos/etos192us.img').stat().st_size != 196608:
     raise SystemExit('EmuTOS : taille inattendue')
 print('EmuTOS', digest)
+# IBM Plex Sans for the menu. Only the four WOFF weights and the licence are kept.
+url, digest, folder, weights = edition.PLEX_FONT
+if hashlib.sha256((inputs/'plex-sans.tgz').read_bytes()).hexdigest() != digest:
+    raise SystemExit('IBM Plex : empreinte inattendue')
+(system/'plex').mkdir(parents=True, exist_ok=True)
+with tarfile.open(inputs/'plex-sans.tgz') as tar:
+    for name, member in [('IBMPlexSans-'+w+'.woff', folder+'IBMPlexSans-'+w+'.woff') for w in weights] + [
+            ('LICENSE.txt', 'package/LICENSE.txt')]:
+        data = tar.extractfile(member).read()
+        if not 0 < len(data) < 2*1024**2:
+            raise SystemExit('IBM Plex : taille inattendue')
+        (system/'plex'/name).write_bytes(data)
+print('IBM Plex', digest)
 for name in edition.FORBIDDEN_CORES:
     if (Path.cwd()/(name+'_libretro.so')).exists():
         raise SystemExit('Cœur exclu de l’édition publique : '+name)

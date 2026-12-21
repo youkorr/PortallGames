@@ -47,6 +47,10 @@ OWN_BIOS = {
 EMUTOS = ("https://downloads.sourceforge.net/project/emutos/emutos/1.4/emutos-192k-1.4.zip",
           "59abac06a2d29b0864c5a7cfb2af65f022c337aed34188e174a9a08cc737e4bc",
           "emutos-192k-1.4/etos192us.img")
+# IBM Plex Sans (OFL-1.1) for the menu, from IBM's own npm package: Debian 13 has no fonts-ibm-plex.
+PLEX_FONT = ("https://registry.npmjs.org/@ibm/plex-sans/-/plex-sans-2.0.0.tgz",
+             "2d3fe0bd0261a1941562bf9b793436ca66d97e334759ca316178d1b84cd2cf59",
+             "package/fonts/complete/woff/", ("Regular", "Medium", "SemiBold", "Bold"))
 # Cores downloaded from the Libretro buildbot. The Debian package provides
 # Nestopia, Gambatte, mGBA, bsnes Mercury and DeSmuME.
 BUILDBOT = ("play", "ppsspp", "clownmdemu", "gearsystem", "pcsx_rearmed", "mupen64plus_next", "azahar",

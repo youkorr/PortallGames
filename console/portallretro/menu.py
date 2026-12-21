@@ -48,6 +48,10 @@ QUICK, CALM = 74, 91         # JPEG quality while moving, then for the settled f
 
 
 def find_font(name):
+    # Bundled by install.py in system/plex; a system copy also works. Otherwise DejaVu.
+    own = Path(__file__).resolve().parent / 'system/plex' / (name + '.woff')
+    if own.is_file():
+        return str(own)
     hits = sorted(Path('/usr/share/fonts').glob('**/' + name + '.[ot]tf'))
     return str(hits[0]) if hits else None
 

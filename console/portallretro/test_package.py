@@ -57,7 +57,8 @@ class Package(unittest.TestCase):
         self.assertIn('from menu import Deck', screens['salon.py'])
         self.assertIn('self.view.navigate(self.lib,event)', screens['salon.py'])
         self.assertIn("'audio','still'", screens['salon.py'])
-        self.assertIn('fonts-ibm-plex', dockerfile)
+        self.assertIn('system/plex/IBMPlexSans-SemiBold.woff', dockerfile)
+        self.assertNotIn('fonts-ibm-plex', dockerfile)
         self.assertIn('motionhelp|', screens['strings.txt'])
         for name in names:
             self.assertFalse(name.lower().endswith(('.bin', '.rif', '.zrif', '.pup', '.iso')), name)
