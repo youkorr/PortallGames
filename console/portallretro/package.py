@@ -95,6 +95,20 @@ def context():
     hall = edition.replace_once(hall, "    def tick(self):\n        super().tick()\n",
         "    def tick(self):\n        super().tick()\n"
         "        if not self.game and not self.pending and self.view.moving():\n            self.dirty=True\n")
+    # Touch on the home screen: drag the carousel, lift to choose (menu.Deck.gesture).
+    hall = edition.replace_once(hall, "    def keys(self):\n",
+        "    def fingers(self,data):\n"
+        "        if self.game or self.pending or self.page or not hasattr(self.view,'gesture'):\n"
+        "            return super().fingers(data)\n"
+        "        points=[(x,y) for _,x,y in app.struct.iter_unpack('<BHH',data)]\n"
+        "        fresh=not self.contact\n"
+        "        self.contact=bool(points)\n"
+        "        for event in self.view.gesture(points,fresh):\n"
+        "            self.action(event)\n"
+        "            if self.page or self.pending:\n"
+        "                break\n"
+        "\n"
+        "    def keys(self):\n")
     hall = edition.replace_once(hall, "count=5 if settings else", "count=6 if settings else")
     hall = edition.replace_once(hall, "self.toggle(('small','online','audio')[self.option-2])",
                                 "self.toggle(('small','online','audio','still')[self.option-2])")

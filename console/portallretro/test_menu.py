@@ -115,6 +115,49 @@ class Shelves(unittest.TestCase):
         self.s.action(mine)
         self.assertIs(self.s.pending, focused)
 
+    def finger(self, *path):
+        # Touch packets as the P4 client sends them: count, then id, x, y per finger; then lift.
+        import struct
+        for x, y in path:
+            self.s.fingers(struct.pack('<BHH', 0, x, y))
+        self.s.fingers(b'')
+
+    def test_drag_and_tap(self):
+        self.s.render()
+        self.assertEqual(self.lib.current.title, 'Nova')
+        # Finger up the screen: the next console; down again: back; never into the top bar.
+        self.finger((300, 450), (300, 420), (300, 330))
+        self.assertEqual(self.lib.current.title, 'Alpha')
+        self.finger((300, 300), (300, 330), (300, 420))
+        self.assertEqual(self.lib.current.title, 'Nova')
+        self.finger((300, 300), (300, 420), (300, 540))
+        self.assertEqual(self.s.view.zone, 'shelves')
+        # Finger to the left: the next game. A drag never plays.
+        self.finger((400, 330), (370, 330), (290, 330))
+        self.assertEqual(self.lib.current.title, 'Orbit')
+        self.assertIsNone(self.s.pending)
+        # Lift without moving: choose what was touched (here the settings button).
+        self.s.render()
+        l, t, r, b = self.s.view.targets['bar:2']
+        self.finger(((l + r) // 2, (t + b) // 2), ((l + r) // 2 + 4, (t + b) // 2))
+        self.assertEqual(self.s.page, 'settings')
+        # A finger already down when the page changes does not choose on the new page.
+        self.s.render()
+        l, t, r, b = self.s.view.targets['back']
+        import struct
+        self.s.fingers(struct.pack('<BHH', 0, (l + r) // 2, (t + b) // 2))
+        self.assertEqual(self.s.page, '')
+        self.s.render()
+        self.s.fingers(struct.pack('<BHH', 0, (l + r) // 2, (t + b) // 2 + 2))
+        self.s.fingers(b'')
+        self.assertEqual(self.s.page, '')
+        # Touching the big cover plays the focused game.
+        self.s.render()
+        l, t, r, b = self.s.view.targets['hero']
+        focused = self.lib.current
+        self.finger(((l + r) // 2, (t + b) // 2))
+        self.assertIs(self.s.pending, focused)
+
     def test_motion_settles(self):
         view = self.s.view
         self.s.action('right')

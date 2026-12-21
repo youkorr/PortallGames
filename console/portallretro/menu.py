@@ -43,6 +43,8 @@ ORDER = ('nes snes n64 gamecube wii wiiu gb gbc gba nds 3ds sg1000 mastersystem 
 LEFT = 44                    # left edge of the text and of the focused tile
 BIG, FOCUSED, SMALL = 150, 170, 122   # tile widths: the focused shelf, its focused game, other shelves
 RATIO = 1.4                  # tiles have the shape of a game box, taller than wide
+SLOP = 18                    # a finger that moves less than this taps; more, it drags
+DRAG_V, DRAG_H = 110, 100    # finger travel for one shelf, for one game
 PITCH = 252                  # centre to centre between two shelves
 QUICK, CALM = 74, 91         # JPEG quality while moving, then for the settled frame
 
@@ -207,6 +209,7 @@ class Deck(Base):
         self.still = False
         self.tiles = {}
         self.favs = set()
+        self.drag = None
         self.badge = self.logo.resize((46, 46), Image.Resampling.LANCZOS)
         self.layout()
 
@@ -302,6 +305,16 @@ class Deck(Base):
         if event.startswith('bar:'):
             self.zone, self.bar = 'bar', int(event[4:])
             return self.press(lib, rows, now)
+        if event == 'hero':
+            # Touching the big cover plays the focused game, wherever the pad focus was.
+            self.zone = 'shelves'
+            return 'play'
+        if event.startswith('drag:'):
+            # A finger dragging the carousel: the same moves as the arrows, never into the top bar.
+            event = event[5:]
+            self.zone = 'shelves'
+            if event == 'up' and not r:
+                return True
         if event.startswith('tile:'):
             rr, cc = (int(n) for n in event[5:].split(':'))
             self.zone = 'shelves'
@@ -344,6 +357,46 @@ class Deck(Base):
         else:
             return event
         return True
+
+    def gesture(self, points, fresh):
+        """One finger on the home screen. Drag up or down to change shelf, left or right to change
+        game; lift without moving to choose what was touched. Returns the events to run."""
+        if not points:
+            drag, self.drag = self.drag, None
+            if drag and not drag['moved'] and drag['hit']:
+                return [drag['hit']]
+            return []
+        (x, y), = [(px * self.units[0] // self.size[0], py * self.units[1] // self.size[1])
+                   for px, py in points[:1]]
+        if self.drag is None:
+            if not fresh:
+                return []           # a finger already down when the screen changed: wait for it to lift
+            hit = next((n for n in self.hits(points[:1]) if not n.isdigit()), None)
+            self.drag = {'x0': x, 'y0': y, 'ax': x, 'ay': y, 'axis': None, 'moved': False, 'hit': hit}
+            return []
+        g = self.drag
+        if g['axis'] is None:
+            dx, dy = x - g['x0'], y - g['y0']
+            if max(abs(dx), abs(dy)) <= SLOP:
+                return []
+            g['axis'] = 'v' if abs(dy) >= abs(dx) else 'h'
+            g['moved'] = True
+        events = []
+        if g['axis'] == 'v':
+            while y - g['ay'] <= -DRAG_V:
+                events.append('drag:down')
+                g['ay'] -= DRAG_V
+            while y - g['ay'] >= DRAG_V:
+                events.append('drag:up')
+                g['ay'] += DRAG_V
+        else:
+            while x - g['ax'] <= -DRAG_H:
+                events.append('drag:right')
+                g['ax'] -= DRAG_H
+            while x - g['ax'] >= DRAG_H:
+                events.append('drag:left')
+                g['ax'] += DRAG_H
+        return events
 
     def press(self, lib, rows, now):
         if self.bar == 1:
@@ -628,7 +681,7 @@ class Deck(Base):
                 if self.targets[key][1] < top + 10:
                     del self.targets[key]
             # Touching the big cover plays the game, as touching its focused tile does.
-            self.targets['play'] = self.hero
+            self.targets['hero'] = self.hero
             self.topbar(im, d, w)
             self.info(d, lib, rows[r], c, w)
             self.footer(d, w, h, state)

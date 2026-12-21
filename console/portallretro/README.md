@@ -125,6 +125,9 @@ La procédure de PR est dans [`store/PR-GIL.md`](store/PR-GIL.md).
 **Select** ouvre les réglages (langue, manettes), **A** lance, **L + R** met en pause. Jusqu’à quatre manettes
 selon le Launcher, l’émulateur et le jeu.
 
+Au doigt : glisse vers le haut ou le bas pour changer de console, vers la gauche ou la droite pour changer
+de jeu ; touche une vignette pour la sélectionner, puis la grande jaquette (ou la vignette encadrée) pour jouer.
+
 ---
 
 ## English
@@ -147,3 +150,6 @@ On Proxmox, Debian, Ubuntu or another Linux with Docker Engine and compose: down
 your own games to `/opt/portallretro/roms/<system>` and run `sudo chmod -R a+rX /opt/portallretro/roms`. On
 Proxmox, put the VM or LXC (`nesting=1`, `keyctl=1`) on the LAN bridge, not behind NAT. Docker Desktop on Windows
 or macOS is not supported.
+
+On the touch screen, swipe up or down to change console and left or right to change game; tap a tile to
+select it, then the big cover (or the framed tile) to play.
