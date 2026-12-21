@@ -41,7 +41,7 @@ class Package(unittest.TestCase):
             dockerfile = tar.extractfile('Dockerfile').read().decode()
             probe = tar.extractfile('probe.py').read().decode()
             screens = {n: tar.extractfile(n).read().decode() for n in ('deck.py', 'ui.py', 'strings.txt', 'salon.py', 'cards.py', 'games.py')}
-        for name in ('MENTIONS-LEGALES.md', 'LICENCES.md', 'edition.py', 'test_edition.py', 'install.py'):
+        for name in ('MENTIONS-LEGALES.md', 'LICENCES.md', 'edition.py', 'test_edition.py', 'install.py', 'menu.py', 'test_menu.py'):
             self.assertIn(name, names)
         self.assertNotIn('test_platforms.py', names)
         self.assertIn('FROM debian:13-slim', dockerfile)
@@ -54,6 +54,11 @@ class Package(unittest.TestCase):
         self.assertIn('Copie tes propres jeux dans PortallRetro', screens['strings.txt'])
         self.assertIn('3e 00 d3 bf 3e 80 d3 bf', screens['cards.py'])
         self.assertIn("g>(100 if game.platform=='megadrive' else 165)", screens['games.py'])
+        self.assertIn('from menu import Deck', screens['salon.py'])
+        self.assertIn('self.view.navigate(self.lib,event)', screens['salon.py'])
+        self.assertIn("'audio','still'", screens['salon.py'])
+        self.assertIn('fonts-ibm-plex', dockerfile)
+        self.assertIn('motionhelp|', screens['strings.txt'])
         for name in names:
             self.assertFalse(name.lower().endswith(('.bin', '.rif', '.zrif', '.pup', '.iso')), name)
 

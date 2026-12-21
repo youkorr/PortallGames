@@ -28,7 +28,8 @@ def context():
         (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py '
                 'test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
         (repo/'auto', 'connect.py'), (repo/'client', 'icon.png'),
-        (here, 'Dockerfile install.py edition.py extras.py test_edition.py test_extras.py MENTIONS-LEGALES.md LICENCES.md')]:
+        (here, 'Dockerfile install.py edition.py extras.py menu.py test_edition.py test_extras.py test_menu.py '
+                'MENTIONS-LEGALES.md LICENCES.md')]:
         for name in names.split():
             files[name] = (folder/name).read_bytes()
     with tempfile.TemporaryDirectory() as work:
@@ -85,7 +86,30 @@ def context():
     files['covers.py'] = covers.encode()
     hall = edition.replace_once(files['salon.py'].decode(), "print('PortallGames • catalogue 4 •'",
                                  "print('PortallRetro • catalogue 4 •'")
+    # PortallRetro menu (menu.py): one shelf per console, top bar, eased motion, Animations setting.
+    hall = edition.replace_once(hall, "from deck import Deck\n", "from menu import Deck\n")
+    hall = edition.replace_once(hall, "        if self.page:\n            self.panel_action(event)\n        elif event=='refresh':",
+        "        if self.page:\n            self.panel_action(event)\n"
+        "        elif (event:=self.view.navigate(self.lib,event)) is True:\n            pass\n"
+        "        elif event=='refresh':")
+    hall = edition.replace_once(hall, "    def tick(self):\n        super().tick()\n",
+        "    def tick(self):\n        super().tick()\n"
+        "        if not self.game and not self.pending and self.view.moving():\n            self.dirty=True\n")
+    hall = edition.replace_once(hall, "count=5 if settings else", "count=6 if settings else")
+    hall = edition.replace_once(hall, "self.toggle(('small','online','audio')[self.option-2])",
+                                "self.toggle(('small','online','audio','still')[self.option-2])")
     files['salon.py'] = hall.encode()
+    pump = edition.replace_once(files['transport.py'].decode(), "packet=app.picture(im,number,pace.q if live else 91)",
+                                "packet=app.picture(im,number,pace.q if live else getattr(session.view,'quality',91))")
+    files['transport.py'] = pump.encode()
+    check = edition.replace_once(files['test_salon.py'].decode(),
+        "            s.action('back')\n            s.action('page_next')\n            self.assertEqual(lib.pos,s.view.slots)\n"
+        "            s.action('page_back')\n            self.assertEqual(lib.pos,0)\n",
+        "            s.action('back')\n            self.assertIs(lib.current,lib.all[0])\n")
+    # No tabs any more: favourites are a shelf, L and R turn a page.
+    check = edition.replace_once(check, "        s.action('next')\n        self.assertEqual(len(lib.games),1)\n",
+        "        s.action('next')\n        self.assertEqual(lib.current.platform,'gamecube')\n")
+    files['test_salon.py'] = check.encode()
     covers = edition.replace_once(files['covers.py'].decode(), "'User-Agent':'PortallGames/1.0'",
                                   "'User-Agent':'PortallRetro/1.0'")
     files['covers.py'] = covers.encode()

@@ -12,7 +12,8 @@ RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
       fonts-dejavu-core retroarch libretro-core-info libretro-nestopia libretro-gambatte \
       libretro-mgba libretro-bsnes-mercury-performance libretro-desmume libegl-mesa0 libxv1 libglu1-mesa libegl1 \
       libusb-1.0-0 libcurl4t64 libgomp1 libxi6 libudev1 libepoxy0 libsamplerate0 libvulkan1 libopengl0 liblz4-1 libfontconfig1 \
-      fonts-noto-cjk mesa-vulkan-drivers; \
+      fonts-noto-cjk fonts-ibm-plex mesa-vulkan-drivers; \
+    test -s /usr/share/fonts/truetype/ibm-plex/IBMPlexSans-SemiBold.ttf || find /usr/share/fonts -name 'IBMPlexSans-SemiBold.*' | grep -q .; \
     dpkg-deb -x /tmp/virtualgl.deb /; ldconfig; \
     test -x /opt/VirtualGL/bin/vglrun; \
     rm -rf /var/lib/apt/lists/* /tmp/virtualgl.*

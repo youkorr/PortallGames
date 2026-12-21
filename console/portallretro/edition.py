@@ -116,6 +116,25 @@ STRINGS = {
              "自分のゲームを PortallRetro\\roms にコピーして更新します。"),
 }
 
+# New rows for the PortallRetro menu (menu.py), appended after the shared rows.
+NEW_STRINGS = {
+    "continue": ("Continue", "Reprendre", "Continuar", "Weiterspielen", "Continua", "Continuar",
+                 "Verder spelen", "Kontynuuj", "Devam et", "続きから"),
+    "surprise": ("Surprise me", "Au hasard", "Al azar", "Zufall", "A caso", "Aleatório",
+                 "Verras me", "Losuj", "Rastgele", "おまかせ"),
+    "page": ("Page", "Page", "Página", "Seite", "Pagina", "Página", "Pagina", "Strona", "Sayfa", "ページ"),
+    "welcome": ("Add your games", "Ajoute tes jeux", "Añade tus juegos", "Spiele hinzufügen",
+                "Aggiungi i tuoi giochi", "Adicione os seus jogos", "Voeg je games toe", "Dodaj swoje gry",
+                "Oyunlarını ekle", "ゲームを追加"),
+    "motion": ("Animations", "Animations", "Animaciones", "Animationen", "Animazioni", "Animações",
+               "Animaties", "Animacje", "Animasyonlar", "アニメーション"),
+    "motionhelp": ("Turn off on a slow Wi-Fi network.", "Désactiver si le Wi-Fi est lent.",
+                   "Desactívalas si el Wi-Fi es lento.", "Bei langsamem WLAN ausschalten.",
+                   "Disattivale se il Wi-Fi è lento.", "Desative se o Wi-Fi for lento.",
+                   "Uitzetten bij traag wifi.", "Wyłącz przy wolnym Wi-Fi.", "Wi-Fi yavaşsa kapatın.",
+                   "Wi-Fi が遅い場合はオフにします。"),
+}
+
 
 def strings(text):
     """Replace whole rows of strings.txt, keeping their column count."""
@@ -131,4 +150,9 @@ def strings(text):
         out.append(line)
     if done != set(STRINGS):
         raise ValueError("strings.txt • lignes absentes")
+    keys = {line.split("|", 1)[0] for line in out}
+    for key, values in NEW_STRINGS.items():
+        if key in keys or len(values) != 10:
+            raise ValueError("strings.txt • ligne " + key)
+        out.append("|".join((key,) + values) + "\n")
     return "".join(out)

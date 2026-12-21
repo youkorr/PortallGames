@@ -54,6 +54,7 @@ intégré à PUAE : certains jeux ne fonctionnent qu’avec un vrai Kickstart.
 | Mesa (pilotes OpenGL et Vulkan) | MIT |
 | Python, Pillow | PSF ; MIT-CMU |
 | Polices Noto CJK | SIL Open Font License 1.1 |
+| Police IBM Plex Sans (menu), paquet Debian fonts-ibm-plex | SIL Open Font License 1.1 |
 | EmuTOS 1.4 (remplaçant libre du TOS de l’Atari ST), téléchargé depuis son site officiel | GPL-2.0 |
 | AROS (remplaçant libre du Kickstart de l’Amiga), intégré à PUAE | Licence publique AROS (APL) |
 
