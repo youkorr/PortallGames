@@ -25,7 +25,7 @@ def context():
     for folder, names in [
         (community, 'pad.c probe.py dol.py games.py cards.py ps2card.py diagnostic.py cores.py'),
         (repo/'console', 'app.py ui.py adapters.sh'),
-        (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py '
+        (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py test_window.py '
                 'test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
         (repo/'auto', 'connect.py'), (repo/'client', 'icon.png'),
         (here, 'Dockerfile install.py edition.py extras.py menu.py test_edition.py test_extras.py test_menu.py '

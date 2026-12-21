@@ -13,7 +13,7 @@ from shelf import Shelf
 from transport import render_size
 
 
-def exercise(panel,small,timed,audio):
+def exercise(panel,small,timed,audio,window=False):
     from salon import serve
     size=render_size(panel,small)
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as pool:
@@ -37,7 +37,9 @@ def exercise(panel,small,timed,audio):
                 _,kind,cmd,x,y,w,h,packed=struct.unpack('<HBBHHHHI',app.read(screen,16))
                 if kind==255:
                     if cmd==0xe4:
-                        assert (x,y)==(0x4750,0x134)
+                        assert (x,y) in ((0x4750,0x134),(0x4750,0x235))
+                        if (x,y)==(0x4750,0x235) and window:
+                            screen.sendall(b'W')
                     continue
                 payload=app.read(screen,packed>>10)
                 if kind==16:
@@ -101,10 +103,11 @@ def exercise(panel,small,timed,audio):
                 future.result()
                 raise
         future.result(timeout=8)
-        print('OK • Comète, pause, reprise, retour',panel,size,'M',measured,'PCM',pcm,flush=True)
+        print('OK • Comète, pause, reprise, retour',panel,size,'M',measured,'PCM',pcm,
+              '• deux images' if window else '',flush=True)
 
 
 def check():
     exercise((1024,600),False,False,False)
-    exercise((1280,720),True,True,True)
+    exercise((1280,720),True,True,True,True)
     print('Autotest catalogue 4 OK',flush=True)

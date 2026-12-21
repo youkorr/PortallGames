@@ -1,4 +1,5 @@
-"""Single outstanding PG2 frame, bounded JPEG feedback, optional client telemetry."""
+"""PG2 frames in flight (one, or two when the app accepts the window), bounded JPEG feedback, optional client telemetry."""
+from collections import deque
 import math
 import select
 import statistics
@@ -10,6 +11,9 @@ from players import OFFER
 CLOCK=time.monotonic
 DETAIL=struct.Struct('<H5I')
 SCALED={(1024,600):(816,480),(1280,720):(1024,576),(800,480):(640,384)}
+# Offer of a second picture in flight. Apps that know it answer 'W' and then
+# answer every picture once, in order; older apps ignore this heartbeat.
+WINDOW=b'\0\0\xff\xe4PG5\x02'+bytes(8)
 
 def logical_size(hello):
     # Some Launchers report the portrait orientation of the same panel.
@@ -77,15 +81,18 @@ class Pace:
 
 def pump(sock,session):
     sock.sendall(OFFER)
+    sock.sendall(WINDOW)
+    window=1
+    flight=deque()
     number=0
     due=last=0
-    last_pad=CLOCK()
-    pending=pace=None
+    last_pad=last_ack=CLOCK()
+    pace=None
     fps=app.rate()
     while True:
         session.tick()
         now=CLOCK()
-        if now-last_pad>10 or (pending and now-pending[1]>6):
+        if now-last_pad>10 or (flight and now-flight[0][1]>6):
             raise TimeoutError('P4 sans réponse')
         live=session.game and not session.retro.paused
         if not live:
@@ -94,7 +101,7 @@ def pump(sock,session):
         elif pace is None:
             pace=Pace()
             fps=app.rate()
-        if not pending and (session.dirty or (live and now>=due)):
+        if len(flight)<window and (session.dirty or (live and now>=due)):
             im=session.render()
             captured=CLOCK()
             packet=app.picture(im,number,pace.q if live else 91)
@@ -102,15 +109,17 @@ def pump(sock,session):
                 packet=packet[:3]+b'\xd1'+packet[4:]
             encoded=CLOCK()
             sock.sendall(packet)
-            pending=(number%1024,now,captured,encoded,len(packet)-16,
-                     pace if live and session.tracked else None,session.pending is not None)
+            # Start the game once only, after the first picture that shows it starting.
+            launch=session.pending is not None and not any(f[6] for f in flight)
+            flight.append((number%1024,now,captured,encoded,len(packet)-16,
+                           pace if live and session.tracked else None,launch))
             due=app.next_frame(now,fps) if live else 0
             last=CLOCK()
             number+=1
-        elif not pending and not live and now-last>=3:
+        elif not flight and not live and now-last>=3:
             sock.sendall(struct.pack('<HBBHHHHI',0,255,0,0,0,0,0,0))
             last=CLOCK()
-        delay=max(0,due-CLOCK()) if live and not pending else .1
+        delay=max(0,due-CLOCK()) if live and len(flight)<window else .1
         # The main thread serializes JPEG and PCM writes, never mixing headers.
         if live and session.retro.sound_enabled:
             packet=session.retro.audio.pop()
@@ -131,17 +140,25 @@ def pump(sock,session):
             if n>5:
                 raise ValueError('Trop de contacts')
             session.fingers(app.read(sock,5*n))
-        elif key in (b'R',b'M') and pending:
-            serial,begin,captured,encoded,length,measure,launch=pending
-            pending=None
+        elif key in (b'R',b'M') and flight:
+            serial,begin,captured,encoded,length,measure,launch=flight.popleft()
             details=None
             if key==b'M':
                 ref,*details=DETAIL.unpack(app.read(sock,DETAIL.size))
                 if ref!=serial:
                     raise ValueError('Confirmation P4 décalée')
-            if launch:
+            if launch and session.pending:
                 session.launch()
+            stamp=CLOCK()
             if measure is not None and measure is pace:
-                pace.record(CLOCK(),begin,captured,encoded,length,details)
+                # With two in flight, a picture also waits for the one before it:
+                # measure from the later of its sending and the previous answer.
+                start=max(begin,last_ack) if window>1 else begin
+                shift=start-begin
+                pace.record(stamp,start,captured+shift,encoded+shift,length,details)
+            last_ack=stamp
+        elif key==b'W':
+            window=2
+            print('PG2 • deux images en vol',flush=True)
         else:
             raise ValueError('Réponse PG2 inattendue')

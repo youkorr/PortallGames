@@ -159,7 +159,7 @@ for core in $cores; do download_core "$core"; done
 docker build --pull=false --iidfile "$tmp/.built" "$tmp"
 built=$(cat "$tmp/.built")
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu probe.py
-docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_extras test_menu test_salon test_team test_resources
+docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_extras test_menu test_window test_salon test_team test_resources
 echo 'Tests vidéo Play!, Dolphin et consoles rétro avec des programmes originaux, sans jeux utilisateur'
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu games.py --fixtures
 echo 'Test RetroArch sur deux écrans simulés'

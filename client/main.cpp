@@ -476,6 +476,7 @@ struct Reader {
   volatile bool stop;
 #ifdef PG_ONE
   uint32_t team;
+  uint32_t window;  // the add-on offered two pictures in flight
 #endif
   volatile int64_t heard;
 };
@@ -516,6 +517,7 @@ static int reader_main(void *arg) {
     it.len = packed >> 10;
 #ifdef PG_ONE
     if (pg_team_request(header)) __atomic_store_n(&r->team,1,__ATOMIC_RELEASE);
+    if (pg_window_offer(header)) __atomic_store_n(&r->window,1,__ATOMIC_RELEASE);
     if (it.type == TYPE_JPEG && header[3] == 0xd1) {
       it.times.active = true;
       it.times.id = (uint16_t)(packed & 1023);
@@ -583,6 +585,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   r.stop = false;
 #ifdef PG_ONE
   r.team = 0;
+  r.window = 0;
 #endif
   r.heard = papp_time_us();
   r.free_q = papp_queue_create(SLOTS, 1);
@@ -605,6 +608,10 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   bool sized = false;
 #ifdef PG_ONE
   PgTimes pending{};
+  // window: two pictures in flight, each answered once and in order.
+  // owed: the picture in the buffer is decoded and not answered yet.
+  bool window = false, owed = false;
+  const uint8_t skipped = 'R';
 #endif
   int64_t presented = 0, three_since = 0, four_since = 0;
   bool four_done = false;
@@ -624,6 +631,25 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       if (got[i].type == TYPE_JPEG && got[i].x == 0 && got[i].y == 0 &&
           got[i].w == W && got[i].h == H)
         from = i;
+#ifdef PG_ONE
+    if (!window && __atomic_load_n(&r.window, __ATOMIC_ACQUIRE)) {
+      const uint8_t yes = 'W';
+      if (!send_all(net, s, &yes, 1))
+        failed = true;
+      window = true;
+    }
+    // A newer picture replaces the one waiting for its present: answer that
+    // one first, so the answers keep the order of the pictures.
+    if (window && owed)
+      for (int i = 0; i < n; i++)
+        if (got[i].type == TYPE_JPEG) {
+          if (!send_all(net, s, &skipped, 1))
+            failed = true;
+          owed = false;
+          pending.active = false;
+          break;
+        }
+#endif
     for (int i = 0; i < n; i++) {
       Item &it = got[i];
       if (it.type == CLOSED) {
@@ -657,11 +683,20 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
             pending = it.times;
             if (pending.active)
               pending.decoded = (uint32_t)papp_time_us();
+            owed = true;
 #endif
             changed = true;
           }
+#ifdef PG_ONE
+          else if (window && !send_all(net, s, &skipped, 1))
+            failed = true;
+#endif
         } else {
           stat.dropped++;
+#ifdef PG_ONE
+          if (window && !send_all(net, s, &skipped, 1))
+            failed = true;
+#endif
         }
       } else
         play(slot_mem[it.slot], it.len, it.w ? it.w : 1, it.h ? it.h : 48000);
@@ -680,7 +715,9 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       uint8_t ack[23];
       unsigned len = pending.encode(ack, (uint32_t)t, (uint32_t)locked);
       pending.active = false;
-      if (!send_all(net,s,ack,len)) failed=true;
+      // Without a window every present is answered, as before.
+      if ((owed || !window) && !send_all(net,s,ack,len)) failed=true;
+      owed = false;
 #else
       const uint8_t ack=82; if(!send_all(net,s,&ack,1)) failed=true;
 #endif
