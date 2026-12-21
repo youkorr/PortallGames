@@ -54,13 +54,14 @@ PLEX_FONT = ("https://registry.npmjs.org/@ibm/plex-sans/-/plex-sans-2.0.0.tgz",
 # Cores downloaded from the Libretro buildbot. The Debian package provides
 # Nestopia, Gambatte, mGBA, bsnes Mercury and DeSmuME.
 BUILDBOT = ("play", "ppsspp", "clownmdemu", "gearsystem", "pcsx_rearmed", "mupen64plus_next", "azahar",
-            "dolphin", "flycast", "mednafen_saturn", "mame", "pcsx2", "cemu", "rpcs3",
+            "dolphin", "flycast", "mednafen_saturn", "yabause", "mame", "pcsx2", "cemu", "rpcs3",
             "stella", "prosystem", "handy", "hatari", "puae")
 LICENCES = {
     "nestopia": "GPL-2.0-or-later", "bsnes_mercury_performance": "GPL-3.0", "gambatte": "GPL-2.0-only",
     "mgba": "MPL-2.0", "desmume": "GPL-2.0", "pcsx_rearmed": "GPL-2.0", "ppsspp": "GPL-2.0",
     "mupen64plus_next": "GPL-2.0", "azahar": "GPL-3.0-or-later", "dolphin": "GPL-2.0-or-later",
     "cemu": "MPL-2.0", "flycast": "GPL-2.0", "mednafen_saturn": "GPL-2.0-or-later",
+    "yabause": "GPL-2.0-or-later",
     "clownmdemu": "AGPL-3.0", "gearsystem": "GPL-3.0-or-later", "mame": "GPL-2.0-or-later",
     "pcsx2": "GPL-3.0-or-later", "play": "MIT", "rpcs3": "GPL-2.0",
     "stella": "GPL-2.0-or-later", "prosystem": "GPL-2.0-or-later", "handy": "Zlib",

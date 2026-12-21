@@ -110,9 +110,24 @@ def ensure(platform,data,roms,bundle=APP/'system',reference=None):
 
 PLAY={'iso','cso','chd','cue','elf','isz'}
 
+
+def saturn_core(game,issue,replace):
+    """Beetle Saturn needs the player's own BIOS. Without one, Yabause (GPL) boots with its own
+    replacement BIOS, at some cost in compatibility. PG_SATURN=beetle or yabause forces either."""
+    mode=os.environ.get('PG_SATURN','auto')
+    yabause=replace(game,engine='yabause')
+    if mode=='yabause' or (mode=='auto' and issue=='saturnbios'):
+        if yabause.core.is_file():
+            print('Saturn • Yabause • BIOS de remplacement •',issue or mode,flush=True)
+            return yabause,None
+    print('Saturn • Beetle Saturn •',issue or mode,flush=True)
+    return game,issue
+
 def select_core(game,data,roms,mode=None,reference=None):
     from dataclasses import replace
     issue=ensure(game.platform,data,roms,reference=reference)
+    if game.platform=='saturn':
+        return saturn_core(game,issue,replace)
     if game.platform!='ps2':
         return game,issue
     mode=mode or os.environ.get('PG_PS2','auto')

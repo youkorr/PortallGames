@@ -15,6 +15,9 @@ fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md)
   Game Gear, SG-1000) et MAME (arcade, Neo Geo) remplacent Genesis Plus GX et FinalBurn Neo.
 - En plus : Atari 2600 (Stella), Atari 7800 (ProSystem), Atari Lynx (Handy), Atari ST (Hatari, avec EmuTOS
   si vous n’avez pas votre TOS) et Amiga (PUAE, avec AROS si vous n’avez pas de Kickstart).
+- Saturn sans BIOS : sans BIOS personnel dans `roms/bios/saturn`, Yabause démarre le jeu avec son propre BIOS
+  de remplacement (compatibilité moindre). Avec votre BIOS, Beetle Saturn reste utilisé. La variable Docker
+  `PG_SATURN=beetle` ou `PG_SATURN=yabause` force l’un des deux.
 - L’image est toujours construite à partir de Debian, sans reprendre une ancienne image PortallGames.
 - Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.0`, `PortallRetro`,
   `/mnt/user/appdata/portallretro` et partage `PortallRetro` sur Unraid, `/opt/portallretro` ailleurs.
@@ -130,7 +133,8 @@ PortallRetro is the public edition of PortallGames. It streams games run by open
 own x86-64 Linux machine with Docker (Unraid, Proxmox VM or LXC, Debian, Ubuntu…) to an ESP32-P4 running
 P4 Launcher. The image is built on your machine: the emulators come straight from Libretro. **No games, BIOS, system software, keys or game licences
 are included**: use your own, legally obtained files ([legal notice](MENTIONS-LEGALES.md),
-[licences](LICENCES.md)). No PS Vita, Xbox or Xbox 360, and no non-commercial emulators.
+[licences](LICENCES.md)). No PS Vita, Xbox or Xbox 360, and no non-commercial emulators. Without your own
+Saturn BIOS, Saturn games run on Yabause and its replacement BIOS (`PG_SATURN=beetle` or `yabause` forces a core).
 
 Install the PortallRetro app from the P4 Launcher Store (or unzip `PortallRetro-100-SD.zip` to the SD card) and note its eight-character ID. On Unraid, create a private
 `PortallRetro` share, then run `bash PortallRetro.sh installer` as root and choose **Docker → Add Container → PortallRetro**, then type the ID in the

@@ -59,6 +59,33 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(select_core(game,self.data,self.roms,'auto'),(game,None))
         self.assertEqual(select_core(game,self.data,self.roms,'play'),(alt,None))
 
+    def test_saturn_without_bios(self):
+        import os
+        from unittest import mock
+        from resources import select_core
+        from library import Game
+        self.data.mkdir()
+        (self.roms/'bios/saturn').mkdir(parents=True)
+        game=Game('saturn/demo.cue',self.path/'demo.cue','saturn','Demo')
+        # No Yabause in this image: Beetle Saturn and the BIOS message, as before.
+        missing=self.path/'none.so'
+        with mock.patch.object(Game,'core',new_callable=mock.PropertyMock,return_value=missing):
+            self.assertEqual(select_core(game,self.data,self.roms),(game,'saturnbios'))
+        core=self.path/'yabause_libretro.so'
+        core.write_bytes(b'core')
+        with mock.patch.object(Game,'core',new_callable=mock.PropertyMock,return_value=core):
+            alt,reason=select_core(game,self.data,self.roms)
+            self.assertEqual((alt.engine,reason),('yabause',None))
+            with mock.patch.dict(os.environ,{'PG_SATURN':'beetle'}):
+                self.assertEqual(select_core(game,self.data,self.roms),(game,'saturnbios'))
+            bios=self.roms/'bios/saturn/mpr-17933.bin'
+            bios.write_bytes(bytes(512*1024))   # the right size, not the reference content
+            self.assertEqual(select_core(game,self.data,self.roms)[0].engine,'yabause')
+            with mock.patch('resources.ensure',return_value=None):
+                self.assertEqual(select_core(game,self.data,self.roms),(game,None))
+                with mock.patch.dict(os.environ,{'PG_SATURN':'yabause'}):
+                    self.assertEqual(select_core(game,self.data,self.roms)[0].engine,'yabause')
+
     def test_small_shm(self):
         from unittest.mock import Mock,patch
         from salon import Session

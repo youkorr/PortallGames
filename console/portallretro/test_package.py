@@ -46,7 +46,7 @@ class Package(unittest.TestCase):
         self.assertNotIn('test_platforms.py', names)
         self.assertIn('FROM debian:13-slim', dockerfile)
         self.assertNotRegex(dockerfile, r'vita3k_libretro|xemu_libretro|xenia_edge_libretro')
-        self.assertIn('len(cores)!=24 or len(SYSTEMS)!=29', probe)
+        self.assertIn('len(cores)!=25 or len(SYSTEMS)!=29', probe)
         for name in ('deck.py', 'ui.py', 'salon.py'):
             self.assertIn('PortallRetro', screens[name])
             self.assertNotIn("'PortallGames',23", screens[name])

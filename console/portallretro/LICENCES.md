@@ -27,7 +27,7 @@ télécharge sur la machine de l’utilisateur.
 | `gamecube`, `wii` | Dolphin, ressources Sys | GPL-2.0-or-later | Jeu |
 | `wiiu` | Cemu | MPL-2.0 | Jeu et clés personnelles de votre console |
 | `dreamcast` | Flycast | GPL-2.0 | Jeu, BIOS facultatif |
-| `saturn` | Beetle Saturn | GPL-2.0-or-later | Jeu et BIOS de votre console |
+| `saturn` | Beetle Saturn ; Yabause | GPL-2.0-or-later ; GPL-2.0-or-later | Jeu ; BIOS de votre console facultatif, sinon le BIOS de remplacement de Yabause |
 | `megadrive`, `megacd` | ClownMDEmu | AGPL-3.0 | Jeu |
 | `mastersystem`, `gamegear`, `sg1000` | Gearsystem | GPL-3.0-or-later | Jeu, BIOS facultatif |
 | `mame`, `neogeo` | MAME | GPL-2.0-or-later | Jeu et éventuel BIOS de borne (`neogeo.zip`) |

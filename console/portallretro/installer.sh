@@ -29,7 +29,7 @@ ps2=auto
 group=
 device=
 systems='psp psx nes snes gb gbc gba nds megadrive megacd mastersystem gamegear sg1000 n64 3ds gamecube wii wiiu dreamcast saturn neogeo mame ps2 ps3 atari2600 atari7800 lynx atarist amiga'
-cores='play ppsspp clownmdemu gearsystem pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn mame pcsx2 cemu rpcs3 stella prosystem handy hatari puae'
+cores='play ppsspp clownmdemu gearsystem pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn yabause mame pcsx2 cemu rpcs3 stella prosystem handy hatari puae'
 action=${1:-aide}
 notice(){
     echo 'PortallRetro ne fournit aucun jeu, BIOS, logiciel système, clé ni licence de jeu.'

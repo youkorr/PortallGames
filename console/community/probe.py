@@ -25,7 +25,9 @@ def probe(key):
     formats=set(info.extensions.decode().lower().split('|'))
     if key=='play' and not {'iso','chd','elf','cso','cue','isz'}.issubset(formats):
         raise RuntimeError('Play! formats changed')
-    systems=['ps2 (Play!)'] if key=='play' else []
+    if key=='yabause' and not {'cue','chd','ccd'}.issubset(formats):
+        raise RuntimeError('Yabause formats changed')
+    systems={'play':['ps2 (Play!)'],'yabause':['saturn (Yabause, sans BIOS)']}.get(key,[])
     for system,(_,core,exts) in SYSTEMS.items():
         if core==key:
             systems.append(system)
@@ -43,7 +45,9 @@ def main():
         probe(sys.argv[1])
         return
     failed=[]
-    cores=sorted({v[1] for v in SYSTEMS.values()}|{'play'})
+    # Yabause, the Saturn core without BIOS, is in the public edition only.
+    extra={'play'}|({'yabause'} if (APP/'pad'/'yabause_libretro.so').exists() else set())
+    cores=sorted({v[1] for v in SYSTEMS.values()}|extra)
     for key in cores:
         try:
             with tempfile.TemporaryDirectory() as work:
