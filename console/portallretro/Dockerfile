@@ -22,7 +22,7 @@ COPY inputs/ inputs/
 COPY adapters.sh pad.c cores.py install.py edition.py library.py resources.py bios.py ./
 RUN set -eu; python3 -B install.py; sh adapters.sh; mkdir -p /stage/system; \
     cp -a pad /stage/; cp *_libretro.so /stage/; \
-    cp -a system/dolphin-emu system/pcsx2 system/PPSSPP /stage/system/; \
+    cp -a system/dolphin-emu system/pcsx2 system/PPSSPP system/emutos /stage/system/; \
     chmod -R a+rX /stage
 FROM runtime
 LABEL org.portall.owner="portallretro-1" org.opencontainers.image.title="PortallRetro" \
@@ -30,7 +30,7 @@ LABEL org.portall.owner="portallretro-1" org.opencontainers.image.title="Portall
       org.opencontainers.image.description="Public edition. No games, BIOS, firmware, keys or game licences included."
 COPY --from=compile /stage/ ./
 COPY --chmod=644 *.py *.md strings.txt Comete.nes icon.png ./
-RUN chmod 755 /opt /opt/pg && test -s system/PPSSPP/ppge_atlas.zim && \
+RUN chmod 755 /opt /opt/pg && test -s system/PPSSPP/ppge_atlas.zim && test -s system/emutos/etos192us.img && \
     for f in *vita3k* *xemu* *xenia* *genesis_plus_gx* *fbneo* pad/*vita3k* pad/*xemu* pad/*xenia* pad/*genesis_plus_gx* pad/*fbneo*; do \
       [ ! -e "$f" ] || { echo "Cœur exclu présent : $f"; exit 1; }; done
 ENV HOME=/tmp/player XDG_RUNTIME_DIR=/tmp/runtime LP_NUM_THREADS=2 LANG=C.UTF-8 PG_RENDER=cpu PG_FPS=60 PG_LANG=en

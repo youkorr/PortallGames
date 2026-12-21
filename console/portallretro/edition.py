@@ -21,10 +21,37 @@ REPLACED = {
     "neogeo": "mame",
 }
 FORBIDDEN_CORES = ("vita3k", "xemu", "xenia_edge", "genesis_plus_gx", "fbneo", "picodrive", "snes9x")
+# Systems only in the public edition, with free-licence cores. Folder: (name, core, extensions).
+ADDED = {
+    "atari2600": ("Atari 2600", "stella", "a26 bin"),
+    "atari7800": ("Atari 7800", "prosystem", "a78"),
+    "lynx": ("Atari Lynx", "handy", "lnx"),
+    "atarist": ("Atari ST", "hatari", "st msa stx dim"),
+    "amiga": ("Amiga", "puae", "adf adz dms ipf hdf hdz lha"),
+}
+# Thumbnail collections of the added systems (libretro-thumbnails names).
+ADDED_COVERS = {
+    "atari2600": "Atari_-_2600", "atari7800": "Atari_-_7800", "lynx": "Atari_-_Lynx",
+    "atarist": "Atari_-_ST", "amiga": "Commodore_-_Amiga",
+}
+# Optional personal BIOS files, taken from roms/bios/<folder>. Never shipped.
+OWN_BIOS = {
+    "atari7800": "7800 BIOS (U).rom",
+    "lynx": "lynxboot.img",
+    "atarist": "tos.img",
+    "amiga": "kick34005.A500, kick40068.A1200 …",
+}
+# Free replacements used when the player has no BIOS of their own:
+# EmuTOS (GPL-2.0) for the Atari ST, downloaded from its official site at build time,
+# and AROS, built into PUAE, for the Amiga.
+EMUTOS = ("https://downloads.sourceforge.net/project/emutos/emutos/1.4/emutos-192k-1.4.zip",
+          "59abac06a2d29b0864c5a7cfb2af65f022c337aed34188e174a9a08cc737e4bc",
+          "emutos-192k-1.4/etos192us.img")
 # Cores downloaded from the Libretro buildbot. The Debian package provides
 # Nestopia, Gambatte, mGBA, bsnes Mercury and DeSmuME.
 BUILDBOT = ("play", "ppsspp", "clownmdemu", "gearsystem", "pcsx_rearmed", "mupen64plus_next", "azahar",
-            "dolphin", "flycast", "mednafen_saturn", "mame", "pcsx2", "cemu", "rpcs3")
+            "dolphin", "flycast", "mednafen_saturn", "mame", "pcsx2", "cemu", "rpcs3",
+            "stella", "prosystem", "handy", "hatari", "puae")
 LICENCES = {
     "nestopia": "GPL-2.0-or-later", "bsnes_mercury_performance": "GPL-3.0", "gambatte": "GPL-2.0-only",
     "mgba": "MPL-2.0", "desmume": "GPL-2.0", "pcsx_rearmed": "GPL-2.0", "ppsspp": "GPL-2.0",
@@ -32,6 +59,8 @@ LICENCES = {
     "cemu": "MPL-2.0", "flycast": "GPL-2.0", "mednafen_saturn": "GPL-2.0-or-later",
     "clownmdemu": "AGPL-3.0", "gearsystem": "GPL-3.0-or-later", "mame": "GPL-2.0-or-later",
     "pcsx2": "GPL-3.0-or-later", "play": "MIT", "rpcs3": "GPL-2.0",
+    "stella": "GPL-2.0-or-later", "prosystem": "GPL-2.0-or-later", "handy": "Zlib",
+    "hatari": "GPL-2.0-or-later", "puae": "GPL-2.0-only",
 }
 
 ROW = re.compile(r'^    "(\w+)": \("([^"]+)", "(\w+)", "([^"]*)"\),$')
@@ -39,7 +68,7 @@ ROW = re.compile(r'^    "(\w+)": \("([^"]+)", "(\w+)", "([^"]*)"\),$')
 
 def library(text):
     """Rewrite the SYSTEMS table of library.py for the public edition."""
-    out, seen = [], set()
+    out, seen, last = [], set(), None
     for line in text.splitlines(keepends=True):
         match = ROW.match(line.rstrip("\n"))
         if not match:
@@ -51,9 +80,14 @@ def library(text):
             continue
         core = REPLACED.get(key, core)
         out.append(f'    "{key}": ("{name}", "{core}", "{exts}"),\n')
+        last = len(out)
     missing = (set(EXCLUDED) | set(REPLACED)) - seen
     if missing:
         raise ValueError("library.py ne contient plus " + ", ".join(sorted(missing)))
+    if seen & set(ADDED):
+        raise ValueError("library.py contient déjà " + ", ".join(sorted(seen & set(ADDED))))
+    rows = [f'    "{key}": ("{name}", "{core}", "{exts}"),\n' for key, (name, core, exts) in ADDED.items()]
+    out[last:last] = rows
     return "".join(out)
 
 

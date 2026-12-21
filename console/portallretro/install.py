@@ -30,6 +30,20 @@ for stem, prefix, required in (
             if not (system/prefix/name).exists():
                 raise ValueError(name)
     print(stem, hashlib.sha256((inputs/(stem+'.zip')).read_bytes()).hexdigest())
+# EmuTOS, the free TOS replacement for the Atari ST. Pinned release, checked before use.
+url, digest, member = edition.EMUTOS
+data = (inputs/'emutos.zip').read_bytes()
+if hashlib.sha256(data).hexdigest() != digest:
+    raise SystemExit('EmuTOS : empreinte inattendue')
+with zipfile.ZipFile(inputs/'emutos.zip') as z:
+    folder = member.rsplit('/', 1)[0]
+    (system/'emutos').mkdir(parents=True, exist_ok=True)
+    (system/'emutos/etos192us.img').write_bytes(z.read(member))
+    (system/'emutos/license.txt').write_bytes(z.read(folder+'/doc/license.txt'))
+    (system/'emutos/readme.txt').write_bytes(z.read(folder+'/readme.txt'))
+if (system/'emutos/etos192us.img').stat().st_size != 196608:
+    raise SystemExit('EmuTOS : taille inattendue')
+print('EmuTOS', digest)
 for name in edition.FORBIDDEN_CORES:
     if (Path.cwd()/(name+'_libretro.so')).exists():
         raise SystemExit('Cœur exclu de l’édition publique : '+name)

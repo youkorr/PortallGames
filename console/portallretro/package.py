@@ -28,7 +28,7 @@ def context():
         (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py '
                 'test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
         (repo/'auto', 'connect.py'), (repo/'client', 'icon.png'),
-        (here, 'Dockerfile install.py edition.py test_edition.py MENTIONS-LEGALES.md LICENCES.md')]:
+        (here, 'Dockerfile install.py edition.py extras.py test_edition.py test_extras.py MENTIONS-LEGALES.md LICENCES.md')]:
         for name in names.split():
             files[name] = (folder/name).read_bytes()
     with tempfile.TemporaryDirectory() as work:
@@ -72,6 +72,17 @@ def context():
         "(game.platform!='gb' and g>165 and r<75 and b<95)",
         "(game.platform!='gb' and g>(100 if game.platform=='megadrive' else 165) and r<75 and b<95)")
     files['games.py'] = probes.encode()
+    # Atari and Amiga: optional own BIOS, EmuTOS and AROS fallbacks (extras.py).
+    res = edition.replace_once(files['resources.py'].decode(), "    system=data/'system'\n",
+        "    system=data/'system'\n"
+        "    if platform in ('atari7800','lynx','atarist','amiga'):\n"
+        "        import extras\n"
+        "        return extras.prepare(platform,data,roms,bundle)\n")
+    files['resources.py'] = res.encode()
+    covers = edition.replace_once(files['covers.py'].decode(), "REPOS['3ds']='Nintendo_-_Nintendo_3DS'\n",
+        "REPOS['3ds']='Nintendo_-_Nintendo_3DS'\n" + "".join(
+            f"REPOS['{key}']='{name}'\n" for key, name in edition.ADDED_COVERS.items()))
+    files['covers.py'] = covers.encode()
     hall = edition.replace_once(files['salon.py'].decode(), "print('PortallGames • catalogue 4 •'",
                                  "print('PortallRetro • catalogue 4 •'")
     files['salon.py'] = hall.encode()

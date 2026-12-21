@@ -13,6 +13,8 @@ fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md)
 - Pas de PS Vita, de Xbox ni de Xbox 360.
 - Aucun émulateur sous licence non commerciale : ClownMDEmu (Mega Drive, Mega-CD), Gearsystem (Master System,
   Game Gear, SG-1000) et MAME (arcade, Neo Geo) remplacent Genesis Plus GX et FinalBurn Neo.
+- En plus : Atari 2600 (Stella), Atari 7800 (ProSystem), Atari Lynx (Handy), Atari ST (Hatari, avec EmuTOS
+  si vous n’avez pas votre TOS) et Amiga (PUAE, avec AROS si vous n’avez pas de Kickstart).
 - L’image est toujours construite à partir de Debian, sans reprendre une ancienne image PortallGames.
 - Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.0`, `PortallRetro`,
   `/mnt/user/appdata/portallretro` et partage `PortallRetro` sur Unraid, `/opt/portallretro` ailleurs.

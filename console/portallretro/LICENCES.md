@@ -33,6 +33,17 @@ télécharge sur la machine de l’utilisateur.
 | `mame`, `neogeo` | MAME | GPL-2.0-or-later | Jeu et éventuel BIOS de borne (`neogeo.zip`) |
 | `ps2` | Play! ; LRPS2 (PCSX2) | MIT ; GPL-3.0-or-later | Jeu ; BIOS de votre console pour PCSX2 seulement |
 | `ps3` | RPCS3 | GPL-2.0 | Jeu, logiciel système officiel de Sony et licences de vos achats |
+| `atari2600` | Stella | GPL-2.0-or-later | Jeu |
+| `atari7800` | ProSystem | GPL-2.0-or-later | Jeu, BIOS facultatif (`7800 BIOS (U).rom`) |
+| `lynx` | Handy | Zlib | Jeu, BIOS facultatif (`lynxboot.img`) |
+| `atarist` | Hatari | GPL-2.0-or-later | Jeu ; TOS de votre machine facultatif (`tos.img`), sinon EmuTOS |
+| `amiga` | PUAE | GPL-2.0-only | Jeu ; Kickstart acheté légalement facultatif, sinon AROS |
+
+Les BIOS facultatifs de l’Atari et de l’Amiga vont dans `roms/bios/<dossier>`, par exemple
+`roms/bios/lynx/lynxboot.img`. Les noms de Kickstart attendus par PUAE sont ceux de Libretro, par exemple
+`kick34005.A500` (Amiga 500, Kickstart 1.3) ou `kick40068.A1200` (Amiga 1200, Kickstart 3.1). Les Kickstart
+s’achètent légalement, par exemple avec Amiga Forever de Cloanto. Sans Kickstart, l’Amiga démarre avec AROS,
+intégré à PUAE : certains jeux ne fonctionnent qu’avec un vrai Kickstart.
 
 ## Autres composants téléchargés
 
@@ -43,6 +54,8 @@ télécharge sur la machine de l’utilisateur.
 | Mesa (pilotes OpenGL et Vulkan) | MIT |
 | Python, Pillow | PSF ; MIT-CMU |
 | Polices Noto CJK | SIL Open Font License 1.1 |
+| EmuTOS 1.4 (remplaçant libre du TOS de l’Atari ST), téléchargé depuis son site officiel | GPL-2.0 |
+| AROS (remplaçant libre du Kickstart de l’Amiga), intégré à PUAE | Licence publique AROS (APL) |
 
 ## Retirés de l’édition publique
 

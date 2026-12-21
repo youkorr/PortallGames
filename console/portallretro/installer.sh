@@ -28,8 +28,8 @@ mode=cpu
 ps2=auto
 group=
 device=
-systems='psp psx nes snes gb gbc gba nds megadrive megacd mastersystem gamegear sg1000 n64 3ds gamecube wii wiiu dreamcast saturn neogeo mame ps2 ps3'
-cores='play ppsspp clownmdemu gearsystem pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn mame pcsx2 cemu rpcs3'
+systems='psp psx nes snes gb gbc gba nds megadrive megacd mastersystem gamegear sg1000 n64 3ds gamecube wii wiiu dreamcast saturn neogeo mame ps2 ps3 atari2600 atari7800 lynx atarist amiga'
+cores='play ppsspp clownmdemu gearsystem pcsx_rearmed mupen64plus_next azahar dolphin flycast mednafen_saturn mame pcsx2 cemu rpcs3 stella prosystem handy hatari puae'
 action=${1:-aide}
 notice(){
     echo 'PortallRetro ne fournit aucun jeu, BIOS, logiciel système, clé ni licence de jeu.'
@@ -150,12 +150,14 @@ get "$assets/Dolphin.zip" Dolphin.zip
 get "$assets/LRPS2.zip" LRPS2.zip
 get "$assets/PPSSPP.zip" assets.zip
 get https://github.com/VirtualGL/virtualgl/releases/download/3.1.5/virtualgl_3.1.5_amd64.deb virtualgl.deb
+# EmuTOS (GPL-2.0), free TOS replacement for the Atari ST. install.py checks its SHA-256.
+get https://downloads.sourceforge.net/project/emutos/emutos/1.4/emutos-192k-1.4.zip emutos.zip
 for core in $cores; do download_core "$core"; done
 # The release tag moves only after every test has passed.
 docker build --pull=false --iidfile "$tmp/.built" "$tmp"
 built=$(cat "$tmp/.built")
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu probe.py
-docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_salon test_team test_resources
+docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_extras test_salon test_team test_resources
 echo 'Tests vidéo Play!, Dolphin et consoles rétro avec des programmes originaux, sans jeux utilisateur'
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu games.py --fixtures
 echo 'Test RetroArch sur deux écrans simulés'
@@ -172,6 +174,19 @@ fi
 docker image tag "$built" "$image"
 echo "PortallRetro prêt • $image"
 [[ $action == ci ]] && exit 0
+# The image runs as UID 99 GID 100 (nobody:users on Unraid), numeric everywhere else.
+for dir in "$data" "$roms" "$roms/bios"; do
+    [[ ! -L $dir ]] || fail "Lien symbolique inattendu $dir"
+    if [[ ! -e $dir ]]; then install -d -o 99 -g 100 -m 2775 "$dir"; fi
+done
+# Missing console folders only. Existing folders and files are left as they are.
+for sys in $systems; do
+    if [[ ! -e $roms/$sys && ! -L $roms/$sys ]]; then install -d -m 2775 -o 99 -g 100 "$roms/$sys"; fi
+done
+# Optional personal BIOS of the Atari and Amiga systems (see LICENCES.md).
+for sys in atari7800 lynx atarist amiga; do
+    if [[ ! -e $roms/bios/$sys && ! -L $roms/bios/$sys ]]; then install -d -m 2775 -o 99 -g 100 "$roms/bios/$sys"; fi
+done
 if [[ $action == preparer ]]; then
     if [[ $platform == unraid ]]; then
         echo "Aucun service modifié. Unraid → Docker → $app → Modifier → Appliquer pour utiliser la nouvelle image."
@@ -180,14 +195,6 @@ if [[ $action == preparer ]]; then
     fi
     exit
 fi
-# The image runs as UID 99 GID 100 (nobody:users on Unraid), numeric everywhere else.
-for dir in "$data" "$roms" "$roms/bios"; do
-    [[ ! -L $dir ]] || fail "Lien symbolique inattendu $dir"
-    if [[ ! -e $dir ]]; then install -d -o 99 -g 100 -m 2775 "$dir"; fi
-done
-for sys in $systems; do
-    if [[ ! -e $roms/$sys && ! -L $roms/$sys ]]; then install -d -m 2775 -o 99 -g 100 "$roms/$sys"; fi
-done
 warn_plus(){
     if docker container inspect PortallGames-Plus >/dev/null 2>&1 &&
        [[ $(docker container inspect -f '{{.State.Running}}' PortallGames-Plus) == true ]]; then

@@ -12,7 +12,9 @@ class Edition(unittest.TestCase):
             self.assertNotIn(key, SYSTEMS)
         for key, core in edition.REPLACED.items():
             self.assertEqual(SYSTEMS[key][1], core)
-        self.assertEqual(len(SYSTEMS), 24)
+        self.assertEqual(len(SYSTEMS), 29)
+        for key, row in edition.ADDED.items():
+            self.assertEqual(SYSTEMS[key], row)
 
     def test_licences(self):
         cores = {core for _, core, _ in SYSTEMS.values()} | {'play'}
