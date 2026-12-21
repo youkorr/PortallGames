@@ -9,7 +9,7 @@ from pathlib import Path
 import random
 import time
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 import deck
 import language
@@ -40,10 +40,10 @@ TINTS = dict(
 ORDER = ('nes snes n64 gamecube wii wiiu gb gbc gba nds 3ds sg1000 mastersystem megadrive megacd saturn '
          'dreamcast gamegear psx ps2 ps3 psp atari2600 atari7800 lynx atarist amiga neogeo mame').split()
 
-TOP, LEFT = 306, 44          # centre line of the focused shelf, left edge of the focused tile
-BIG, FOCUSED, SMALL = 150, 172, 104
-PITCH = 180                  # centre to centre between two shelves
-MASK = TOP - FOCUSED // 2 - 34   # shelves slide under the title area above this line
+LEFT = 44                    # left edge of the text and of the focused tile
+BIG, FOCUSED, SMALL = 106, 120, 88   # tile widths: the focused shelf, its focused game, other shelves
+RATIO = 1.4                  # tiles have the shape of a game box, taller than wide
+PITCH = 186                  # centre to centre between two shelves
 QUICK, CALM = 74, 91         # JPEG quality while moving, then for the settled frame
 
 
@@ -145,19 +145,40 @@ def rounded(size, radius):
     return mask
 
 
-@lru_cache(maxsize=4)
-def veil(size):
-    # Darkens the left side for the title and the bottom for the shelves, over any artwork.
+@lru_cache(maxsize=8)
+def glow(tint, size, centre):
+    """Graphite with a soft light of the console's colour around the cover. Never the cover itself."""
     w, h = size
-    left = Image.linear_gradient('L').rotate(-90).resize((w, h)).point(lambda n: int(n * .7))
-    low = Image.linear_gradient('L').resize((w, h)).point(lambda n: int(max(0, n - 70) * 1.3))
-    return ImageChops.lighter(left, low).point(lambda n: min(232, n + 64))
+    # Distance to the cover's centre, worked out on a small grid then smoothed up: no edge anywhere.
+    sw, sh = max(2, w // 16), max(2, h // 16)
+    rx, ry = w * .62 / 16, h * .95 / 16
+    cx, cy = centre[0] / 16, centre[1] / 16
+    small = Image.new('L', (sw, sh))
+    small.putdata([min(255, int(255 * (((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2) ** .5))
+                   for y in range(sh) for x in range(sw)])
+    mask = small.resize(size, Image.Resampling.BICUBIC)
+    return Image.composite(Image.new('RGB', size, INK), Image.new('RGB', size, mix(tint, INK, .55)), mask)
+
+
+@lru_cache(maxsize=8)
+def shadow(size, radius):
+    """A soft dark shadow under a card, as an alpha mask with a margin of 3 x radius."""
+    m = 3 * radius
+    mask = Image.new('L', (size[0] + 2 * m, size[1] + 2 * m))
+    ImageDraw.Draw(mask).rounded_rectangle((m, m + radius // 2, m + size[0], m + size[1] + radius // 2), radius, 170)
+    return mask.filter(ImageFilter.GaussianBlur(radius))
 
 
 @lru_cache(maxsize=4)
 def fade(width, height):
     # Soft edge where the shelves slide under the title area.
     return Image.linear_gradient('L').rotate(180).resize((width, height))
+
+
+@lru_cache(maxsize=4)
+def side(width, height):
+    # Soft edge where the shelves slide under the cover column.
+    return Image.linear_gradient('L').rotate(90).resize((width, height))
 
 
 class Deck(Base):
@@ -181,6 +202,21 @@ class Deck(Base):
         self.tiles = {}
         self.favs = set()
         self.badge = self.logo.resize((34, 34), Image.Resampling.LANCZOS)
+        self.layout()
+
+    def layout(self):
+        """Where the big cover goes: a right-hand column on a wide screen, above the shelves on a tall one."""
+        w, h = self.canvas
+        tall = w / h < 1.28
+        if tall:
+            self.col = w
+            self.hero = (LEFT, 196, w - LEFT, 196 + min(440, h // 3))
+            self.top = self.hero[3] + 60 + int(FOCUSED * RATIO) // 2
+        else:
+            self.col = int(w * .62)
+            self.hero = (self.col + 20, 74, w - 36, h - 62)
+            self.top = 300
+        self.mask = self.top - int(FOCUSED * RATIO) // 2 - 34   # shelves slide under the title above this line
 
     # Shelves ---------------------------------------------------------------
     def shelves(self, lib):
@@ -243,7 +279,7 @@ class Deck(Base):
             self.h.go(c, now, .18 * span)
 
     def visible(self):
-        return max(2, (self.canvas[0] - LEFT) // (BIG + 18) - 1)
+        return max(2, (self.col - LEFT) // (BIG + 18) - 1)
 
     def navigate(self, lib, event):
         """Handle moves and the top bar. True when done, otherwise the event to run."""
@@ -321,51 +357,70 @@ class Deck(Base):
         return self.settle or self.v.busy(now) or self.h.busy(now) or now < self.bg_start + .26
 
     # Pictures --------------------------------------------------------------
-    def tile(self, game, tint, size):
+    def tile(self, game, tint, size, dim=0.0):
         # Covers are read only when a tile is first painted at this size, never on every frame.
-        key = (game.uid, self.covers.generation, size)
+        # size is (width, height); dim darkens the tiles of the shelves out of focus.
+        key = (game.uid, self.covers.generation, size, dim)
         pic = self.tiles.get(key)
         if pic is None:
             if len(self.tiles) > 240:
                 self.tiles.clear()
-            pic = self.tiles[key] = self.paint(game, tint, size, self.art(game))
+            pic = self.paint(game, tint, size, self.art(game))
+            if dim:
+                pic = Image.blend(pic, Image.new('RGB', size, INK), dim)
+            self.tiles[key] = pic
         return pic
 
     def paint(self, game, tint, size, art):
+        w, h = size
         if art is None:
-            pic = Image.new('RGB', (size, size), mix(tint, CARD, .78))
+            # No cover: a card in the console's colour, its name and the title, always readable.
+            pic = Image.new('RGB', size, mix(tint, CARD, .55))
             d = ImageDraw.Draw(pic)
-            d.rectangle((0, 0, size, max(4, size // 28)), tint)
-            pad = max(9, size // 13)
-            spaced(d, (pad, pad + size // 9), game.system, max(10, size // 13), tint, 1)
-            pt = max(13, size // 8)
-            y = pad + size // 9 + pt + 8
-            for line in deck.lines(game.title, pt, size - 2 * pad, 3 if size > 120 else 2):
+            d.rectangle((0, 0, w, max(5, w // 22)), tint)
+            pad = max(10, w // 10)
+            label = max(10, w // 11)
+            spaced(d, (pad, pad + label + w // 14), game.system, label, mix(tint, TEXT, .7), 1)
+            pt = max(14, w // 7)
+            y = pad + label + w // 14 + pt + 10
+            for line in deck.lines(game.title, pt, w - 2 * pad, 5 if h > 260 else 4 if h > 140 else 3):
                 write(d, (pad, y), line, pt, TEXT, 'Bold')
-                y += pt + 4
-            ext = game.path.suffix[1:].upper() if game.uid != '@demo' else 'NES'
-            write(d, (pad, size - pad), ext, max(10, size // 14), SOFT, 'Medium')
+                y += int(pt * 1.18)
             return pic
-        back = ImageOps.fit(art, (24, 24), Image.Resampling.BILINEAR).resize((size, size), Image.Resampling.BICUBIC)
-        back = Image.blend(back, Image.new('RGB', back.size, INK), .35)
-        front = ImageOps.contain(art, (size, size), Image.Resampling.LANCZOS)
-        back.paste(front, ((size - front.width) // 2, (size - front.height) // 2))
-        return back
+        if abs(art.width / art.height - w / h) < .18 * w / h:
+            # Close to the tile's shape (most boxes): fill it, cropping a sliver.
+            return ImageOps.fit(art, size, Image.Resampling.LANCZOS)
+        # A wide or square cover: whole, on a plain card of the console's colour. Never blurred.
+        pic = Image.new('RGB', size, mix(tint, CARD, .8))
+        front = ImageOps.contain(art, size, Image.Resampling.LANCZOS)
+        pic.paste(front, ((w - front.width) // 2, (h - front.height) // 2))
+        return pic
+
+    def cover(self, game, tint, box):
+        """The focused game's cover, sharp, as large as the box allows, with its own shadow."""
+        art = self.art(game)
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        if art is None:
+            pw = min(bw, int(bh / RATIO))
+            pic = self.paint(game, tint, (pw, int(pw * RATIO)), None)
+        else:
+            pic = ImageOps.contain(art, (bw, bh), Image.Resampling.LANCZOS)
+        x = box[0] + (bw - pic.width) // 2
+        y = box[1] + (bh - pic.height) // 2
+        return pic, (x, y)
 
     def background(self, game, tint):
-        key = (game.uid, self.covers.generation, self.canvas)
+        key = (game.uid, self.covers.generation, self.canvas, tint)
         if key == self.bg_key:
             return
-        art = self.art(game)
-        w, h = self.canvas
-        if art is None:
-            across = Image.linear_gradient('L').rotate(-90).resize((w, h))
-            down = Image.linear_gradient('L').resize((w, h))
-            pic = Image.composite(Image.new('RGB', (w, h), INK), Image.new('RGB', (w, h), mix(tint, INK, .62)),
-                                  ImageChops.add(across, down, 2.0).point(lambda n: min(255, 40 + n)))
-        else:
-            pic = ImageOps.fit(art, (32, 19), Image.Resampling.BILINEAR).resize((w, h), Image.Resampling.BICUBIC)
-            pic = Image.composite(Image.new('RGB', (w, h), INK), pic, veil((w, h)))
+        pic, (x, y) = self.cover(game, tint, self.hero)
+        centre = (x + pic.width // 2, y + pic.height // 2)
+        bg = glow(tint, self.canvas, centre).copy()
+        radius = 16
+        m = 3 * radius
+        bg.paste('#000000', (x - m, y - m), shadow(pic.size, radius))
+        bg.paste(pic, (x, y), rounded(pic.size, 12))
+        pic = bg
         first = self.bg_new is None
         self.bg_old = pic if first else self.bg_new
         self.bg_new = pic
@@ -394,29 +449,34 @@ class Deck(Base):
         d.rounded_rectangle((x, y - 11, x + 8, y - 3), 2, TINTS.get(game.platform, tint))
         spaced(d, (x + 16, y), game.system if key in ('recent', 'favs', 'demo') else title, 13, SOFT, 1.8)
         if lib.all == [game]:
-            write(d, (x, y + 44), t('welcome'), 38, TEXT, 'Bold', limit=w - 2 * LEFT)
-            for n, line in enumerate(deck.lines(t('frompc'), 17, min(620, w - 2 * LEFT), 2)):
+            write(d, (x, y + 44), t('welcome'), 38, TEXT, 'Bold', limit=self.col - LEFT - 24)
+            for n, line in enumerate(deck.lines(t('frompc'), 17, min(620, self.col - LEFT - 24), 2)):
                 write(d, (x, y + 76 + n * 24), line, 17, SOFT, 'Regular')
             return
+        room = self.col - LEFT - 24
         pt = 38
-        while pt > 26 and face(game.title, pt).getlength(game.title) > w - 2 * LEFT:
+        while pt > 26 and face(game.title, pt).getlength(game.title) > room:
             pt -= 2
-        write(d, (x, y + 44), game.title, pt, TEXT, 'Bold', limit=w - 2 * LEFT)
-        meta = [game.path.suffix[1:].upper() if game.uid != '@demo' else t('catch')]
+        write(d, (x, y + 44), game.title, pt, TEXT, 'Bold', limit=room)
+        meta = [t('catch')] if game.uid == '@demo' else []
         if game.uid in lib.favorites:
             meta.insert(0, '★ ' + t('favs'))
-        meta.append(f'{c + 1} / {len(games)}')
-        write(d, (x, y + 73), '   ·   '.join(meta), 16, SOFT, 'Regular', limit=w - 2 * LEFT)
+        if len(games) > 1:
+            meta.append(f'{c + 1} / {len(games)}')
+        if meta:
+            write(d, (x, y + 73), '   ·   '.join(meta), 16, SOFT, 'Regular', limit=room)
 
     def shelf(self, im, d, row, r, s, hx, w, h, mask_y, focus_c):
         key, title, tint, games = row
         near = max(0.0, 1 - abs(r - s))
-        size = SMALL + (BIG - SMALL) * near
-        centre = TOP + (r - s) * PITCH
-        if centre - size / 2 > h - 50 or centre + size / 2 < mask_y - 40:
+        size = SMALL + (BIG - SMALL) * near                 # width; height is RATIO times more
+        tall = size * RATIO
+        focused = FOCUSED * RATIO
+        centre = self.top + (r - s) * PITCH
+        if centre - tall / 2 > h - 50 or centre + tall / 2 < mask_y + 12:
             return
         step = size + 14 + 4 * near
-        head = int(centre - (size + (FOCUSED - size) * near) / 2 - 16)
+        head = int(centre - (tall + (focused - tall) * near) / 2 - 16)
         cols = hx if key == self.row_key else self.column(row)
         for c, g in enumerate(games):
             off = c - cols
@@ -424,31 +484,28 @@ class Deck(Base):
                 continue
             grow = near * max(0.0, 1 - abs(off))
             side = (FOCUSED - size) / 2 * near * (1 if off > 0 else -1) * min(1.0, abs(off))
-            px = int(round(size + (FOCUSED - size) * grow)) // 2 * 2
+            pw = int(round(size + (FOCUSED - size) * grow)) // 2 * 2
+            ph = int(round(pw * RATIO)) // 2 * 2
             cx = LEFT + FOCUSED * near / 2 + size * (1 - near) / 2 + off * step + side
-            left, top = int(cx - px / 2), int(centre - px / 2)
-            if left > w:
+            left, top = int(cx - pw / 2), int(centre - ph / 2)
+            if left > self.col:
                 break
-            if left + px < 0:
+            if left + pw < 0:
                 continue
-            pic = self.tile(g, TINTS.get(g.platform, tint), px)
-            im.paste(pic, (left, top), rounded((px, px), max(8, px // 14)))
+            pic = self.tile(g, TINTS.get(g.platform, tint), (pw, ph), round(.4 * (1 - near), 1))
+            im.paste(pic, (left, top), rounded((pw, ph), max(8, pw // 12)))
             if g.uid in self.favs and key != 'favs':
-                d.ellipse((left + px - 22, top + 8, left + px - 8, top + 22), STAR)
-            if top + px / 2 > mask_y and left >= -px // 3 and left + px <= w + px // 3:
-                box = (max(0, left), max(int(mask_y), top), min(w, left + px), min(h - 50, top + px))
+                d.ellipse((left + pw - 22, top + 8, left + pw - 8, top + 22), STAR)
+            if top + ph / 2 > mask_y and left >= -pw // 3 and left + pw <= self.col + pw // 3:
+                box = (max(0, left), max(int(mask_y), top), min(self.col, left + pw), min(h - 50, top + ph))
                 if box[2] - box[0] > 20 and box[3] - box[1] > 20:
                     self.targets[f'tile:{r}:{c}'] = box
             if self.zone == 'shelves' and key == self.row_key and c == focus_c and grow > .5:
-                d.rounded_rectangle((left - 5, top - 5, left + px + 4, top + px + 4), max(12, px // 12), None, FOCUS, 3)
-        dim = int(150 * (1 - near))
-        if dim:
-            band = (0, max(0, head - 16), w, min(h, int(centre + size / 2) + 4))
-            im.paste(INK, band, Image.new('L', (band[2] - band[0], band[3] - band[1]), dim))
+                d.rounded_rectangle((left - 5, top - 5, left + pw + 4, top + ph + 4), max(12, pw // 10), None, FOCUS, 3)
         if head > mask_y - 4:
             colour = TEXT if near > .5 else SOFT
             end = LEFT + spaced(d, (LEFT, head), title, 13, colour, 1.8)
-            write(d, (end + 10, head), str(len(games)), 13, tint if near > .5 else '#6d6c68', 'Medium')
+            write(d, (end + 10, head), str(len(games)), 13, tint if near > .5 else '#8a8984', 'Medium')
 
     def footer(self, d, w, h, state):
         d.line((LEFT, h - 46, w - LEFT, h - 46), LINE)
@@ -468,13 +525,13 @@ class Deck(Base):
     def launching(self, im, d, game, w, h):
         self.targets.clear()
         tint = TINTS.get(game.platform, '#8a8f98')
-        self.background(game, tint)
-        im.paste(self.bg_new)
-        im.paste(INK, (0, 0, w, h), Image.new('L', (w, h), 120))
-        px = 220
-        im.paste(self.tile(game, tint, px), ((w - px) // 2, h // 2 - 170), rounded((px, px), 16))
-        write(d, (w // 2, h // 2 + 100), game.title, 30, TEXT, 'Bold', 'ms', w - 80)
-        write(d, (w // 2, h // 2 + 138), t('starting') + '…', 17, SOFT, 'Regular', 'ms')
+        pic, _ = self.cover(game, tint, (0, 0, 230, 280))
+        x, y = (w - pic.width) // 2, h // 2 - 40 - pic.height // 2 - 20
+        im.paste(glow(tint, self.canvas, (w // 2, y + pic.height // 2)))
+        im.paste('#000000', (x - 48, y - 48), shadow(pic.size, 16))
+        im.paste(pic, (x, y), rounded(pic.size, 12))
+        write(d, (w // 2, y + pic.height + 52), game.title, 30, TEXT, 'Bold', 'ms', w - 80)
+        write(d, (w // 2, y + pic.height + 86), t('starting') + '…', 17, SOFT, 'Regular', 'ms')
 
     def panel(self, d, lib, state):
         if state.page != 'settings':
@@ -504,6 +561,8 @@ class Deck(Base):
 
     def home(self, lib, state):
         self.units = self.canvas
+        if not hasattr(self, 'col'):
+            self.layout()
         self.targets.clear()
         self.still = bool(lib.cfg.get('still'))
         w, h = self.canvas
@@ -542,17 +601,24 @@ class Deck(Base):
             k = 1.0 if self.still else ease((now - self.bg_start) / .26)
             im.paste(self.bg_new if k >= 1 else Image.blend(self.bg_old, self.bg_new, k))
             s, hx = self.v.value(now), self.h.value(now)
-            mask_y = MASK
+            mask_y = self.mask
             for n, row in enumerate(rows):
                 if abs(n - s) < 3.2:
                     self.shelf(im, d, row, n, s, hx, w, h, mask_y, c)
             top = int(mask_y) - 2
-            strip = (self.bg_new if k >= 1 else Image.blend(self.bg_old, self.bg_new, k)).crop((0, 0, w, top + 10))
-            im.paste(strip.crop((0, 0, w, top)), (0, 0))
-            im.paste(strip.crop((0, top, w, top + 10)), (0, top), fade(w, 10))
+            bg = self.bg_new if k >= 1 else Image.blend(self.bg_old, self.bg_new, k)
+            im.paste(bg.crop((0, 0, w, top)), (0, 0))
+            im.paste(bg.crop((0, top, w, top + 10)), (0, top), fade(w, 10))
+            if self.col < w:
+                # The shelves slide under the cover column, which stays whole.
+                edge = 32
+                im.paste(bg.crop((self.col + edge, top, w, h)), (self.col + edge, top))
+                im.paste(bg.crop((self.col, top, self.col + edge, h)), (self.col, top), side(edge, h - top))
             for key in [k for k in self.targets if k.startswith('tile:')]:
                 if self.targets[key][1] < top + 10:
                     del self.targets[key]
+            # Touching the big cover plays the game, as touching its focused tile does.
+            self.targets['play'] = self.hero
             self.topbar(im, d, w)
             self.info(d, lib, rows[r], c, w)
             self.footer(d, w, h, state)
