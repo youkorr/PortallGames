@@ -1,6 +1,7 @@
 """PG2 frames in flight (one, or two when the app accepts the window), bounded JPEG feedback, optional client telemetry."""
 from collections import deque
 import math
+import os
 import select
 import statistics
 import struct
@@ -20,6 +21,23 @@ WINDOW=b'\0\0\xff\xe4PG5\x02'+bytes(8)
 # (0 or 2): pictures of the panel's own size are then sent turned that way and in
 # JPEG 4:2:2, whose 8-row blocks end exactly at 600 rows. Older apps ignore it.
 PANEL=b'\0\0\xff\xe4PG6\x03'+bytes(8)
+# The most a picture may weigh before the quality drops for the next ones. Measured on the
+# Waveshare 7B (816x480, Q78): heavy scenes' pictures of 62-71 Kio ran at 38-40/s, the P4's
+# PPA copy slowed from 15 to 23 ms by the PSRAM traffic, while pictures of 45 Kio or less ran
+# at 45-56/s. PORTALL_BUDGET_KIO sets it for every size; 0 turns it off.
+BUDGET_KIO={(816,480):45,(1024,600):65}
+BUDGET_PER_PIXEL=.115
+Q_FLOOR=40
+
+
+def budget(size):
+    """Bytes a picture of this size may take, 0 for no limit."""
+    forced=os.environ.get('PORTALL_BUDGET_KIO','').strip()
+    if forced.isdigit():
+        return int(forced)*1024
+    w,h=size
+    kio=BUDGET_KIO.get((w,h)) or BUDGET_KIO.get((h,w))
+    return kio*1024 if kio else int(w*h*BUDGET_PER_PIXEL)
 
 
 def panel_picture(im,size,turn):
@@ -55,8 +73,11 @@ def render_size(panel,small):
 
 
 class Pace:
+    """JPEG quality: top follows the round trip (median of 24), q stays under top and under the budget."""
     def __init__(self):
-        self.q=68
+        self.top=self.q=68
+        self.limit=0
+        self.light=0
         self.samples=[]
         self.rows=[]
         self.start=None
@@ -66,10 +87,28 @@ class Pace:
         if len(self.samples)==24:
             typical=statistics.median(self.samples)
             if typical>.034:
-                self.q=max(52,self.q-4)
+                self.top=max(52,self.top-4)
+                self.q=min(self.q,self.top)
             elif typical<.028:
-                self.q=min(78,self.q+2)
+                self.top=min(78,self.top+2)
+                self.q=min(self.top,self.q+2)
             self.samples.clear()
+
+    def fit(self,length,limit):
+        """After each picture: too heavy drops the next ones' quality at once, light ones raise it slowly."""
+        self.limit=limit
+        if not limit:
+            return
+        if length>limit*1.08:
+            self.q=max(Q_FLOOR,self.q-(4 if length>limit*1.3 else 2))
+            self.light=0
+        elif length<limit*.85 and self.q<self.top:
+            self.light+=1
+            if self.light>=4:
+                self.q+=1
+                self.light=0
+        else:
+            self.light=0
 
     def record(self,stamp,begin,captured,encoded,length,details):
         self.adapt(stamp-begin)
@@ -84,7 +123,8 @@ class Pace:
         def ms(vals):
             return statistics.mean(vals)*1000
         p95=sorted(cycle)[math.ceil(.95*len(cycle))-1]*1000
-        print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio '
+        cap=f' (plafond {self.limit//1024} Kio)' if self.limit else ''
+        print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio{cap} '
               f'capture_ms={ms(capture):.1f} jpeg_ms={ms(jpeg):.1f} trajet_ms={ms(trip):.1f} '
               f'cycle_P95_ms={p95:.1f}',flush=True)
         if all(extra):
@@ -125,6 +165,8 @@ def pump(sock,session):
             if live:
                 packet=packet[:3]+b'\xd1'+packet[4:]
             encoded=CLOCK()
+            if live:
+                pace.fit(len(packet)-16,budget(im.size))
             sock.sendall(packet)
             # Start the game once only, after the first picture that shows it starting.
             launch=session.pending is not None and not any(f[6] for f in flight)

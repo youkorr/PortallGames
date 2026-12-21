@@ -136,6 +136,30 @@ class Salon(unittest.TestCase):
             p.adapt(.019)
         self.assertEqual(p.q,78)
 
+    def test_budget_caps_heavy_pictures(self):
+        from transport import budget
+        p=Pace()
+        for _ in range(24*6):
+            p.adapt(.019)
+        self.assertEqual(p.q,78)
+        limit=budget((816,480))
+        self.assertEqual(limit,45*1024)
+        self.assertEqual(budget((1024,600)),65*1024)
+        p.fit(70*1024,limit)
+        self.assertEqual(p.q,74)
+        p.fit(50*1024,limit)
+        self.assertEqual(p.q,72)
+        p.fit(44*1024,limit)
+        self.assertEqual(p.q,72)
+        for _ in range(8):
+            p.fit(20*1024,limit)
+        self.assertEqual(p.q,74)
+        for _ in range(100):
+            p.fit(200*1024,limit)
+        self.assertEqual(p.q,40)
+        p.fit(200*1024,0)
+        self.assertEqual(p.q,40)
+
 
 if __name__=='__main__':
     unittest.main()
