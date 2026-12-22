@@ -8,6 +8,8 @@ Unraid, Proxmox (VM ou conteneur LXC), Debian, Ubuntu ou un autre Linux.
 fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md) et le
 [tableau des licences](LICENCES.md) avant d’installer.
 
+**English:** step-by-step guide in [INSTALL.md](INSTALL.md).
+
 ## Différences avec PortallGames
 
 - Pas de PS Vita, de Xbox ni de Xbox 360.
@@ -19,15 +21,14 @@ fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md)
   de remplacement (compatibilité moindre). Avec votre BIOS, Beetle Saturn reste utilisé. La variable Docker
   `PG_SATURN=beetle` ou `PG_SATURN=yabause` force l’un des deux.
 - L’image est toujours construite à partir de Debian, sans reprendre une ancienne image PortallGames.
-- Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.0`, `PortallRetro`,
+- Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.1`, `PortallRetro`,
   `/mnt/user/appdata/portallretro` et partage `PortallRetro` sur Unraid, `/opt/portallretro` ailleurs.
 - L’image est construite sur la machine de chaque joueur : les émulateurs viennent directement de Libretro et
   PortallRetro n’en redistribue aucun binaire.
 
 ## Installation sur Unraid
 
-Prérequis : Unraid x86-64 avec Docker, accès Internet pendant la construction, quelques Go libres dans Docker et
-`appdata`. Un GPU Intel est conseillé mais facultatif.
+Prérequis : Unraid x86-64 avec Docker, accès Internet pendant la construction, 8 Go libres dans Docker. Un GPU Intel est conseillé mais facultatif.
 
 1. Installer l’application **PortallRetro** depuis le Store du P4 Launcher, l’ouvrir et noter les huit caractères
    affichés.
@@ -42,11 +43,12 @@ Prérequis : Unraid x86-64 avec Docker, accès Internet pendant la construction,
    Le script télécharge les émulateurs depuis Libretro et Debian, construit l’image, la teste avec des programmes originaux, puis crée le
    modèle. Si un émulateur n’est pas publié, il s’arrête sans rien créer.
 4. **Docker → Ajouter un conteneur → PortallRetro**, saisir les huit caractères affichés par l’app dans le champ
-   **ID écran**, puis **Appliquer**. Pour changer d’écran plus tard : **Modifier**, nouvel ID, **Appliquer**.
+   **ID écran / Screen ID**, puis **Appliquer**. Pour changer d’écran plus tard : **Modifier**, nouvel ID, **Appliquer**.
 5. Copier ses propres jeux dans `PortallRetro/roms/<console>`, par exemple `roms/snes`. Les BIOS personnels vont
    dans `roms/bios/<console>` (voir [LICENCES.md](LICENCES.md) pour savoir lesquels sont nécessaires).
 
-Mise à jour : `bash PortallRetro.sh preparer`, puis **Modifier → Appliquer** dans Unraid. Diagnostic en lecture
+Mise à jour : `bash PortallRetro.sh preparer`, puis dans Unraid **Modifier → Référentiel** : `portallretro:1.1` →
+**Appliquer**. L’ancienne image reste disponible : le script affiche son nom pour revenir en arrière. Diagnostic en lecture
 seule : `bash PortallRetro.sh diagnostic`. Essai isolé d’un jeu par console : `bash PortallRetro.sh jeux snes`.
 
 PortallRetro et PortallGames utilisent les mêmes ports réseau : ne démarrer qu’un des deux à la fois. Le script ne
@@ -108,8 +110,7 @@ Docker Desktop sous Windows ou macOS n’est pas pris en charge, car le serveur 
    sudo chmod -R a+rX /opt/portallretro/roms
    ```
 
-Mise à jour : `sudo bash PortallRetro.sh preparer`, puis
-`cd /opt/portallretro && sudo docker compose up -d --force-recreate`. Diagnostic et essai d’un jeu : comme sur
+Mise à jour : `sudo bash PortallRetro.sh preparer`, puis la commande qu’il affiche. Diagnostic et essai d’un jeu : comme sur
 Unraid. Désinstallation : `cd /opt/portallretro && sudo docker compose down`. Les jeux et sauvegardes restent dans
 le dossier.
 
@@ -117,8 +118,11 @@ Réseau local de confiance uniquement : ne jamais rediriger les ports de Portall
 
 ## Sur le P4
 
+Tailles d’écran prises en charge : 1024×600, 800×480, 1280×720 et 480×320. Joué sur une Waveshare 7B ; les autres
+tailles sont testées avec l’application et le serveur sur un PC, pas encore sur les cartes.
+
 Installe l’app **PortallRetro** depuis le Store du P4 Launcher (rubrique Community → Games), une fois la PR
-acceptée par Gil. En attendant, décompresse `downloads/PortallRetro-100-SD.zip` à la racine de la carte SD
+acceptée par Gil. En attendant, décompresse `downloads/PortallRetro-110-SD.zip` à la racine de la carte SD
 (dossier `apps/PortallRetro`). Le dossier du Store est dans [`store/portallretro`](store/portallretro).
 La procédure de PR est dans [`store/PR-GIL.md`](store/PR-GIL.md).
 
@@ -146,9 +150,9 @@ are included**: use your own, legally obtained files ([legal notice](MENTIONS-LE
 [licences](LICENCES.md)). No PS Vita, Xbox or Xbox 360, and no non-commercial emulators. Without your own
 Saturn BIOS, Saturn games run on Yabause and its replacement BIOS (`PG_SATURN=beetle` or `yabause` forces a core).
 
-Install the PortallRetro app from the P4 Launcher Store (or unzip `PortallRetro-100-SD.zip` to the SD card) and note its eight-character ID. On Unraid, create a private
+Install the PortallRetro app from the P4 Launcher Store (or unzip `PortallRetro-110-SD.zip` to the SD card) and note its eight-character ID. On Unraid, create a private
 `PortallRetro` share, then run `bash PortallRetro.sh installer` as root and choose **Docker → Add Container → PortallRetro**, then type the ID in the
-**ID écran** field and apply. Copy your games to `PortallRetro/roms/<system>`. Run only one of
+**ID écran / Screen ID** field and apply. Copy your games to `PortallRetro/roms/<system>`. Run only one of
 PortallRetro and PortallGames at a time: they use the same ports.
 
 On Proxmox, Debian, Ubuntu or another Linux with Docker Engine and compose: download `PortallRetro.sh` and
