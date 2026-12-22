@@ -1,6 +1,6 @@
 """Build downloads/PortallRetro.sh, the public edition installer, from the shared sources.
 
-python3 -B console/portallretro/package.py            write the installer and the update
+python3 -B console/portallretro/package.py            write the installer and its SHA-256
 python3 -B console/portallretro/package.py --stage D  write the build context to D, for local tests
 """
 import base64
@@ -19,12 +19,6 @@ community = repo/'console/community'
 salon = repo/'console/salon'
 sys.path.insert(0, str(here))
 import edition  # noqa: E402
-
-# What downloads/PortallRetro-nettete.sh lays over a local 1.0 (nettete.sh).
-UPDATE = ('retro.py salon.py deck.py menu.py transport.py strings.txt test_salon.py test_stream.py test_menu.py '
-          'test_window.py').split()
-# What downloads/PortallRetro-essai-3images.sh lays over a local nettete (essai3.sh).
-TRIAL = ['transport.py', 'test_window.py']
 
 
 def context():
@@ -176,12 +170,8 @@ def main(args):
     template = (here/'installer.sh').read_text()
     template = edition.replace_once(template, '@ARCHIVE@', payload)
     (repo/'downloads/PortallRetro.sh').write_text(template)
-    for source, target, laid in ('nettete.sh', 'nettete', UPDATE), ('essai3.sh', 'essai-3images', TRIAL):
-        payload = base64.encodebytes(archive({n: files[n] for n in laid})).decode().strip()
-        same = '\n'.join(f'{hashlib.sha256(data).hexdigest()}  {n}' for n, data in sorted(files.items())
-                         if n.endswith('.py') and n not in laid and n != 'install.py')
-        template = edition.replace_once((here/source).read_text(), '@ARCHIVE@', payload)
-        (repo/f'downloads/PortallRetro-{target}.sh').write_text(edition.replace_once(template, '@SOMMES@', same))
+    digest = hashlib.sha256(template.encode()).hexdigest()
+    (repo/'downloads/PortallRetro.sh.sha256').write_text(f'{digest}  PortallRetro.sh\n')
 
 
 if __name__ == '__main__':

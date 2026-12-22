@@ -1,0 +1,68 @@
+"""The app (client/pc/host.cpp) against the real server code, with a moving picture in place of RetroArch.
+
+python3 -B run.py STAGE HOST WIDTH HEIGHT RESERVED PREFIX
+STAGE is written by console/portallretro/package.py --stage. Smooth, back to the waiting screen, Native, HOME."""
+import sys, time, socket, subprocess, threading, tempfile, io, contextlib
+from pathlib import Path
+stage, binary, w, h, caps, name = sys.argv[1], sys.argv[2], *map(int, sys.argv[3:6]), sys.argv[6]
+sys.path.insert(0, stage)
+from PIL import Image, ImageDraw
+import app, salon, transport
+from covers import Covers
+from shelf import Shelf
+class Audio:
+    n = 0
+    def pop(self):
+        now = time.monotonic()
+        if now < self.n: return None
+        self.n = now + .02
+        return transport.struct.pack('<HBBHHHHI', 0, 16, 0, 0, 0, 2, 48000, 3840 << 10) + bytes(3840)
+class Proc:
+    pid = 1
+    def poll(self): return None
+class Fake:
+    """A moving picture in place of RetroArch, with sound."""
+    def __init__(self, data, size): self.size, self.paused, self.audio, self.process, self.k = size, False, Audio(), Proc(), 0; self.sound_enabled = False; self.noise = Image.effect_noise(size, 60).convert('RGB')
+    def start(self, game): self.started = time.monotonic()
+    def stop(self): pass
+    close = stop
+    def pause(self, on): self.paused = on
+    def keys(self, *a): pass
+    def frame(self):
+        self.k += 1; im = self.noise.copy(); d = ImageDraw.Draw(im); W, H = self.size
+        d.rectangle((0, 0, 40, 40), 'red'); d.rectangle((W-41, H-41, W-1, H-1), 'lime'); d.rectangle((self.k*7 % W, H//2, self.k*7 % W+60, H//2+40), 'yellow'); return im
+salon.SoundRetro = Fake
+salon.select_core = lambda game, *a: (game, '')
+app.Session.launch = lambda self: (self.retro.start(self.pending), setattr(self, 'game', self.pending), setattr(self, 'pending', None), setattr(self, 'shortcuts', time.monotonic()+4), setattr(self, 'tracked', False), setattr(self, 'show_pad', False))
+proc = subprocess.Popen([binary, str(w), str(h), str(caps), name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def ask(c): proc.stdin.write(c+'\n'); proc.stdin.flush(); return proc.stdout.readline().strip()
+problems, fps, out = [], [], io.StringIO()
+def expect(ok, what):
+    if not ok: problems.append(what)
+time.sleep(1.2); ask('waiting'); port = int(ask('port'))
+tmp = tempfile.TemporaryDirectory(); data = Path(tmp.name); app.DATA = data
+def session(small, last):
+    books = Shelf(data/'empty', data); books.cfg.update(small=small, audio=True)
+    sock = socket.create_connection(('127.0.0.1', port), 3); end = []
+    def run():
+        try: salon.serve(sock, books, Covers(data))
+        except Exception as e: end.append(repr(e))
+    t = threading.Thread(target=run, daemon=True)
+    with contextlib.redirect_stdout(out):
+        t.start(); time.sleep(1.5); tag = 'smooth' if small else 'native'
+        ask('menu-'+tag); ask('a'); time.sleep(2.5); a = ask('count').split(); t0 = time.monotonic(); time.sleep(3); b = ask('count').split()
+        fps.append((int(b[0])-int(a[0]))/(time.monotonic()-t0)); ask('game-'+tag)
+        want = transport.render_size((w, h), small)
+        expect(b[2] == '%dx%d' % want, f'size {b[2]} instead of {want}'); expect(not end, end); expect(fps[-1] > 15, f'{fps[-1]:.0f} pictures/s')
+        if last: got = ask('home'); expect(got.startswith('home') and int(got.split()[1]) < 1500, got)
+        else: sock.shutdown(2)
+        t.join(8); expect(not t.is_alive(), 'server stuck')
+        sock.close()
+    if not last: time.sleep(1); ask('back')
+session(True, False); session(False, True)
+proc.stdin.close(); proc.wait(15); expect(proc.returncode == 0, f'code {proc.returncode}')
+direct = 'images directes' in out.getvalue()
+if caps and w == 1024: expect(direct, 'panel pictures not taken')
+if not caps: expect(not direct, 'panel pictures on a stock launcher')
+print(('FAIL ' if problems else 'OK   ')+f'{w}x{h} {"panel" if caps else "stock"} smooth {fps[0]:.0f}/s native {fps[1]:.0f}/s', *problems, flush=True)
+sys.exit(bool(problems))

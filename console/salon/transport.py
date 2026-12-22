@@ -1,4 +1,4 @@
-"""PG2 frames in flight (one, or two when the app accepts the window), bounded JPEG feedback, optional client telemetry."""
+"""PG2 frames in flight (one, or three when the app accepts the window), bounded JPEG feedback, optional client telemetry."""
 from collections import deque
 import math
 import os
@@ -13,12 +13,12 @@ from players import OFFER
 CLOCK=time.monotonic
 DETAIL=struct.Struct('<H5I')
 SCALED={(1024,600):(816,480),(1280,720):(1024,576),(800,480):(640,384)}
-# Offer of a second picture in flight. Apps that know it answer 'W' and then
+# Offer of several pictures in flight. Apps that know it answer 'W' and then
 # answer every picture once, in order; older apps ignore this heartbeat.
 WINDOW=b'\0\0\xff\xe4PG5\x02'+bytes(8)
-# Pictures in flight once the app answered 'W'. It holds four packets and answers whatever
-# number is sent, so a third needs nothing new there. PORTALL_IMAGES=3 tries it.
-IN_FLIGHT=3 if os.environ.get('PORTALL_IMAGES','').strip()=='3' else 2
+# Pictures in flight once the app answered 'W': it holds four packets. Measured on the
+# Waveshare 7B at 1024x600, three show more pictures than two. PORTALL_IMAGES=2 goes back to two.
+IN_FLIGHT=2 if os.environ.get('PORTALL_IMAGES','').strip()=='2' else 3
 # Offer of panel pictures. An app whose launcher lets it decode straight into the
 # panel's framebuffers (no PPA copy) answers 'O' and the panel's quarter turns
 # (0 or 2): pictures of the panel's own size are then sent turned that way and in

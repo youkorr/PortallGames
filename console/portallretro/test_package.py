@@ -1,6 +1,5 @@
 """Repository checks for the PortallRetro installer. No network, no Docker."""
 import base64
-import hashlib
 import io
 from pathlib import Path
 import re
@@ -15,8 +14,6 @@ sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
 SCRIPT = repo/'downloads/PortallRetro.sh'
-UPDATE = repo/'downloads/PortallRetro-nettete.sh'
-TRIAL = repo/'downloads/PortallRetro-essai-3images.sh'
 
 
 def payload():
@@ -74,24 +71,14 @@ class Package(unittest.TestCase):
                      'aucun jeu, BIOS, clé ni licence de jeu inclus', 'docker compose up -d'):
             self.assertIn(text, script)
 
-    def test_update(self):
-        """The update makes a new tag only, checks the local image first, and leaves no file of another version."""
-        for script, base, tag in (UPDATE, '1.0', 'nettete'), (TRIAL, 'nettete', 'essai-3images'):
-            with self.subTest(tag):
-                text = script.read_text()
-                subprocess.run(['bash', '-n', str(script)], check=True)
-                self.assertEqual(re.findall(r'docker image tag .*', text), ['docker image tag "$built" "$image"'])
-                self.assertIn(f'base=portallretro:{base}\nimage=portallretro:{tag}\n', text)
-                self.assertNotRegex(text, r'docker (rm|rmi|stop|kill|volume|system)|--privileged|curl')
-                sums = dict(reversed(line.split('  ')) for line in text.split("<<'PG_SUMS'\n")[1].split('\nPG_SUMS\n')[0].splitlines())
-                blob = text.split("<<'PG_FILES' | tar xzf - -C \"$tmp/image\"\n")[1].split('\nPG_FILES\n')[0]
-                with tarfile.open(fileobj=io.BytesIO(base64.b64decode(blob))) as update, payload() as full:
-                    for name in update.getnames():
-                        self.assertEqual(update.extractfile(name).read(), full.extractfile(name).read(), name)
-                    for name, digest in sums.items():
-                        self.assertEqual(hashlib.sha256(full.extractfile(name).read()).hexdigest(), digest, name)
-                    python = {n for n in full.getnames() if n.endswith('.py')} - {'install.py'}
-                    self.assertEqual(python, set(sums) | {n for n in update.getnames() if n.endswith('.py')})
+    def test_one_tag(self):
+        """One image name everywhere, moved once, after the tests. Nothing on the host is ever removed."""
+        text = SCRIPT.read_text()
+        self.assertIn(f'\nimage={edition.IMAGE}\n', text)
+        self.assertEqual(re.findall(r'docker image tag .*', text), ['docker image tag "$built" "$image"'])
+        self.assertLess(text.index('Test incomplet.'), text.index('docker image tag "$built"'))
+        self.assertNotRegex(text, r'docker (rm|rmi|stop|kill|volume|system|image rm)|--privileged')
+        subprocess.run(['bash', '-n', str(SCRIPT)], check=True)
 
     def test_help(self):
         out = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, check=True).stdout
@@ -99,9 +86,10 @@ class Package(unittest.TestCase):
         self.assertIn('aucun jeu, BIOS', out)
 
     def test_reproducible(self):
-        before = [f.read_bytes() for f in (SCRIPT, UPDATE, TRIAL)]
+        files = SCRIPT, SCRIPT.with_name('PortallRetro.sh.sha256')
+        before = [f.read_bytes() for f in files]
         subprocess.run([sys.executable, '-B', str(here/'package.py')], check=True)
-        self.assertEqual(before, [f.read_bytes() for f in (SCRIPT, UPDATE, TRIAL)])
+        self.assertEqual(before, [f.read_bytes() for f in files])
 
 
 if __name__ == '__main__':

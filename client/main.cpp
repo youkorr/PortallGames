@@ -85,7 +85,7 @@ static const uint16_t PORT = 5010;
 static const int HEADER = 16;
 static const uint8_t TYPE_JPEG = 3, TYPE_PCM = 0x10, TYPE_END = 0xFF;
 static const size_t PAYLOAD_MAX = 1u << 20;   // a whole panel is under 300 KiB
-static const int64_t SILENCE_US = 30000000;   // the add-on beats every 3 s
+static const uint32_t SILENCE_US = 30000000;   // the add-on beats every 3 s
 static const int64_t EXIT_HOLD_US = 1500000;  // three fingers, as long as this
 static const int64_t PRESENT_US = 16000;      // without a window: one present a frame
 
@@ -382,10 +382,12 @@ static void stats_tick(int64_t now, unsigned queued) {
   if (now - stats_since < 1000000)
     return;
   double s = (now - stats_since) / 1e6;
+  const uint32_t bytes = __atomic_exchange_n(&stat.bytes, 0, __ATOMIC_RELAXED);
   snprintf(stats_line,sizeof stats_line,"%.1ffps %.0fK Q%u D%u",
-           stat.presents/s,stat.bytes/1024.0/s,queued,(unsigned)stat.dropped);
+           stat.presents/s,bytes/1024.0/s,queued,(unsigned)stat.dropped);
   papp_log(PG_NAME ": %s", stats_line);
-  memset(&stat, 0, sizeof stat);
+  stat.decode_us = stat.present_us = 0;
+  stat.decodes = stat.decoded_px = stat.presents = stat.dropped = 0;
   stats_since = now;
 }
 static void draw_stats() {
@@ -451,13 +453,14 @@ static struct {
   papp_sock_t *sock;
   papp_queue_t *q;  // NULL: no thread, sends go straight out
   papp_thread_t *thread;
-  volatile bool failed;
+  bool failed;  // atomic
 } outbox;
 static int sender_main(void *) {
   Outgoing m;
   while (papp_queue_recv(outbox.q, &m, PAPP_WAIT_FOREVER) && m.len)
-    if (!outbox.failed && !send_now(outbox.net, outbox.sock, m.data, m.len))
-      outbox.failed = true;
+    if (!__atomic_load_n(&outbox.failed, __ATOMIC_ACQUIRE) &&
+        !send_now(outbox.net, outbox.sock, m.data, m.len))
+      __atomic_store_n(&outbox.failed, true, __ATOMIC_RELEASE);
   return 0;
 }
 static void outbox_open(const papp_if_net_t *net, papp_sock_t *s) {
@@ -494,7 +497,7 @@ static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
     return send_now(net, s, data, len);
   m.len = (uint8_t)len;
   memcpy(m.data, data, len);
-  return !outbox.failed && papp_queue_send(outbox.q, &m, 200);
+  return !__atomic_load_n(&outbox.failed, __ATOMIC_ACQUIRE) && papp_queue_send(outbox.q, &m, 200);
 }
 // Sends the fingers when they changed; returns how many are down.
 static int touches(const papp_if_net_t *net, papp_sock_t *s, bool *failed) {
@@ -548,13 +551,13 @@ struct Reader {
   const papp_if_net_t *net;
   papp_sock_t *sock;
   papp_queue_t *free_q, *ready_q;
-  volatile bool stop;
+  bool stop;  // atomic
 #ifdef PG_ONE
   uint32_t team;
   uint32_t window;  // the add-on offered two pictures in flight
   uint32_t panel;   // the add-on offered panel pictures
 #endif
-  volatile int64_t heard;
+  uint32_t heard;  // atomic, papp_time_us() cut to 32 bits: RV32 reads 64 in two halves
 };
 
 // Reads exactly len bytes into to (NULL: drops them). False: closed, failed
@@ -562,7 +565,7 @@ struct Reader {
 static bool read_exact(Reader *r, uint8_t *to, size_t len) {
   uint8_t sink[1024];
   while (len) {
-    if (r->stop)
+    if (__atomic_load_n(&r->stop, __ATOMIC_ACQUIRE))
       return false;
     size_t want = to ? len : (len < sizeof sink ? len : sizeof sink);
     int n = r->net->recv(r->sock, to ? to : sink, want, 100);
@@ -570,7 +573,7 @@ static bool read_exact(Reader *r, uint8_t *to, size_t len) {
       continue;
     if (n <= 0)  // 0: the add-on closed; below: the link failed
       return false;
-    r->heard = papp_time_us();
+    __atomic_store_n(&r->heard, (uint32_t)papp_time_us(), __ATOMIC_RELAXED);
     if (to)
       to += n;
     len -= (size_t)n;
@@ -598,7 +601,7 @@ static int reader_main(void *arg) {
     if (it.type == TYPE_JPEG && header[3] == 0xd1) {
       it.times.active = true;
       it.times.id = (uint16_t)(packed & 1023);
-      it.times.header = (uint32_t)r->heard;
+      it.times.header = r->heard;
     }
 #endif
     if (it.type == TYPE_PCM && (it.w != 2 || it.h != 48000 || it.len % 4)) break;
@@ -611,7 +614,7 @@ static int reader_main(void *arg) {
     }
     uint8_t slot;
     bool got = false;
-    while (!r->stop && !(got = papp_queue_recv(r->free_q, &slot, 100)))
+    while (!__atomic_load_n(&r->stop, __ATOMIC_ACQUIRE) && !(got = papp_queue_recv(r->free_q, &slot, 100)))
       ;
     if (!got)
       break;
@@ -621,7 +624,7 @@ static int reader_main(void *arg) {
     }
 #ifdef PG_ONE
     if (it.times.active)
-      it.times.payload = (uint32_t)r->heard;
+      it.times.payload = r->heard;
 #endif
     it.slot = slot;
     papp_queue_send(r->ready_q, &it, PAPP_WAIT_FOREVER);
@@ -665,7 +668,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   r.window = 0;
   r.panel = 0;
 #endif
-  r.heard = papp_time_us();
+  r.heard = (uint32_t)papp_time_us();
   r.free_q = papp_queue_create(SLOTS, 1);
   r.ready_q = papp_queue_create(SLOTS + 1, sizeof(Item));  // + the CLOSED
   for (uint8_t i = 0; i < SLOTS; i++)
@@ -869,12 +872,12 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       }
     } else
       three_since = 0;
-    if (now - r.heard > SILENCE_US) {
+    if ((uint32_t)papp_time_us() - __atomic_load_n(&r.heard, __ATOMIC_RELAXED) > SILENCE_US) {
       papp_log(PG_NAME ": nothing from the add-on for 30 s, waiting again");
       break;
     }
   }
-  r.stop = true;
+  __atomic_store_n(&r.stop, true, __ATOMIC_RELEASE);
   // The reader may be waiting to hand over an item: take them until it ends.
   Item it;
   while (!papp_thread_join(reader, 20, NULL))

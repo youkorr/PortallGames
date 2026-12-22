@@ -1,0 +1,53 @@
+name: PortallRetro, as a new user
+on:
+  push:
+    branches: [claude/eloquent-wright-8rxrli, main]
+    paths: [downloads/PortallRetro.sh, client/main.cpp, client/pc/**, .github/workflows/portallretro.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screens:
+    # The app itself, on every screen size of the P4 Launcher's boards.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: bash client/pc/build.sh /tmp/pc address,undefined
+      - run: python3 -B console/portallretro/test_package.py
+      - run: bash client/pc/screens.sh /tmp/pc
+  install:
+    # The public installer on a clean Ubuntu, then the container, the app and the real demo game.
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: bash client/pc/build.sh /tmp/pc address,undefined
+      - name: Install
+        run: |
+          (cd downloads && sha256sum -c PortallRetro.sh.sha256)
+          set -o pipefail
+          if ! sudo bash downloads/PortallRetro.sh installer 2>&1 | tee install.log; then
+            echo "::error title=Install::$(tail -25 install.log | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1
+          fi
+          echo "::notice title=Install::$(grep -E '^OK|Autotest|PortallRetro prêt' install.log | sed ':a;N;$!ba;s/\n/%0A/g') • $(sudo docker image inspect -f '{{.Size}}' portallretro:1.1) bytes"
+      - name: Start, play on four screens, restart, play again
+        run: |
+          sudo sed -i 's/^PG_SCREEN=.*/PG_SCREEN=12131415/' /opt/portallretro/.env
+          (cd /opt/portallretro && sudo docker compose up -d)
+          export HOST_IP=$(hostname -I | awk '{print $1}')
+          play(){ python3 -B client/pc/real.py /tmp/pc/app "$1" "$2" "/tmp/pc/$1-" 2>&1 | tee -a play.log; }
+          set -o pipefail
+          if ! { play 1024 600 && play 800 480 && play 1280 720 && play 480 320 &&
+                 (cd /opt/portallretro && sudo docker compose restart) && play 1024 600; }; then
+            sudo docker logs PortallRetro >server.log 2>&1 || true
+            echo "::error title=Play::$( (tail -12 play.log; tail -25 server.log) | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1
+          fi
+          echo "::notice title=Play::$(grep '^OK' play.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+      - name: Update keeps the container and names the way back
+        run: |
+          before=$(sudo docker container inspect -f '{{.Image}}' PortallRetro)
+          sudo bash downloads/PortallRetro.sh preparer | tail -6
+          test "$before" = "$(sudo docker container inspect -f '{{.Image}}' PortallRetro)"

@@ -7,7 +7,7 @@ and every core whose licence forbids commercial use.
 import re
 
 NAME = "PortallRetro"
-IMAGE = "portallretro:1.0"
+IMAGE = "portallretro:1.1"
 OWNER = "portallretro-1"
 # Systems removed from the public catalogue.
 EXCLUDED = ("psvita", "xbox", "xbox360", "fbneo")
