@@ -77,7 +77,7 @@ def controls(mask, axes, platform):
     return struct.pack("<I4h2H", mask, *axes)
 
 
-def config(data, game):
+def config(data, game, exact=False):
     saves = data / "saves" / game.platform
     saves.mkdir(parents=True, exist_ok=True)
     # PSP assets live in the image. Save files and optional BIOS files live on the host.
@@ -90,7 +90,7 @@ def config(data, game):
     options = dict(video_driver=driver, video_context_driver="vk_x" if driver=="vulkan" else "x", video_fullscreen="true",
                    video_windowed_fullscreen="true", video_vsync="false", vrr_runloop_enable="true", fastforward_ratio="1.0",
                    midi_driver="null", video_smooth="false",
-                   video_force_aspect="true", video_threaded="false", audio_enable="true", audio_driver="sdl2", audio_sync="false",
+                   video_force_aspect="true", video_scale_integer="true" if exact else "false", video_threaded="false", audio_enable="true", audio_driver="sdl2", audio_sync="false",
                    input_driver="x", input_autodetect_enable="false", input_joypad_driver="null",
                    input_enable_hotkey="rctrl", input_exit_emulator="escape",
                    quit_press_twice="false", config_save_on_exit="false", gamemode_enable="false",
@@ -106,6 +106,8 @@ def field(value):
 
 
 class Retro:
+    exact = False   # the console's own pixels, one for one (salon/transport.py original_size)
+
     def __init__(self, data, size):
         self.data = data
         self.size = size
@@ -148,7 +150,7 @@ class Retro:
         if not self.conn:
             self.screen()
         cfg = self.folder / "retroarch.cfg"
-        cfg.write_text(config(self.data, game))
+        cfg.write_text(config(self.data, game, self.exact))
         mode = os.getenv("PG_RENDER","cpu")
         driver = driver_for(game.platform)
         if game.platform in ("xbox", "xbox360", "psvita", "ps3"):

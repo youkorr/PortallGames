@@ -1,5 +1,6 @@
 """Repository checks for the PortallRetro installer. No network, no Docker."""
 import base64
+import hashlib
 import io
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
 SCRIPT = repo/'downloads/PortallRetro.sh'
+TRIAL = repo/'downloads/PortallRetro-essai-psp.sh'
 
 
 def payload():
@@ -71,15 +73,32 @@ class Package(unittest.TestCase):
                      'aucun jeu, BIOS, clé ni licence de jeu inclus', 'docker compose up -d'):
             self.assertIn(text, script)
 
+    def test_psp_trial(self):
+        """The trial changes a new tag only, and checks the local image first."""
+        text = TRIAL.read_text()
+        subprocess.run(['bash', '-n', str(TRIAL)], check=True)
+        self.assertEqual(re.findall(r'docker image tag .*', text), ['docker image tag "$built" "$image"'])
+        self.assertIn('image=portallretro:essai-psp', text)
+        self.assertNotRegex(text, r'docker (rm|rmi|stop|kill|volume|system)|--privileged|curl')
+        sums = dict(reversed(line.split('  ')) for line in text.split("<<'PG_SUMS'\n")[1].split('\nPG_SUMS\n')[0].splitlines())
+        blob = text.split("<<'PG_FILES' | tar xzf - -C \"$tmp/image\"\n")[1].split('\nPG_FILES\n')[0]
+        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(blob))) as trial, payload() as full:
+            for name in trial.getnames():
+                self.assertEqual(trial.extractfile(name).read(), full.extractfile(name).read(), name)
+            for name, digest in sums.items():
+                self.assertEqual(hashlib.sha256(full.extractfile(name).read()).hexdigest(), digest, name)
+            python = {n for n in full.getnames() if n.endswith('.py')} - {'install.py'}
+            self.assertEqual(python, set(sums) | set(trial.getnames()))
+
     def test_help(self):
         out = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, check=True).stdout
         self.assertIn('installer | preparer', out)
         self.assertIn('aucun jeu, BIOS', out)
 
     def test_reproducible(self):
-        before = SCRIPT.read_bytes()
+        before = SCRIPT.read_bytes(), TRIAL.read_bytes()
         subprocess.run([sys.executable, '-B', str(here/'package.py')], check=True)
-        self.assertEqual(before, SCRIPT.read_bytes())
+        self.assertEqual(before, (SCRIPT.read_bytes(), TRIAL.read_bytes()))
 
 
 if __name__ == '__main__':

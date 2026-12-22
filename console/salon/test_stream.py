@@ -2,12 +2,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import io
+from queue import Queue
 import socket
 import struct
 import tempfile
 import time
+from unittest.mock import patch
 from PIL import Image,ImageChops
 import app
+import transport
 from covers import Covers
 from shelf import Shelf
 from transport import render_size
@@ -107,7 +110,71 @@ def exercise(panel,small,timed,audio,window=False):
               '• deux images' if window else '',flush=True)
 
 
+def original():
+    """A game sent at its console's own size: real RetroArch, three connections. Comète stands for a PSP game."""
+    from salon import serve
+    panel=(1024,600)
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as pool, \
+            patch.dict('os.environ',PORTALL_ORIGINAL='1'), patch.dict(transport.ORIGINAL,nes=(480,272)):
+        data=Path(tmp)
+        app.DATA=data
+        games=Shelf(data/'empty',data)
+        links=Queue()
+        def run():
+            before=None
+            for _ in range(3):
+                server,screen=socket.socketpair()
+                links.put(screen)
+                with server:
+                    try:
+                        before=serve(server,games,Covers(data),before)
+                    except (EOFError,ConnectionError):
+                        return
+        future=pool.submit(run)
+        sizes=[]
+        seen=0
+        for turn in range(3):
+            screen=links.get(timeout=12)
+            screen.settimeout(10)
+            with screen:
+                screen.sendall(struct.pack('<3sHH',b'PG2',*panel))
+                start=time.monotonic()
+                asked=False
+                pictures=0
+                def key(mask):
+                    for value in (mask,0):
+                        screen.sendall(b'J'+struct.pack('<I4h2H',value,*app.ZERO))
+                try:
+                    while turn<2 or not pictures:
+                        _,kind,_,_,_,w,h,packed=struct.unpack('<HBBHHHHI',app.read(screen,16))
+                        if kind==255:
+                            continue
+                        im=Image.open(io.BytesIO(app.read(screen,packed>>10))).convert('RGB')
+                        assert im.size==(w,h)
+                        if not pictures:
+                            sizes.append((w,h))
+                        pictures+=1
+                        screen.sendall(b'R')
+                        if turn==0 and not asked:
+                            asked=True
+                            key(1)
+                        if turn==1 and time.monotonic()-start>4 and not asked:
+                            asked=True
+                            # Two lines for the panel's shape, black; the game between them.
+                            assert max(im.getpixel((240,1)))<24
+                            assert len(im.crop((112,20,368,260)).getcolors(1<<17))>1
+                            seen=pictures
+                            for mask in (app.BOTH,1<<17,1):
+                                key(mask)
+                except (EOFError,ConnectionError):
+                    assert turn<2 and asked
+        future.result(timeout=8)
+        assert sizes==[panel,(480,280),panel] and seen>10,(sizes,seen)
+        print('OK • Comète à la taille de sa console, puis retour au menu',sizes,'images',seen,flush=True)
+
+
 def check():
     exercise((1024,600),False,False,False)
     exercise((1280,720),True,True,True,True)
+    original()
     print('Autotest catalogue 4 OK',flush=True)

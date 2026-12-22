@@ -1,10 +1,11 @@
 """Build downloads/PortallRetro.sh, the public edition installer, from the shared sources.
 
-python3 -B console/portallretro/package.py            write the installer
+python3 -B console/portallretro/package.py            write the installer and the PSP trial
 python3 -B console/portallretro/package.py --stage D  write the build context to D, for local tests
 """
 import base64
 import gzip
+import hashlib
 import io
 from pathlib import Path
 import subprocess
@@ -19,6 +20,8 @@ salon = repo/'console/salon'
 sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
+TRIAL = 'retro.py salon.py transport.py test_stream.py test_original.py'.split()
+
 
 def context():
     files = {}
@@ -26,7 +29,7 @@ def context():
         (community, 'pad.c probe.py dol.py games.py cards.py ps2card.py diagnostic.py cores.py'),
         (repo/'console', 'app.py ui.py adapters.sh'),
         (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py test_window.py '
-                'test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
+                'test_resources.py test_team.py test_original.py strings.txt language.py players.py resources.py bios.py'),
         (repo/'auto', 'connect.py'), (repo/'client', 'icon.png'),
         (here, 'Dockerfile install.py edition.py extras.py menu.py test_edition.py test_extras.py test_menu.py '
                 'MENTIONS-LEGALES.md LICENCES.md')]:
@@ -169,6 +172,12 @@ def main(args):
     template = (here/'installer.sh').read_text()
     template = edition.replace_once(template, '@ARCHIVE@', payload)
     (repo/'downloads/PortallRetro.sh').write_text(template)
+    # The PSP trial: the same sources over the local image, under another tag (essai-psp.sh).
+    payload = base64.encodebytes(archive({n: files[n] for n in TRIAL})).decode().strip()
+    same = '\n'.join(f'{hashlib.sha256(data).hexdigest()}  {n}' for n, data in sorted(files.items())
+                     if n.endswith('.py') and n not in TRIAL and n != 'install.py')
+    template = edition.replace_once((here/'essai-psp.sh').read_text(), '@ARCHIVE@', payload)
+    (repo/'downloads/PortallRetro-essai-psp.sh').write_text(edition.replace_once(template, '@SOMMES@', same))
 
 
 if __name__ == '__main__':

@@ -14,8 +14,19 @@ from language import t
 from players import Players, PAD
 from covers import Covers, embedded
 from deck import Deck
-from transport import pump, render_size, logical_size
+from transport import pump, render_size, logical_size, original_size
 from sound import SoundRetro
+
+
+class Handover:
+    """What one connection leaves to the next when the picture size changes (original_size)."""
+    def __init__(self,session,view=None):
+        self.game=session.move
+        self.notice=session.notice
+        # Buttons and fingers still down are not new presses for the next connection.
+        self.mask,self.axes,self.contact=session.mask,session.axes,session.contact
+        # The menu as it was, for the way back.
+        self.view=session.view if not session.original else view
 
 
 class Session(app.Session):
@@ -33,6 +44,22 @@ class Session(app.Session):
         self.covers.enabled=bool(books.cfg.get('online'))
         self.generation=covers.generation
         self.dwell=time.monotonic()+.45
+        self.original=False
+        self.move=None
+
+    def resume(self,before):
+        self.mask,self.axes,self.contact=before.mask,before.axes,before.contact
+        self.notice=before.notice
+        if before.game:
+            self.original=self.retro.exact=True
+            self.pending=before.game
+        elif before.view and before.view.size==self.size:
+            self.view=before.view
+
+    @property
+    def leaving(self):
+        """This connection has the wrong picture size for what comes next."""
+        return bool(self.move) or (self.original and not self.game and not self.pending)
 
     def toggle(self,key):
         self.lib.toggle(key)
@@ -190,6 +217,9 @@ class Session(app.Session):
                 self.notice=t(reason)
                 self.dirty=True
                 return
+            if not self.original and original_size(self.pending.platform,self.panel):
+                self.move,self.pending=self.pending,None
+                return
             super().launch()
         except OSError as err:
             print('PortallGames launch',repr(err),flush=True)
@@ -217,17 +247,26 @@ class Session(app.Session):
         return self.view.home(self.lib,self)
 
 
-def serve(sock,books,covers):
+def serve(sock,books,covers,before=None):
+    """One connection. Returns a Handover when the app must be connected again at another size."""
     sock.settimeout(4)
     if sock.family==socket.AF_INET:
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     panel=logical_size(app.read(sock,7))
     size=render_size(panel,books.cfg.get('small',False))
+    game=before and before.game
+    if game:
+        size=original_size(game.platform,panel) or size
     print('Launcher %d × %d • flux %d × %d' % (*panel,*size),flush=True)
-    books.reload()
+    if not before:
+        books.reload()
     retro=SoundRetro(app.DATA,size)
     try:
-        pump(sock,Session(size,books,retro,panel,covers))
+        session=Session(size,books,retro,panel,covers)
+        if before:
+            session.resume(before)
+        pump(sock,session)
+        return Handover(session,before and before.view)
     finally:
         retro.close()
 
@@ -251,8 +290,10 @@ def main():
         try:
             address=connect.discover(target)
             print('Connexion',*address,flush=True)
-            with socket.create_connection(address,4) as sock:
-                serve(sock,books,covers)
+            before=None
+            while True:
+                with socket.create_connection(address,4) as sock:
+                    before=serve(sock,books,covers,before)
         except (OSError,ValueError,EOFError) as err:
             print('En attente du P4',repr(err),flush=True)
             time.sleep(2)
