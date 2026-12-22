@@ -26,6 +26,7 @@ class FakeRetro:
 
     def __init__(self, data, size):
         self.size, self.paused, self.exact, self.sound_enabled = size, False, False, False
+        self.core_options = {}
         self.process = None
         self.closed = False
         self.started = 0
@@ -57,6 +58,13 @@ class Sizes(unittest.TestCase):
             os.environ.pop('PORTALL_ORIGINAL', None)
             self.assertIsNone(original_size('psp', (1024, 600)))
 
+    @patch.dict(os.environ, PORTALL_ORIGINAL='hd')
+    def test_fine(self):
+        self.assertEqual(original_size('psp', (1024, 600)), (1024, 600))
+        self.assertEqual(original_size('psp', (1280, 720)), (1280, 720))
+        self.assertIsNone(original_size('psp', (800, 480)))
+        self.assertIsNone(original_size('ps2', (1024, 600)))
+
     @patch.dict(os.environ, ON)
     def test_sizes(self):
         self.assertEqual(original_size('psp', (1024, 600)), (480, 280))
@@ -74,7 +82,7 @@ class Sizes(unittest.TestCase):
 
 
 class RoundTrip(unittest.TestCase):
-    def play(self, small):
+    def play(self, small, mode='1'):
         """Menu, PSP game, pause, leave, menu. Returns what the app received on each connection."""
         FakeRetro.made = []
         links, seen = Queue(), []
@@ -127,7 +135,7 @@ class RoundTrip(unittest.TestCase):
                         return last
 
             real = Path.is_file
-            with patch.object(salon, 'SoundRetro', FakeRetro), patch.dict(os.environ, ON), \
+            with patch.object(salon, 'SoundRetro', FakeRetro), patch.dict(os.environ, PORTALL_ORIGINAL=mode), \
                     patch.object(app, 'using_render_node', return_value=True), \
                     patch.object(salon, 'select_core', lambda g, *a: (g, None)), \
                     patch.object(Path, 'is_file', lambda p: p.suffix == '.so' or real(p)):
@@ -179,6 +187,14 @@ class RoundTrip(unittest.TestCase):
                 self.assertEqual([JpegImagePlugin.get_sampling(im) for im in (menu, card, game, pause, back)],
                                  [2, 0, 0, 0, 2])
                 self.assertEqual([r.exact for r in FakeRetro.made], [False, True, False])
+
+    def test_fine_game(self):
+        """hd: the panel's size while the game runs, the core told to draw finer, then Fluide again."""
+        menu, card, game, pause, back = self.play(True, 'hd')
+        self.assertEqual([im.size for im in (menu, card, game, pause, back)],
+                         [(816, 480), (1024, 600), (1024, 600), (1024, 600), (816, 480)])
+        self.assertEqual([r.core_options for r in FakeRetro.made],
+                         [{}, {'ppsspp_internal_resolution': '960x544'}, {}])
 
 
 if __name__ == '__main__':

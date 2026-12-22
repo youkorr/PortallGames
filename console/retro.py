@@ -107,6 +107,7 @@ def field(value):
 
 class Retro:
     exact = False   # the console's own pixels, one for one (salon/transport.py original_size)
+    core_options = {}
 
     def __init__(self, data, size):
         self.data = data
@@ -150,7 +151,12 @@ class Retro:
         if not self.conn:
             self.screen()
         cfg = self.folder / "retroarch.cfg"
-        cfg.write_text(config(self.data, game, self.exact))
+        text = config(self.data, game, self.exact)
+        if self.core_options:
+            chosen = self.folder / "core-options.cfg"
+            chosen.write_text("".join(f'{key} = "{value}"\n' for key, value in self.core_options.items()))
+            text += f'global_core_options = "true"\ncore_options_path = "{chosen}"\n'
+        cfg.write_text(text)
         mode = os.getenv("PG_RENDER","cpu")
         driver = driver_for(game.platform)
         if game.platform in ("xbox", "xbox360", "psvita", "ps3"):

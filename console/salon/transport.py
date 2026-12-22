@@ -32,14 +32,21 @@ Q_FLOOR=40
 # no longer enlarges the picture before the JPEG, which then weighs less for more detail.
 # The app takes its picture size once per connection, so the server connects again when such a
 # game starts and when it ends. Off unless PORTALL_ORIGINAL=1.
+# PORTALL_ORIGINAL=hd: the emulator draws the game twice as fine instead, and the picture is the
+# panel's own size: 960x544 shown one for one in the middle of 1024x600, nothing is enlarged.
 ORIGINAL={'psp':(480,272)}
+HD={'psp':((960,544),{'ppsspp_internal_resolution':'960x544'})}
 ORIGINAL_KIO=45
 ORIGINAL_TOP=90
 
 
 def original_size(platform,panel):
     """Picture size for a console sent at its own size: its width, the panel's shape, or None."""
-    if os.environ.get('PORTALL_ORIGINAL','').strip()!='1' or platform not in ORIGINAL:
+    mode=os.environ.get('PORTALL_ORIGINAL','').strip()
+    if mode=='hd' and platform in HD:
+        (w,h),_=HD[platform]
+        return panel if panel[0]>=w and panel[1]>=h else None
+    if mode!='1' or platform not in ORIGINAL:
         return None
     w,h=ORIGINAL[platform]
     pw,ph=panel
@@ -169,7 +176,7 @@ def pump(sock,session):
     last_pad=last_ack=CLOCK()
     pace=None
     fps=app.rate()
-    original=getattr(session,'original',False)
+    original=getattr(session,'full',False)      # the console's own size, in full colour
     while True:
         session.tick()
         leaving=getattr(session,'leaving',False)

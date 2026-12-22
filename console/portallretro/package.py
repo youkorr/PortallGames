@@ -20,6 +20,8 @@ salon = repo/'console/salon'
 sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
+TRIALS = {'essai-psp': ('1', "la PSP envoyée à sa taille d'origine, en couleurs complètes."),
+          'essai-psp-hd': ('hd', "la PSP dessinée deux fois plus finement (960×544) et affichée sans agrandissement.")}
 TRIAL = 'retro.py salon.py transport.py test_stream.py test_original.py'.split()
 
 
@@ -172,12 +174,15 @@ def main(args):
     template = (here/'installer.sh').read_text()
     template = edition.replace_once(template, '@ARCHIVE@', payload)
     (repo/'downloads/PortallRetro.sh').write_text(template)
-    # The PSP trial: the same sources over the local image, under another tag (essai-psp.sh).
+    # The PSP trials: the same sources over the local image, each under its own tag (essai-psp.sh).
     payload = base64.encodebytes(archive({n: files[n] for n in TRIAL})).decode().strip()
     same = '\n'.join(f'{hashlib.sha256(data).hexdigest()}  {n}' for n, data in sorted(files.items())
                      if n.endswith('.py') and n not in TRIAL and n != 'install.py')
     template = edition.replace_once((here/'essai-psp.sh').read_text(), '@ARCHIVE@', payload)
-    (repo/'downloads/PortallRetro-essai-psp.sh').write_text(edition.replace_once(template, '@SOMMES@', same))
+    template = edition.replace_once(template, '@SOMMES@', same)
+    for tag, (mode, title) in TRIALS.items():
+        (repo/f'downloads/PortallRetro-{tag}.sh').write_text(
+            template.replace('@TAG@', tag).replace('@MODE@', mode).replace('@TITRE@', title))
 
 
 if __name__ == '__main__':

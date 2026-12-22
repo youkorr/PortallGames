@@ -1,11 +1,11 @@
 #!/bin/bash
-# PortallRetro • essai : la PSP envoyée à sa taille d'origine, en couleurs complètes.
-# Crée l'image portallretro:essai-psp à partir de l'image locale portallretro:1.0. Rien n'est téléchargé.
+# PortallRetro • essai : @TITRE@
+# Crée l'image portallretro:@TAG@ à partir de l'image locale portallretro:1.0. Rien n'est téléchargé.
 # Ne modifie ni 1.0, ni le conteneur, ni les jeux, ni les sauvegardes.
 set -euo pipefail
 fail(){ echo "$*" >&2; exit 1; }
 base=portallretro:1.0
-image=portallretro:essai-psp
+image=portallretro:@TAG@
 owner=portallretro-1
 app=PortallRetro
 node=/dev/dri/renderD128
@@ -43,7 +43,7 @@ PG_FILES
 cat > "$tmp/image/Dockerfile" <<DOCKER
 FROM $base
 COPY --chmod=644 *.py ./
-ENV PORTALL_ORIGINAL=1
+ENV PORTALL_ORIGINAL=@MODE@
 DOCKER
 docker build --pull=false --network none --iidfile "$tmp/.built" "$tmp/image"
 built=$(cat "$tmp/.built")

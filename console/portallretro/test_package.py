@@ -15,7 +15,7 @@ sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
 SCRIPT = repo/'downloads/PortallRetro.sh'
-TRIAL = repo/'downloads/PortallRetro-essai-psp.sh'
+TRIALS = {tag: repo/f'downloads/PortallRetro-{tag}.sh' for tag in ('essai-psp', 'essai-psp-hd')}
 
 
 def payload():
@@ -73,12 +73,18 @@ class Package(unittest.TestCase):
                      'aucun jeu, BIOS, clé ni licence de jeu inclus', 'docker compose up -d'):
             self.assertIn(text, script)
 
-    def test_psp_trial(self):
-        """The trial changes a new tag only, and checks the local image first."""
-        text = TRIAL.read_text()
-        subprocess.run(['bash', '-n', str(TRIAL)], check=True)
+    def test_psp_trials(self):
+        for tag, path in TRIALS.items():
+            with self.subTest(tag=tag):
+                self.trial(tag, path)
+
+    def trial(self, tag, path):
+        """A trial changes a new tag only, and checks the local image first."""
+        text = path.read_text()
+        self.assertNotIn('@', re.sub(r'\$\{?\w+\[@\]\}?|\$@|"\$\{opts\[@\]\}"', '', text.split("<<'PG_SUMS'")[0]))
+        subprocess.run(['bash', '-n', str(path)], check=True)
         self.assertEqual(re.findall(r'docker image tag .*', text), ['docker image tag "$built" "$image"'])
-        self.assertIn('image=portallretro:essai-psp', text)
+        self.assertIn(f'image=portallretro:{tag}\n', text)
         self.assertNotRegex(text, r'docker (rm|rmi|stop|kill|volume|system)|--privileged|curl')
         sums = dict(reversed(line.split('  ')) for line in text.split("<<'PG_SUMS'\n")[1].split('\nPG_SUMS\n')[0].splitlines())
         blob = text.split("<<'PG_FILES' | tar xzf - -C \"$tmp/image\"\n")[1].split('\nPG_FILES\n')[0]
@@ -96,9 +102,10 @@ class Package(unittest.TestCase):
         self.assertIn('aucun jeu, BIOS', out)
 
     def test_reproducible(self):
-        before = SCRIPT.read_bytes(), TRIAL.read_bytes()
+        files = [SCRIPT, *TRIALS.values()]
+        before = [f.read_bytes() for f in files]
         subprocess.run([sys.executable, '-B', str(here/'package.py')], check=True)
-        self.assertEqual(before, (SCRIPT.read_bytes(), TRIAL.read_bytes()))
+        self.assertEqual(before, [f.read_bytes() for f in files])
 
 
 if __name__ == '__main__':

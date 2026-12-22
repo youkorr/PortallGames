@@ -14,7 +14,7 @@ from language import t
 from players import Players, PAD
 from covers import Covers, embedded
 from deck import Deck
-from transport import pump, render_size, logical_size, original_size
+from transport import pump, render_size, logical_size, original_size, HD
 from sound import SoundRetro
 
 
@@ -44,7 +44,7 @@ class Session(app.Session):
         self.covers.enabled=bool(books.cfg.get('online'))
         self.generation=covers.generation
         self.dwell=time.monotonic()+.45
-        self.original=False
+        self.original=self.full=False
         self.move=None
 
     def resume(self,before):
@@ -52,6 +52,9 @@ class Session(app.Session):
         self.notice=before.notice
         if before.game:
             self.original=self.retro.exact=True
+            self.full=self.size!=self.panel
+            if not self.full:
+                self.retro.core_options=HD[before.game.platform][1]
             self.pending=before.game
         elif before.view and before.view.size==self.size:
             self.view=before.view
