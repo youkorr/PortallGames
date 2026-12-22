@@ -110,34 +110,34 @@ def exercise(panel,small,timed,audio,window=False):
 
 
 def sharp():
-    """The Sharp profile with the real RetroArch: a smaller private display, centred in the picture sent, then an
-    ordinary game on the full display again. Comète stands for a PSP game: 4:3, so black at its sides too."""
+    """The Sharp profile with the real RetroArch. Comète stands for a PSP game: its core is asked for square pixels,
+    so the picture is narrower than usual when the option has reached the core, and centred either way."""
     from library import APP, Game
     from sound import SoundRetro
-    size=(1024,600)
     game=Game('@demo',APP/'Comete.nes','nes','Comète')
-    seen=[]
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(retro.FINE,nes=((480,272),{'pg_none':'0'})):
-        child=SoundRetro(Path(tmp),size)
+    widths=[]
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(retro.FINE,nes={'nestopia_aspect':'uncorrected'}):
+        child=SoundRetro(Path(tmp),(1024,600))
         try:
-            for fine,top,bottom in ((True,10,590),(False,0,600)):
+            for fine in (True,False):
                 child.sharp=fine
                 child.start(game)
                 stop=time.monotonic()+9
+                last=None
                 while True:
-                    time.sleep(.3)
-                    im=child.frame()
-                    box=im.convert('L').point(lambda n:255*(n>12)).getbbox()
-                    # Two pixels of slack for the core's own dark edge lines.
-                    if im.size==size and box and top<=box[1]<=top+2 and bottom-2<=box[3]<=bottom \
-                            and abs(box[0]+box[2]-size[0])<=4:
+                    time.sleep(.4)
+                    box=child.frame().convert('L').point(lambda n:255*(n>12)).getbbox()
+                    # Twice the same: the core's first pictures are over.
+                    if box and box==last and box[3]-box[1]>590 and abs(box[0]+box[2]-1024)<=6:
                         break
-                    assert time.monotonic()<stop,(fine,im.size,box)
-                seen.append(box)
+                    last=box
+                    assert time.monotonic()<stop,(fine,box)
+                widths.append(box[2]-box[0])
                 child.stop()
         finally:
             child.close()
-    print('OK • Netteté, image centrée, puis jeu normal',seen,flush=True)
+    assert widths[0]<widths[1]-40,widths
+    print('OK • Netteté, réglage reçu par le cœur, image centrée',widths,flush=True)
 
 
 def check():

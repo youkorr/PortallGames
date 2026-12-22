@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 from covers import Covers, links
 from salon import Session, profile
-from retro import config, fine_picture
+from retro import config, FINE
 from shelf import Shelf
 from transport import logical_size, render_size, Pace
 
@@ -153,12 +153,7 @@ class Salon(unittest.TestCase):
             self.assertIs(s.retro.sharp,expect)
 
     def test_fine_picture(self):
-        options={'ppsspp_internal_resolution':'1920x1088'}
-        self.assertEqual(fine_picture('psp',(1024,600)),((1024,580),options))
-        (w,h),_=fine_picture('psp',(1280,720))
-        self.assertTrue(1200<w<=1280 and h<=720 and abs(w/h-480/272)<.01)
-        self.assertIsNone(fine_picture('psp',(480,320)))
-        self.assertIsNone(fine_picture('ps2',(1024,600)))
+        options=FINE['psp']
         game=Mock(platform='psp',engine='')
         plain,fine=config(self.data,game),config(self.data,game,options,self.data)
         self.assertIn('video_smooth = "false"',plain)
