@@ -1,8 +1,11 @@
 """PortallRetro menu: shelves, moves, top bar and motion. Small fixtures, no network or game files."""
+import io
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+
+from PIL import Image
 
 import menu
 from covers import Covers
@@ -41,6 +44,19 @@ class Shelves(unittest.TestCase):
 
     def keys(self):
         return [row[0] for row in self.s.view.shelves(self.lib)]
+
+    def test_no_waves(self):
+        """The background stays one colour on the P4's 16-bit panel, through the JPEG, for every console."""
+        for tint in {*menu.TINTS.values(), '#8a8f98'}:
+            im = menu.ground(tint, (256, 160))
+            im.paste('white', (0, 0, 40, 40))
+            for quality in (menu.QUICK, menu.CALM):
+                for sampling in (1, 2):
+                    out = io.BytesIO()
+                    im.save(out, 'JPEG', quality=quality, subsampling=sampling)
+                    seen = Image.open(out).convert('RGB').crop((64, 64, 256, 160))
+                    steps = [v >> 3 for v in range(256)], [v >> 2 for v in range(256)], [v >> 3 for v in range(256)]
+                    self.assertEqual(len(seen.point(sum(steps, [])).getcolors()), 1, (tint, quality, sampling))
 
     def test_shelves_by_console(self):
         self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'demo'])

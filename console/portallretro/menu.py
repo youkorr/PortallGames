@@ -9,7 +9,7 @@ from pathlib import Path
 import random
 import time
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFont, ImageOps
 
 import deck
 import language
@@ -147,28 +147,17 @@ def rounded(size, radius):
     return mask
 
 
-@lru_cache(maxsize=8)
-def glow(tint, size, centre):
-    """Graphite with a soft light of the console's colour around the cover. Never the cover itself."""
-    w, h = size
-    # Distance to the cover's centre, worked out on a small grid then smoothed up: no edge anywhere.
-    sw, sh = max(2, w // 16), max(2, h // 16)
-    rx, ry = w * .62 / 16, h * .95 / 16
-    cx, cy = centre[0] / 16, centre[1] / 16
-    small = Image.new('L', (sw, sh))
-    small.putdata([min(255, int(255 * (((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2) ** .5))
-                   for y in range(sh) for x in range(sw)])
-    mask = small.resize(size, Image.Resampling.BICUBIC)
-    return Image.composite(Image.new('RGB', size, INK), Image.new('RGB', size, mix(tint, INK, .55)), mask)
+def flat(colour):
+    """The nearest colour the panel shows whole. It keeps 5, 6 and 5 bits: a value in the middle of its step
+    stays on that step through the JPEG, where one near an edge would come out as patches."""
+    r, g, b = (int(c) for c in ImageColor.getrgb(colour)) if isinstance(colour, str) else (int(c) for c in colour[:3])
+    return r & ~7 | 4, g & ~3 | 2, b & ~7 | 4
 
 
-@lru_cache(maxsize=8)
-def shadow(size, radius):
-    """A soft dark shadow under a card, as an alpha mask with a margin of 3 x radius."""
-    m = 3 * radius
-    mask = Image.new('L', (size[0] + 2 * m, size[1] + 2 * m))
-    ImageDraw.Draw(mask).rounded_rectangle((m, m + radius // 2, m + size[0], m + size[1] + radius // 2), radius, 170)
-    return mask.filter(ImageFilter.GaussianBlur(radius))
+def ground(tint, size):
+    """One plain colour, graphite with a little of the console's. No gradient: on this panel's 16 bits
+    a dark one shows as rings, like waves around the cover."""
+    return Image.new('RGB', size, flat(mix(tint, INK, .86)))
 
 
 @lru_cache(maxsize=4)
@@ -210,7 +199,12 @@ class Deck(Base):
         self.tiles = {}
         self.favs = set()
         self.drag = None
-        self.badge = self.logo.resize((46, 46), Image.Resampling.LANCZOS)
+        self.badge = self.logo.resize((46, 46), Image.Resampling.LANCZOS).convert('RGBA')
+        # Only the round emblem: the icon's dark square would show on the tinted background.
+        disc = Image.new('L', (184, 184))
+        ImageDraw.Draw(disc).ellipse((10, 10, 174, 174), fill=255)
+        disc = disc.resize((46, 46), Image.Resampling.LANCZOS)
+        self.badge.putalpha(ImageChops.darker(self.badge.getchannel('A'), disc))
         self.layout()
 
     def layout(self):
@@ -456,7 +450,7 @@ class Deck(Base):
         return pic
 
     def cover(self, game, tint, box):
-        """The focused game's cover, sharp, as large as the box allows, with its own shadow."""
+        """The focused game's cover, sharp, as large as the box allows."""
         art = self.art(game)
         bw, bh = box[2] - box[0], box[3] - box[1]
         if art is None:
@@ -473,11 +467,7 @@ class Deck(Base):
         if key == self.bg_key:
             return
         pic, (x, y) = self.cover(game, tint, self.hero)
-        centre = (x + pic.width // 2, y + pic.height // 2)
-        bg = glow(tint, self.canvas, centre).copy()
-        radius = 16
-        m = 3 * radius
-        bg.paste('#000000', (x - m, y - m), shadow(pic.size, radius))
+        bg = ground(tint, self.canvas)
         bg.paste(pic, (x, y), rounded(pic.size, 12))
         pic = bg
         first = self.bg_new is None
@@ -567,7 +557,7 @@ class Deck(Base):
             write(d, (end + 10, head), str(len(games)), 15, tint if near > .5 else '#8a8984', 'Medium')
 
     def footer(self, d, w, h, state):
-        d.line((LEFT, h - 56, w - LEFT, h - 56), LINE)
+        d.line((LEFT, h - 56, w - LEFT, h - 56), '#4a4b52')
         if state.notice:
             write(d, (w // 2, h - 20), state.notice, 19, STAR, 'Medium', 'ms', w - 2 * LEFT)
             return
@@ -586,8 +576,7 @@ class Deck(Base):
         tint = TINTS.get(game.platform, '#8a8f98')
         pic, _ = self.cover(game, tint, (0, 0, min(330, w - 80), min(360, h - 200)))
         x, y = (w - pic.width) // 2, h // 2 - 50 - pic.height // 2
-        im.paste(glow(tint, self.canvas, (w // 2, y + pic.height // 2)))
-        im.paste('#000000', (x - 48, y - 48), shadow(pic.size, 16))
+        im.paste(ground(tint, self.canvas))
         im.paste(pic, (x, y), rounded(pic.size, 12))
         write(d, (w // 2, y + pic.height + 56), game.title, 34, TEXT, 'Bold', 'ms', w - 80)
         write(d, (w // 2, y + pic.height + 92), t('starting') + '…', 20, SOFT, 'Regular', 'ms')

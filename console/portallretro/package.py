@@ -21,7 +21,7 @@ sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
 # What downloads/PortallRetro-nettete.sh lays over a local 1.0 (nettete.sh).
-UPDATE = 'retro.py salon.py deck.py menu.py strings.txt test_salon.py test_stream.py'.split()
+UPDATE = 'retro.py salon.py deck.py menu.py strings.txt test_salon.py test_stream.py test_menu.py'.split()
 
 
 def context():
