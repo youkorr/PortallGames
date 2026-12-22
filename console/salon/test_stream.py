@@ -15,7 +15,7 @@ from shelf import Shelf
 from transport import render_size
 
 
-def exercise(panel,small,timed,audio,window=False):
+def exercise(panel,small,timed,audio,window=False,turn=None):
     from salon import serve
     size=render_size(panel,small)
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as pool:
@@ -33,23 +33,32 @@ def exercise(panel,small,timed,audio,window=False):
         future=pool.submit(run)
         pcm=0
         measured=0
+        upright=0
         def frame():
-            nonlocal pcm,measured
+            nonlocal pcm,measured,upright
             while True:
                 _,kind,cmd,x,y,w,h,packed=struct.unpack('<HBBHHHHI',app.read(screen,16))
                 if kind==255:
                     if cmd==0xe4:
-                        assert (x,y) in ((0x4750,0x134),(0x4750,0x235),(0x4750,0x336))
+                        assert (x,y) in ((0x4750,0x134),(0x4750,0x235),(0x4750,0x336),(0x4750,0x437)),(hex(x),hex(y))
                         if (x,y)==(0x4750,0x235) and window:
                             screen.sendall(b'W')
+                        if (x,y)==(0x4750,0x437) and turn:
+                            screen.sendall(b'O'+bytes([turn]))
                     continue
                 payload=app.read(screen,packed>>10)
                 if kind==16:
                     assert audio and (w,h)==(2,48000) and len(payload)==3840
                     pcm+=1
                     continue
-                assert (kind,x,y,w,h)==(3,0,0,*size)
                 im=Image.open(io.BytesIO(payload)).convert('RGB')
+                if turn and (w,h)==size[::-1]:
+                    # Turned back, as the player sees it.
+                    assert im.size==(w,h)
+                    im=im.transpose({1:Image.Transpose.ROTATE_270,3:Image.Transpose.ROTATE_90}[turn])
+                    w,h=im.size
+                    upright+=1
+                assert (kind,x,y,w,h)==(3,0,0,*size)
                 assert im.size==size
                 if cmd==209 and timed:
                     screen.sendall(struct.pack('<cH5I',b'M',packed&1023,500,40,1200,0,80))
@@ -82,6 +91,8 @@ def exercise(panel,small,timed,audio,window=False):
             screen.sendall(struct.pack('<3sHH',b'PG2',*panel))
             try:
                 menu=frame()
+                while turn and not upright:      # the one sent before our answer
+                    menu=frame()
                 key(1)
                 frame()
                 t=time.monotonic()
@@ -105,8 +116,9 @@ def exercise(panel,small,timed,audio,window=False):
                 future.result()
                 raise
         future.result(timeout=8)
+        assert not turn or upright>20,upright
         print('OK • Comète, pause, reprise, retour',panel,size,'M',measured,'PCM',pcm,
-              '• deux images' if window else '',flush=True)
+              '• deux images' if window else '',f'• {upright} images droites' if turn else '',flush=True)
 
 
 def sharp():
@@ -143,5 +155,6 @@ def sharp():
 def check():
     exercise((1024,600),False,False,False)
     exercise((1280,720),True,True,True,True)
+    exercise((1280,720),False,True,True,True,turn=1)
     sharp()
     print('Autotest catalogue 4 OK',flush=True)
