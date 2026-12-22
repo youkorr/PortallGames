@@ -110,9 +110,9 @@ def context():
         "                break\n"
         "\n"
         "    def keys(self):\n")
-    hall = edition.replace_once(hall, "count=5 if settings else", "count=6 if settings else")
+    hall = edition.replace_once(hall, "count=5 if settings else", "count=7 if settings else")
     hall = edition.replace_once(hall, "self.toggle(('small','online','audio')[self.option-2])",
-                                "self.toggle(('small','online','audio','still')[self.option-2])")
+                                "self.toggle(('small','wide','online','audio','still')[self.option-2])")
     files['salon.py'] = hall.encode()
     pump = edition.replace_once(files['transport.py'].decode(), "packet=app.picture(im,number,pace.q if live else 91)",
                                 "packet=app.picture(im,number,pace.q if live else getattr(session.view,'quality',91))")

@@ -7,7 +7,7 @@ and every core whose licence forbids commercial use.
 import re
 
 NAME = "PortallRetro"
-IMAGE = "portallretro:1.1"
+IMAGE = "portallretro:1.2"
 OWNER = "portallretro-1"
 # Systems removed from the public catalogue.
 EXCLUDED = ("psvita", "xbox", "xbox360", "fbneo")
@@ -123,6 +123,22 @@ STRINGS = {
 
 # New rows for the PortallRetro menu (menu.py), appended after the shared rows.
 NEW_STRINGS = {
+    "format": ("Picture format", "Format de l’image", "Formato de imagen", "Bildformat", "Formato immagine",
+               "Formato da imagem", "Beeldformaat", "Format obrazu", "Görüntü biçimi", "画面の比率"),
+    "asmade": ("Original", "Original", "Original", "Original", "Originale", "Original", "Origineel", "Oryginalny",
+               "Orijinal", "オリジナル"),
+    "filled": ("Full screen", "Plein écran", "Pantalla completa", "Vollbild", "Schermo intero", "Ecrã inteiro",
+               "Volledig scherm", "Pełny ekran", "Tam ekran", "全画面"),
+    "formathelp": ("Full screen widens the 4:3 picture of TV consoles (PS1, PS2, N64…).",
+                   "Plein écran élargit l’image 4:3 des consoles de salon (PS1, PS2, N64…).",
+                   "Pantalla completa ensancha la imagen 4:3 de las consolas (PS1, PS2, N64…).",
+                   "Vollbild verbreitert das 4:3-Bild der TV-Konsolen (PS1, PS2, N64…).",
+                   "Schermo intero allarga l’immagine 4:3 delle console da TV (PS1, PS2, N64…).",
+                   "Ecrã inteiro alarga a imagem 4:3 das consolas de TV (PS1, PS2, N64…).",
+                   "Volledig scherm verbreedt het 4:3-beeld van tv-consoles (PS1, PS2, N64…).",
+                   "Pełny ekran poszerza obraz 4:3 konsol telewizyjnych (PS1, PS2, N64…).",
+                   "Tam ekran, TV konsollarının 4:3 görüntüsünü genişletir (PS1, PS2, N64…).",
+                   "全画面は据え置き機の 4:3 映像を横に広げます（PS1、PS2、N64…）。"),
     "continue": ("Continue", "Reprendre", "Continuar", "Weiterspielen", "Continua", "Continuar",
                  "Verder spelen", "Kontynuuj", "Devam et", "続きから"),
     "surprise": ("Surprise me", "Au hasard", "Al azar", "Zufall", "A caso", "Aleatório",

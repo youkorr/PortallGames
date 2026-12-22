@@ -21,7 +21,7 @@ fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md)
   de remplacement (compatibilité moindre). Avec votre BIOS, Beetle Saturn reste utilisé. La variable Docker
   `PG_SATURN=beetle` ou `PG_SATURN=yabause` force l’un des deux.
 - L’image est toujours construite à partir de Debian, sans reprendre une ancienne image PortallGames.
-- Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.1`, `PortallRetro`,
+- Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.2`, `PortallRetro`,
   `/mnt/user/appdata/portallretro` et partage `PortallRetro` sur Unraid, `/opt/portallretro` ailleurs.
 - L’image est construite sur la machine de chaque joueur : les émulateurs viennent directement de Libretro et
   PortallRetro n’en redistribue aucun binaire.
@@ -47,7 +47,7 @@ Prérequis : Unraid x86-64 avec Docker, accès Internet pendant la construction,
 5. Copier ses propres jeux dans `PortallRetro/roms/<console>`, par exemple `roms/snes`. Les BIOS personnels vont
    dans `roms/bios/<console>` (voir [LICENCES.md](LICENCES.md) pour savoir lesquels sont nécessaires).
 
-Mise à jour : `bash PortallRetro.sh preparer`, puis dans Unraid **Modifier → Référentiel** : `portallretro:1.1` →
+Mise à jour : `bash PortallRetro.sh preparer`, puis dans Unraid **Modifier → Référentiel** : `portallretro:1.2` →
 **Appliquer**. L’ancienne image reste disponible : le script affiche son nom pour revenir en arrière. Diagnostic en lecture
 seule : `bash PortallRetro.sh diagnostic`. Essai isolé d’un jeu par console : `bash PortallRetro.sh jeux snes`.
 
@@ -136,8 +136,15 @@ Réglages → Profil vidéo :
 
 - **Fluide** : image plus petite, agrandie par le P4. La cadence la plus haute.
 - **Natif** : image à la taille de l’écran.
-- **Netteté** : comme Natif, et les jeux PSP sont dessinés quatre fois plus finement en largeur et en hauteur, puis
-  réduits à la taille de l’écran, sans agrandissement. Les images sont plus lourdes. Les autres consoles restent comme en Natif.
+- **Netteté** : comme Natif, et les jeux sont dessinés plus finement puis réduits à la taille de l’écran : PSP quatre
+  fois en largeur et en hauteur, PS1 et PS2 deux fois. Les images sont plus lourdes et le serveur travaille plus. Les
+  vidéos contenues dans les jeux gardent leur définition d’origine. Les autres consoles restent comme en Natif.
+
+Réglages → Format de l’image, au prochain lancement d’un jeu :
+
+- **Original** : l’image 4:3 des consoles de salon, avec des bords noirs à gauche et à droite.
+- **Plein écran** : elle est élargie à tout l’écran. En PS2 avec PCSX2, le mode large du jeu est activé quand
+  l’émulateur connaît un correctif pour lui : rien n’est alors déformé. Les consoles portables ne changent pas.
 
 ---
 
@@ -166,4 +173,5 @@ On the touch screen, swipe up or down to change console and left or right to cha
 select it, then the big cover (or the framed tile) to play.
 
 Settings → Video profile: **Smooth** (smaller picture, enlarged by the P4, highest rate), **Native** (the panel's own
-size) or **Sharp** (like Native, with PSP games drawn four times finer each way, then reduced to the panel; heavier pictures).
+size) or **Sharp** (like Native, with PSP games drawn four times finer each way, PS1 and PS2 games twice, then reduced to the
+panel; heavier pictures). Settings → Picture format: **Original** (4:3 with black borders) or **Full screen** (widened).

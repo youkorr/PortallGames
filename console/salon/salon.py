@@ -189,6 +189,7 @@ class Session(app.Session):
 
     def launch(self):
         self.retro.sound_enabled=bool(self.lib.cfg.get('audio'))
+        self.retro.wide=bool(self.lib.cfg.get('wide'))
         self.retro.sharp=profile(self.lib.cfg)=='sharp' and self.size==self.panel
         try:
             if self.pending.platform in ('wii','gamecube'):

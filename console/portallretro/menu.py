@@ -595,17 +595,18 @@ class Deck(Base):
                 ('language', t('name') + '  ›', ''),
                 ('pads', t('test') + '  ›', ''),
                 ('profile', *deck.video(cfg)),
+                ('format', t('filled' if cfg.get('wide') else 'asmade'), t('formathelp')),
                 ('online', t('on' if cfg.get('online') else 'off'), t('privacy')),
                 ('audio', t('on' if cfg.get('audio') else 'off'), t('audiohelp')),
                 ('motion', t('off' if cfg.get('still') else 'on'), t('motionhelp')))):
-            y = 142 + n * 67
-            box = (30, y, w - 30, y + 60)
+            y = 140 + n * 57
+            box = (30, y, w - 30, y + 52)
             self.targets['option:' + str(n)] = box
             d.rounded_rectangle(box, 12, CARD, FOCUS if state.option == n else None, 2)
-            write(d, (50, y + (26 if hint else 37)), t(name), 19, TEXT, 'SemiBold', limit=w - 304)
-            write(d, (w - 50, y + (26 if hint else 37)), value, 17, TEXT, 'Medium', 'rs', 190)
+            write(d, (50, y + (23 if hint else 33)), t(name), 19, TEXT, 'SemiBold', limit=w - 304)
+            write(d, (w - 50, y + (23 if hint else 33)), value, 17, TEXT, 'Medium', 'rs', 190)
             if hint:
-                write(d, (50, y + 48), hint, 14, SOFT, 'Regular', limit=w - 100)
+                write(d, (50, y + 43), hint, 14, SOFT, 'Regular', limit=w - 100)
 
     def home(self, lib, state):
         self.units = self.canvas

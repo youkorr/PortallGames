@@ -189,7 +189,7 @@ class Shelves(unittest.TestCase):
 
     def test_still_setting(self):
         self.s.action('settings')
-        self.s.action('option:5')
+        self.s.action('option:6')
         self.assertTrue(self.lib.cfg['still'])
         self.s.action('back')
         self.s.render()

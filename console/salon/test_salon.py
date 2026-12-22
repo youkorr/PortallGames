@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 from covers import Covers, links
 from salon import Session, profile
-from retro import config, FINE
+from retro import config, FINE, WIDE, TELEVISION
 from shelf import Shelf
 from transport import logical_size, render_size, Pace
 
@@ -153,7 +153,7 @@ class Salon(unittest.TestCase):
             self.assertIs(s.retro.sharp,expect)
 
     def test_fine_picture(self):
-        options=FINE['psp']
+        options=FINE['ppsspp']
         game=Mock(platform='psp',engine='')
         plain,fine=config(self.data,game),config(self.data,game,options,self.data)
         self.assertIn('video_smooth = "false"',plain)
@@ -161,6 +161,14 @@ class Salon(unittest.TestCase):
         self.assertIn('video_smooth = "true"',fine)
         self.assertIn('core_options_path',fine)
         self.assertEqual((self.data/'core-options.cfg').read_text(),'ppsspp_internal_resolution = "1920x1088"\n')
+
+    def test_wide_picture(self):
+        game=Mock(platform='ps2',engine='')
+        self.assertIn('video_force_aspect = "true"',config(self.data,game))
+        wide=config(self.data,game,WIDE['pcsx2'],self.data,True)
+        self.assertIn('aspect_ratio_index = "24"',wide)
+        self.assertEqual((self.data/'core-options.cfg').read_text(),'pcsx2_widescreen_hint = "enabled (16:9)"\n')
+        self.assertFalse(TELEVISION & {'gb','gbc','gba','nds','3ds','psp','gamegear','lynx','mame','ps3','wiiu'})
 
     def test_pacing(self):
         for panel,expect in [((1280,720),(1024,576)),((720,1280),(576,1024)),

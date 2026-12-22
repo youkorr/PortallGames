@@ -56,7 +56,7 @@ class Package(unittest.TestCase):
         self.assertIn("g>(100 if game.platform=='megadrive' else 165)", screens['games.py'])
         self.assertIn('from menu import Deck', screens['salon.py'])
         self.assertIn('self.view.navigate(self.lib,event)', screens['salon.py'])
-        self.assertIn("'audio','still'", screens['salon.py'])
+        self.assertIn("'small','wide','online','audio','still'", screens['salon.py'])
         self.assertIn('system/plex/IBMPlexSans-SemiBold.woff', dockerfile)
         self.assertNotIn('fonts-ibm-plex', dockerfile)
         self.assertIn('motionhelp|', screens['strings.txt'])

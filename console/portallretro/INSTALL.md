@@ -100,7 +100,8 @@ refresh. Which consoles take a BIOS of your own is in [LICENCES.md](LICENCES.md)
 | HOME, or Select + Start held | the launcher's own menu |
 
 **Video profile** (settings): **Smooth** sends a smaller picture, enlarged by the board, and gives the highest rate:
-start with it. **Native** has the size of the screen. **Sharp** is Native with PSP games drawn finer.
+start with it. **Native** has the size of the screen. **Sharp** is Native with PSP, PS1 and PS2 games drawn finer.
+**Picture format**: **Original** keeps the 4:3 picture of TV consoles, **Full screen** widens it to the whole panel.
 Sound is experimental and off by default. With Bluetooth headphones on the board, Wi-Fi gets slower.
 
 ## If something is wrong

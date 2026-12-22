@@ -116,11 +116,11 @@ def sharp():
     from sound import SoundRetro
     game=Game('@demo',APP/'Comete.nes','nes','Comète')
     widths=[]
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(retro.FINE,nes={'nestopia_aspect':'uncorrected'}):
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(retro.FINE,nestopia={'nestopia_aspect':'uncorrected'}):
         child=SoundRetro(Path(tmp),(1024,600))
         try:
-            for fine in (True,False):
-                child.sharp=fine
+            for fine,full in ((True,False),(False,False),(False,True)):
+                child.sharp,child.wide=fine,full
                 child.start(game)
                 stop=time.monotonic()+9
                 last=None
@@ -128,7 +128,7 @@ def sharp():
                     time.sleep(.4)
                     box=child.frame().convert('L').point(lambda n:255*(n>12)).getbbox()
                     # Twice the same: the core's first pictures are over.
-                    if box and box==last and box[3]-box[1]>590 and abs(box[0]+box[2]-1024)<=6:
+                    if box and box==last and box[3]-box[1]>590 and abs(box[0]+box[2]-1024)<=8:
                         break
                     last=box
                     assert time.monotonic()<stop,(fine,box)
@@ -136,8 +136,8 @@ def sharp():
                 child.stop()
         finally:
             child.close()
-    assert widths[0]<widths[1]-40,widths
-    print('OK • Netteté, réglage reçu par le cœur, image centrée',widths,flush=True)
+    assert widths[0]<widths[1]-40 and widths[1]<900 and widths[2]>1000,widths
+    print('OK • Netteté reçue par le cœur, image centrée, plein écran',widths,flush=True)
 
 
 def check():

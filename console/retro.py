@@ -15,10 +15,21 @@ from PIL import ImageGrab
 from library import APP
 
 NEUTRAL = bytes(16)
-# "Sharp" video profile: the core draws much finer than the console did, and RetroArch reduces that
+# "Sharp" video profile, by core: it draws finer than the console did, and RetroArch reduces that
 # picture to the same place and size as in Native, which also smooths the edges. Without it PPSSPP
-# draws at 480x272 and the picture is enlarged more than twice.
-FINE = {"psp": {"ppsspp_internal_resolution": "1920x1088"}}
+# draws at 480x272 and the picture is enlarged more than twice. Twice the PS2's and PS1's own size
+# already covers a 600-line panel. Films inside a game keep the size they were recorded in.
+FINE = {
+    "ppsspp": {"ppsspp_internal_resolution": "1920x1088"},
+    "pcsx2": {"pcsx2_upscale_multiplier": "2x"},
+    "play": {"play_res_multi": "2x"},
+    "pcsx_rearmed": {"pcsx_rearmed_neon_enhancement_enable": "enabled"},
+}
+# "Full screen" picture format, for consoles made for a 4:3 television: the picture fills the panel.
+# PCSX2 also applies the game's own widescreen patch when it knows one: nothing is stretched then.
+WIDE = {"pcsx2": {"pcsx2_widescreen_hint": "enabled (16:9)"}}
+TELEVISION = {"nes", "snes", "megadrive", "megacd", "mastersystem", "sg1000", "n64", "psx", "ps2", "gamecube", "wii",
+              "dreamcast", "saturn", "neogeo", "fbneo", "xbox", "atari2600", "atari7800", "atarist", "amiga"}
 
 
 def driver_for(platform):
@@ -81,7 +92,7 @@ def controls(mask, axes, platform):
     return struct.pack("<I4h2H", mask, *axes)
 
 
-def config(data, game, core=None, folder=None):
+def config(data, game, core=None, folder=None, wide=False):
     saves = data / "saves" / game.platform
     saves.mkdir(parents=True, exist_ok=True)
     # PSP assets live in the image. Save files and optional BIOS files live on the host.
@@ -105,6 +116,9 @@ def config(data, game, core=None, folder=None):
     if game.platform == "psp":
         # PPSSPP 2 offers VR views RetroArch does not know, twice per frame: 120 log lines a second.
         options.update(frontend_log_level="2")
+    if wide:
+        # 24 is ASPECT_RATIO_FULL. video_force_aspect alone keeps the core's ratio.
+        options.update(aspect_ratio_index="24", video_force_aspect="false", video_smooth="true")
     if core:
         chosen = folder / "core-options.cfg"
         chosen.write_text(lines(core))
@@ -122,6 +136,7 @@ def field(value):
 
 class Retro:
     sharp = False   # the "Sharp" video profile (FINE)
+    wide = False    # the "Full screen" picture format (WIDE)
 
     def __init__(self, data, size):
         self.data = data
@@ -165,10 +180,12 @@ class Retro:
         if not self.conn:
             self.screen()
         cfg = self.folder / "retroarch.cfg"
-        core = FINE.get(game.platform) if self.sharp else None
-        cfg.write_text(config(self.data, game, core, self.folder))
-        if core:
-            print("Netteté •", game.platform, "dessin", *core.values(), flush=True)
+        name = game.core.name.removesuffix("_libretro.so")
+        wide = self.wide and game.platform in TELEVISION
+        core = {**(FINE.get(name, {}) if self.sharp else {}), **(WIDE.get(name, {}) if wide else {})}
+        cfg.write_text(config(self.data, game, core, self.folder, wide))
+        if core or wide:
+            print("Image •", game.platform, name, "plein écran" if wide else "format d'origine", *core.values(), flush=True)
         mode = os.getenv("PG_RENDER","cpu")
         driver = driver_for(game.platform)
         if game.platform in ("xbox", "xbox360", "psvita", "ps3"):

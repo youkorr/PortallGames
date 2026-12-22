@@ -43,6 +43,7 @@ def test(data,game,fixture):
         print('BLOQUÉ',game.platform,reason,'roms/bios/ps2' if reason=='ps2bios' else '',flush=True)
         return 2
     retro=SoundRetro(data,(640,480) if fixture else (1024,600))
+    retro.sharp=retro.wide=os.getenv('PG_TEST_FINE')=='1'
     try:
         retro.start(game)
         began=time.monotonic()
@@ -105,7 +106,7 @@ def launch(args):
         logs.seek(0)
         lines=logs.read(2*1024**2).decode(errors='replace').splitlines()
         for line in lines:
-            if line.startswith(('IMAGE ','ARRÊT','BLOQUÉ','MIRE OK','PS2 •','PG système','PG vidéo')) or any(
+            if line.startswith(('IMAGE ','ARRÊT','BLOQUÉ','MIRE OK','PS2 •','Image •','PG système','PG vidéo')) or any(
                 k in line for k in ('Starting core =','[Vulkan]: Using GPU:', '[GLCore]: Vendor:')):
                 print(line,flush=True)
         if status and status!=2:
@@ -119,7 +120,10 @@ def main(args):
     if args and args[0]=='--child':
         return child(args[1:])
     if args==['--fixtures']:
-        return int(any([launch([s]) for s in ('wii','gamecube','ps2',*CARDS)]))
+        failed=any([launch([s]) for s in ('wii','gamecube','ps2',*CARDS)])
+        # Again with the Sharp profile and the full-screen format.
+        os.environ['PG_TEST_FINE']='1'
+        return int(any([launch([s]) for s in ('ps2','psx')]) or failed)
     with tempfile.TemporaryDirectory() as work:
         data=Path(work)
         if (DATA/'salon.json').is_file():
