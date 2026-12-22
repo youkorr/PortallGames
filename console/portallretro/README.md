@@ -128,14 +128,14 @@ selon le Launcher, l’émulateur et le jeu.
 Au doigt : glisse vers le haut ou le bas pour changer de console, vers la gauche ou la droite pour changer
 de jeu ; touche une vignette pour la sélectionner, puis la grande jaquette (ou la vignette encadrée) pour jouer.
 
----
-
 Réglages → Profil vidéo :
 
 - **Fluide** : image plus petite, agrandie par le P4. La cadence la plus haute.
 - **Natif** : image à la taille de l’écran.
 - **Netteté** : comme Natif, et les jeux PSP sont dessinés quatre fois plus finement en largeur et en hauteur, puis
   réduits de moitié, sans agrandissement. Les images sont plus lourdes. Les autres consoles restent comme en Natif.
+
+---
 
 ## English
 
