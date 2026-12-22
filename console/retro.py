@@ -15,6 +15,25 @@ from PIL import ImageGrab
 from library import APP
 
 NEUTRAL = bytes(16)
+# "Sharp" video profile: the core draws much finer than the console did, and RetroArch halves
+# that picture into the middle of the screen, which also smooths the edges. Without it PPSSPP
+# draws at 480x272 and the picture is enlarged more than twice.
+FINE = {"psp": ((960, 544), {"ppsspp_internal_resolution": "1920x1088"})}
+
+
+def fine_picture(platform, size):
+    """(x, y, width, height) on a screen of this size and the core's options, or None."""
+    if platform not in FINE:
+        return None
+    (w, h), options = FINE[platform]
+    sw, sh = size
+    if sw < w or sh < h:
+        return None
+    if min(sw / w, sh / h) >= 1.25:
+        # A larger screen: fill it, a little less reduced.
+        k = min(sw / w, sh / h)
+        w, h = int(w * k) // 2 * 2, int(h * k) // 2 * 2
+    return ((sw - w) // 2, (sh - h) // 2, w, h), options
 
 
 def driver_for(platform):
@@ -77,7 +96,7 @@ def controls(mask, axes, platform):
     return struct.pack("<I4h2H", mask, *axes)
 
 
-def config(data, game, exact=False):
+def config(data, game, fine=None, folder=None):
     saves = data / "saves" / game.platform
     saves.mkdir(parents=True, exist_ok=True)
     # PSP assets live in the image. Save files and optional BIOS files live on the host.
@@ -90,7 +109,7 @@ def config(data, game, exact=False):
     options = dict(video_driver=driver, video_context_driver="vk_x" if driver=="vulkan" else "x", video_fullscreen="true",
                    video_windowed_fullscreen="true", video_vsync="false", vrr_runloop_enable="true", fastforward_ratio="1.0",
                    midi_driver="null", video_smooth="false",
-                   video_force_aspect="true", video_scale_integer="true" if exact else "false", video_threaded="false", audio_enable="true", audio_driver="sdl2", audio_sync="false",
+                   video_force_aspect="true", video_threaded="false", audio_enable="true", audio_driver="sdl2", audio_sync="false",
                    input_driver="x", input_autodetect_enable="false", input_joypad_driver="null",
                    input_enable_hotkey="rctrl", input_exit_emulator="escape",
                    quit_press_twice="false", config_save_on_exit="false", gamemode_enable="false",
@@ -98,6 +117,21 @@ def config(data, game, exact=False):
                    system_directory=system, savefile_directory=saves, savestate_directory=saves,
                    autosave_interval="10", core_info_cache_enable="false",
                    libretro_info_path="/usr/share/libretro/info", assets_directory="/usr/share/libretro/assets")
+    if game.platform == "psp":
+        # PPSSPP 2 offers VR views RetroArch does not know, twice per frame: 120 log lines a second.
+        options.update(frontend_log_level="2")
+    if fine:
+        (x, y, w, h), core = fine
+        chosen = folder / "core-options.cfg"
+        chosen.write_text(lines(core))
+        # 23: the custom viewport.
+        options.update(aspect_ratio_index="23", custom_viewport_x=x, custom_viewport_y=y,
+                       custom_viewport_width=w, custom_viewport_height=h, video_smooth="true",
+                       global_core_options="true", core_options_path=chosen)
+    return lines(options)
+
+
+def lines(options):
     return "".join(f'{key} = "{value}"\n' for key, value in options.items())
 
 
@@ -106,8 +140,7 @@ def field(value):
 
 
 class Retro:
-    exact = False   # the console's own pixels, one for one (salon/transport.py original_size)
-    core_options = {}
+    sharp = False   # the "Sharp" video profile (FINE)
 
     def __init__(self, data, size):
         self.data = data
@@ -151,12 +184,10 @@ class Retro:
         if not self.conn:
             self.screen()
         cfg = self.folder / "retroarch.cfg"
-        text = config(self.data, game, self.exact)
-        if self.core_options:
-            chosen = self.folder / "core-options.cfg"
-            chosen.write_text("".join(f'{key} = "{value}"\n' for key, value in self.core_options.items()))
-            text += f'global_core_options = "true"\ncore_options_path = "{chosen}"\n'
-        cfg.write_text(text)
+        fine = fine_picture(game.platform, self.size) if self.sharp else None
+        cfg.write_text(config(self.data, game, fine, self.folder))
+        if fine:
+            print("Netteté •", game.platform, "dessin", *fine[1].values(), "• image %d × %d" % fine[0][2:], flush=True)
         mode = os.getenv("PG_RENDER","cpu")
         driver = driver_for(game.platform)
         if game.platform in ("xbox", "xbox360", "psvita", "ps3"):

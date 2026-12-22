@@ -116,6 +116,13 @@ def lines(title,pt,width,rows):
     return out
 
 
+def video(cfg):
+    """The video profile's name and its line of help."""
+    if cfg.get('small') or not cfg.get('sharp'):
+        return t('fast' if cfg.get('small') else 'native'),t('restart')
+    return t('sharp'),t('sharphelp')
+
+
 class Deck(View):
     def __init__(self,size,covers):
         super().__init__(size)
@@ -310,7 +317,7 @@ class Deck(View):
             for n,(name,value,hint) in enumerate((
                 ('language',t('name')+'  ›',''),
                 ('pads',t('test')+'  ›',''),
-                ('profile',t('fast' if lib.cfg.get('small') else 'native'),t('restart')),
+                ('profile',*video(lib.cfg)),
                 ('online',t('on' if lib.cfg.get('online') else 'off'),t('privacy')),
                 ('audio',t('on' if lib.cfg.get('audio') else 'off'),t('audiohelp')))):
                 y=146+n*80

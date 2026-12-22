@@ -605,7 +605,7 @@ class Deck(Base):
         for n, (name, value, hint) in enumerate((
                 ('language', t('name') + '  ›', ''),
                 ('pads', t('test') + '  ›', ''),
-                ('profile', t('fast' if cfg.get('small') else 'native'), t('restart')),
+                ('profile', *deck.video(cfg)),
                 ('online', t('on' if cfg.get('online') else 'off'), t('privacy')),
                 ('audio', t('on' if cfg.get('audio') else 'off'), t('audiohelp')),
                 ('motion', t('off' if cfg.get('still') else 'on'), t('motionhelp')))):

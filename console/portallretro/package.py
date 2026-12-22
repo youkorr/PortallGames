@@ -1,6 +1,6 @@
 """Build downloads/PortallRetro.sh, the public edition installer, from the shared sources.
 
-python3 -B console/portallretro/package.py            write the installer and the PSP trial
+python3 -B console/portallretro/package.py            write the installer and the update
 python3 -B console/portallretro/package.py --stage D  write the build context to D, for local tests
 """
 import base64
@@ -20,9 +20,8 @@ salon = repo/'console/salon'
 sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
-TRIALS = {'essai-psp': ('1', "la PSP envoyée à sa taille d'origine, en couleurs complètes."),
-          'essai-psp-hd': ('hd', "la PSP dessinée deux fois plus finement (960×544) et affichée sans agrandissement.")}
-TRIAL = 'retro.py salon.py transport.py test_stream.py test_original.py'.split()
+# What downloads/PortallRetro-nettete.sh lays over a local 1.0 (nettete.sh).
+UPDATE = 'retro.py salon.py deck.py menu.py strings.txt test_salon.py test_stream.py'.split()
 
 
 def context():
@@ -31,7 +30,7 @@ def context():
         (community, 'pad.c probe.py dol.py games.py cards.py ps2card.py diagnostic.py cores.py'),
         (repo/'console', 'app.py ui.py adapters.sh'),
         (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py test_window.py '
-                'test_resources.py test_team.py test_original.py strings.txt language.py players.py resources.py bios.py'),
+                'test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
         (repo/'auto', 'connect.py'), (repo/'client', 'icon.png'),
         (here, 'Dockerfile install.py edition.py extras.py menu.py test_edition.py test_extras.py test_menu.py '
                 'MENTIONS-LEGALES.md LICENCES.md')]:
@@ -174,15 +173,11 @@ def main(args):
     template = (here/'installer.sh').read_text()
     template = edition.replace_once(template, '@ARCHIVE@', payload)
     (repo/'downloads/PortallRetro.sh').write_text(template)
-    # The PSP trials: the same sources over the local image, each under its own tag (essai-psp.sh).
-    payload = base64.encodebytes(archive({n: files[n] for n in TRIAL})).decode().strip()
+    payload = base64.encodebytes(archive({n: files[n] for n in UPDATE})).decode().strip()
     same = '\n'.join(f'{hashlib.sha256(data).hexdigest()}  {n}' for n, data in sorted(files.items())
-                     if n.endswith('.py') and n not in TRIAL and n != 'install.py')
-    template = edition.replace_once((here/'essai-psp.sh').read_text(), '@ARCHIVE@', payload)
-    template = edition.replace_once(template, '@SOMMES@', same)
-    for tag, (mode, title) in TRIALS.items():
-        (repo/f'downloads/PortallRetro-{tag}.sh').write_text(
-            template.replace('@TAG@', tag).replace('@MODE@', mode).replace('@TITRE@', title))
+                     if n.endswith('.py') and n not in UPDATE and n != 'install.py')
+    template = edition.replace_once((here/'nettete.sh').read_text(), '@ARCHIVE@', payload)
+    (repo/'downloads/PortallRetro-nettete.sh').write_text(edition.replace_once(template, '@SOMMES@', same))
 
 
 if __name__ == '__main__':

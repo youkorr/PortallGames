@@ -173,7 +173,7 @@ grep -E '^OK •|^Autotest|^DRM OK|\[GL\]: Vendor:' "$tmp/check.log" || true
 grep -Fq 'Autotest catalogue 4 OK' "$tmp/check.log" || fail 'Test incomplet.'
 if [[ $mode == intel ]]; then
     renderer=$(grep -F '[GL]: Vendor:' "$tmp/check.log" | tail -1)
-    [[ $renderer =~ Renderer:.*[Ii]ntel && $(grep -c '^DRM OK' "$tmp/check.log") -ge 2 ]] || fail 'Rendu Intel non confirmé.'
+    [[ $renderer =~ Renderer:.*[Ii]ntel && $(grep -c '^DRM OK' "$tmp/check.log") == 2 ]] || fail 'Rendu Intel non confirmé.'
 fi
 docker image tag "$built" "$image"
 echo "Catalogue 4 prêt • $image"

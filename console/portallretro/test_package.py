@@ -15,7 +15,7 @@ sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
 SCRIPT = repo/'downloads/PortallRetro.sh'
-TRIALS = {tag: repo/f'downloads/PortallRetro-{tag}.sh' for tag in ('essai-psp', 'essai-psp-hd')}
+UPDATE = repo/'downloads/PortallRetro-nettete.sh'
 
 
 def payload():
@@ -73,28 +73,22 @@ class Package(unittest.TestCase):
                      'aucun jeu, BIOS, clé ni licence de jeu inclus', 'docker compose up -d'):
             self.assertIn(text, script)
 
-    def test_psp_trials(self):
-        for tag, path in TRIALS.items():
-            with self.subTest(tag=tag):
-                self.trial(tag, path)
-
-    def trial(self, tag, path):
-        """A trial changes a new tag only, and checks the local image first."""
-        text = path.read_text()
-        self.assertNotIn('@', re.sub(r'\$\{?\w+\[@\]\}?|\$@|"\$\{opts\[@\]\}"', '', text.split("<<'PG_SUMS'")[0]))
-        subprocess.run(['bash', '-n', str(path)], check=True)
+    def test_update(self):
+        """The update makes a new tag only, checks the local image first, and leaves no file of another version."""
+        text = UPDATE.read_text()
+        subprocess.run(['bash', '-n', str(UPDATE)], check=True)
         self.assertEqual(re.findall(r'docker image tag .*', text), ['docker image tag "$built" "$image"'])
-        self.assertIn(f'image=portallretro:{tag}\n', text)
+        self.assertIn('image=portallretro:nettete\n', text)
         self.assertNotRegex(text, r'docker (rm|rmi|stop|kill|volume|system)|--privileged|curl')
         sums = dict(reversed(line.split('  ')) for line in text.split("<<'PG_SUMS'\n")[1].split('\nPG_SUMS\n')[0].splitlines())
         blob = text.split("<<'PG_FILES' | tar xzf - -C \"$tmp/image\"\n")[1].split('\nPG_FILES\n')[0]
-        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(blob))) as trial, payload() as full:
-            for name in trial.getnames():
-                self.assertEqual(trial.extractfile(name).read(), full.extractfile(name).read(), name)
+        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(blob))) as update, payload() as full:
+            for name in update.getnames():
+                self.assertEqual(update.extractfile(name).read(), full.extractfile(name).read(), name)
             for name, digest in sums.items():
                 self.assertEqual(hashlib.sha256(full.extractfile(name).read()).hexdigest(), digest, name)
             python = {n for n in full.getnames() if n.endswith('.py')} - {'install.py'}
-            self.assertEqual(python, set(sums) | set(trial.getnames()))
+            self.assertEqual(python, set(sums) | {n for n in update.getnames() if n.endswith('.py')})
 
     def test_help(self):
         out = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, check=True).stdout
@@ -102,10 +96,9 @@ class Package(unittest.TestCase):
         self.assertIn('aucun jeu, BIOS', out)
 
     def test_reproducible(self):
-        files = [SCRIPT, *TRIALS.values()]
-        before = [f.read_bytes() for f in files]
+        before = SCRIPT.read_bytes(), UPDATE.read_bytes()
         subprocess.run([sys.executable, '-B', str(here/'package.py')], check=True)
-        self.assertEqual(before, [f.read_bytes() for f in files])
+        self.assertEqual(before, (SCRIPT.read_bytes(), UPDATE.read_bytes()))
 
 
 if __name__ == '__main__':

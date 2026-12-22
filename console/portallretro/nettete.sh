@@ -1,11 +1,11 @@
 #!/bin/bash
-# PortallRetro • essai : @TITRE@
-# Crée l'image portallretro:@TAG@ à partir de l'image locale portallretro:1.0. Rien n'est téléchargé.
+# PortallRetro • réglage vidéo Netteté : jeux PSP dessinés plus finement. Fluide et Natif restent disponibles.
+# Crée l'image portallretro:nettete à partir de l'image locale portallretro:1.0. Rien n'est téléchargé.
 # Ne modifie ni 1.0, ni le conteneur, ni les jeux, ni les sauvegardes.
 set -euo pipefail
 fail(){ echo "$*" >&2; exit 1; }
 base=portallretro:1.0
-image=portallretro:@TAG@
+image=portallretro:nettete
 owner=portallretro-1
 app=PortallRetro
 node=/dev/dri/renderD128
@@ -28,7 +28,7 @@ if [[ $mode == intel ]]; then
     opts+=(--device "$node:$node:rw" --group-add="$(stat -c %g "$node")")
 fi
 before=$(docker image inspect -f '{{.Id}}' "$base")
-tmp=$(mktemp -d /tmp/portallretro-essai.XXXXXXXX)
+tmp=$(mktemp -d /tmp/portallretro-nettete.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/sommes" <<'PG_SUMS'
 @SOMMES@
@@ -42,13 +42,12 @@ base64 -d <<'PG_FILES' | tar xzf - -C "$tmp/image"
 PG_FILES
 cat > "$tmp/image/Dockerfile" <<DOCKER
 FROM $base
-COPY --chmod=644 *.py ./
-ENV PORTALL_ORIGINAL=@MODE@
+COPY --chmod=644 *.py strings.txt ./
 DOCKER
 docker build --pull=false --network none --iidfile "$tmp/.built" "$tmp/image"
 built=$(cat "$tmp/.built")
-docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_extras test_menu test_window test_salon test_team test_resources test_original
-echo 'Test RetroArch : deux écrans simulés, puis un jeu à la taille de sa console'
+docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_extras test_menu test_window test_salon test_team test_resources
+echo 'Test RetroArch : deux écrans simulés, puis Netteté'
 if ! docker run "${opts[@]}" "$built" --check >"$tmp/check.log" 2>&1; then
     tail -65 "$tmp/check.log"
     fail 'Échec du test. Aucune image publiée.'
@@ -56,13 +55,13 @@ fi
 grep -E '^OK •|^Autotest|^DRM OK' "$tmp/check.log" || true
 grep -Fq 'Autotest catalogue 4 OK' "$tmp/check.log" || fail 'Test incomplet.'
 if [[ $mode == intel ]]; then
-    [[ $(grep -c '^DRM OK' "$tmp/check.log") == 3 ]] || fail 'Rendu Intel non confirmé.'
+    [[ $(grep -c '^DRM OK' "$tmp/check.log") == 2 ]] || fail 'Rendu Intel non confirmé.'
 fi
 docker image tag "$built" "$image"
-[[ $(docker image inspect -f '{{.Id}}' "$base") == "$before" ]] || fail "$base a changé pendant l'essai."
+[[ $(docker image inspect -f '{{.Id}}' "$base") == "$before" ]] || fail "$base a changé pendant la préparation."
 echo
-echo "Essai prêt • $image"
+echo "Image prête • $image"
 docker image inspect -f '{{index .RepoTags 0}} {{.Id}}' "$image"
 echo "Inchangée  • $base $before"
-echo "Aucun service modifié. Unraid → Docker → $app → Modifier → Repository : $image → Appliquer."
+echo "Aucun service modifié. Unraid → Docker → $app → Modifier → Référentiel : $image → Appliquer."
 echo "Retour : remettre $base au même endroit → Appliquer."

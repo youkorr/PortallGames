@@ -28,42 +28,13 @@ PANEL=b'\0\0\xff\xe4PG6\x03'+bytes(8)
 BUDGET_KIO={(816,480):45,(1024,600):65}
 BUDGET_PER_PIXEL=.115
 Q_FLOOR=40
-# Consoles sent at their own size, in full colour (4:4:4), and enlarged by the P4: the server
-# no longer enlarges the picture before the JPEG, which then weighs less for more detail.
-# The app takes its picture size once per connection, so the server connects again when such a
-# game starts and when it ends. Off unless PORTALL_ORIGINAL=1.
-# PORTALL_ORIGINAL=hd: the emulator draws the game twice as fine instead, and the picture is the
-# panel's own size: 960x544 shown one for one in the middle of 1024x600, nothing is enlarged.
-ORIGINAL={'psp':(480,272)}
-HD={'psp':((960,544),{'ppsspp_internal_resolution':'960x544'})}
-ORIGINAL_KIO=45
-ORIGINAL_TOP=90
 
 
-def original_size(platform,panel):
-    """Picture size for a console sent at its own size: its width, the panel's shape, or None."""
-    mode=os.environ.get('PORTALL_ORIGINAL','').strip()
-    if mode=='hd' and platform in HD:
-        (w,h),_=HD[platform]
-        return panel if panel[0]>=w and panel[1]>=h else None
-    if mode!='1' or platform not in ORIGINAL:
-        return None
-    w,h=ORIGINAL[platform]
-    pw,ph=panel
-    if pw<ph or pw<w*3//2 or ph<h*3//2:
-        return None
-    # A multiple of 8 for the P4's JPEG engine (16 across), and never less than the console's lines.
-    tall=max(h,int(w*ph/pw/8+.5)*8)
-    return (w,tall) if tall<=h+48 else None
-
-
-def budget(size,original=False):
+def budget(size):
     """Bytes a picture of this size may take, 0 for no limit."""
     forced=os.environ.get('PORTALL_BUDGET_KIO','').strip()
     if forced.isdigit():
         return int(forced)*1024
-    if original:
-        return ORIGINAL_KIO*1024
     w,h=size
     kio=BUDGET_KIO.get((w,h)) or BUDGET_KIO.get((h,w))
     return kio*1024 if kio else int(w*h*BUDGET_PER_PIXEL)
@@ -103,8 +74,7 @@ def render_size(panel,small):
 
 class Pace:
     """JPEG quality: top follows the round trip (median of 24), q stays under top and under the budget."""
-    def __init__(self,ceiling=78):
-        self.ceiling=ceiling
+    def __init__(self):
         self.top=self.q=68
         self.limit=0
         self.light=0
@@ -120,7 +90,7 @@ class Pace:
                 self.top=max(52,self.top-4)
                 self.q=min(self.q,self.top)
             elif typical<.028:
-                self.top=min(self.ceiling,self.top+2)
+                self.top=min(78,self.top+2)
                 self.q=min(self.top,self.q+2)
             self.samples.clear()
 
@@ -176,12 +146,8 @@ def pump(sock,session):
     last_pad=last_ack=CLOCK()
     pace=None
     fps=app.rate()
-    original=getattr(session,'full',False)      # the console's own size, in full colour
     while True:
         session.tick()
-        leaving=getattr(session,'leaving',False)
-        if leaving and not flight:
-            return
         now=CLOCK()
         if now-last_pad>10 or (flight and now-flight[0][1]>6):
             raise TimeoutError('P4 sans réponse')
@@ -190,19 +156,17 @@ def pump(sock,session):
             pace=None
             due=0
         elif pace is None:
-            pace=Pace(ORIGINAL_TOP) if original else Pace()
+            pace=Pace()
             fps=app.rate()
-        if not leaving and len(flight)<window and (session.dirty or (live and now>=due)):
+        if len(flight)<window and (session.dirty or (live and now>=due)):
             im=panel_picture(session.render(),getattr(session,'panel',None),turn)
-            if original:
-                im.info['pg_subsampling']=0
             captured=CLOCK()
             packet=app.picture(im,number,pace.q if live else 91)
             if live:
                 packet=packet[:3]+b'\xd1'+packet[4:]
             encoded=CLOCK()
             if live:
-                pace.fit(len(packet)-16,budget(im.size,original))
+                pace.fit(len(packet)-16,budget(im.size))
             sock.sendall(packet)
             # Start the game once only, after the first picture that shows it starting.
             launch=session.pending is not None and not any(f[6] for f in flight)

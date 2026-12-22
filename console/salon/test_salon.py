@@ -5,9 +5,10 @@ import struct
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
-from PIL import Image
+from PIL import Image, ImageDraw
 from covers import Covers, links
-from salon import Session
+from salon import Session, profile
+from retro import config, fine_picture
 from shelf import Shelf
 from transport import logical_size, render_size, Pace
 
@@ -116,10 +117,54 @@ class Salon(unittest.TestCase):
         s.action('settings')
         s.action('option:2')
         check=Shelf(self.root,self.data)
+        self.assertEqual(profile(check.cfg),'sharp')
+        self.assertFalse(s.notice)
+        s.action('option:2')
+        check=Shelf(self.root,self.data)
         self.assertTrue(check.cfg['small'])
+        self.assertTrue(s.notice)
         self.assertFalse(check.cfg.get('audio'))
         self.assertFalse(check.cfg.get('online'))
         self.assertEqual(check.favorites,{'jeu.iso'})
+
+    def test_profiles(self):
+        """Smooth, Native, Sharp, both ways. Sharp draws PSP games finer, on the panel's own size only."""
+        (self.root/'psp').mkdir()
+        (self.root/'psp/Essai.iso').write_bytes(b'x')
+        lib=Shelf(self.root,self.data)
+        panel=(1024,600)
+        for size,expect in ((panel,True),((816,480),False)):
+            lib.cfg.update(small=False,sharp=False)
+            s=Session(size,lib,Mock(),panel,self.covers)
+            s.action('settings')
+            s.option=2
+            seen=[]
+            for event in ('right','right','right','left','left','left'):
+                s.action(event)
+                seen.append(profile(lib.cfg))
+            self.assertEqual(seen,['sharp','fast','native','fast','sharp','native'])
+            s.action('left')
+            s.action('left')
+            self.assertEqual(profile(lib.cfg),'sharp')
+            s.view.panel(ImageDraw.Draw(Image.new('RGB',s.view.canvas)),lib,s)
+            s.pending=lib.all[0]
+            with patch('salon.select_core',lambda g,*a:(g,None)), patch('app.Session.launch'):
+                s.launch()
+            self.assertIs(s.retro.sharp,expect)
+
+    def test_fine_picture(self):
+        options={'ppsspp_internal_resolution':'1920x1088'}
+        self.assertEqual(fine_picture('psp',(1024,600)),((32,28,960,544),options))
+        (x,y,w,h),_=fine_picture('psp',(1280,720))
+        self.assertTrue(x>=0 and y>=0 and w>1200 and abs(w/h-480/272)<.01)
+        self.assertIsNone(fine_picture('psp',(816,480)))
+        self.assertIsNone(fine_picture('ps2',(1024,600)))
+        game=Mock(platform='psp',engine='')
+        plain,fine=config(self.data,game),config(self.data,game,fine_picture('psp',(1024,600)),self.data)
+        self.assertNotIn('custom_viewport',plain)
+        for line in ('aspect_ratio_index = "23"','custom_viewport_width = "960"','video_smooth = "true"'):
+            self.assertIn(line,fine)
+        self.assertEqual((self.data/'core-options.cfg').read_text(),'ppsspp_internal_resolution = "1920x1088"\n')
 
     def test_pacing(self):
         for panel,expect in [((1280,720),(1024,576)),((720,1280),(576,1024)),

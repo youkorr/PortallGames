@@ -14,19 +14,13 @@ from language import t
 from players import Players, PAD
 from covers import Covers, embedded
 from deck import Deck
-from transport import pump, render_size, logical_size, original_size, HD
+from transport import pump, render_size, logical_size
 from sound import SoundRetro
 
 
-class Handover:
-    """What one connection leaves to the next when the picture size changes (original_size)."""
-    def __init__(self,session,view=None):
-        self.game=session.move
-        self.notice=session.notice
-        # Buttons and fingers still down are not new presses for the next connection.
-        self.mask,self.axes,self.contact=session.mask,session.axes,session.contact
-        # The menu as it was, for the way back.
-        self.view=session.view if not session.original else view
+def profile(cfg):
+    """Video profile: fast (Fluide, a smaller stream), native (Natif) or sharp (Netteté, native and drawn finer)."""
+    return 'fast' if cfg.get('small') else 'sharp' if cfg.get('sharp') else 'native'
 
 
 class Session(app.Session):
@@ -40,34 +34,25 @@ class Session(app.Session):
         self.size=size
         self.page=''
         self.option=self.choice=self.index=0
+        self.step=1
         self.covers=covers
         self.covers.enabled=bool(books.cfg.get('online'))
         self.generation=covers.generation
         self.dwell=time.monotonic()+.45
-        self.original=self.full=False
-        self.move=None
-
-    def resume(self,before):
-        self.mask,self.axes,self.contact=before.mask,before.axes,before.contact
-        self.notice=before.notice
-        if before.game:
-            self.original=self.retro.exact=True
-            self.full=self.size!=self.panel
-            if not self.full:
-                self.retro.core_options=HD[before.game.platform][1]
-            self.pending=before.game
-        elif before.view and before.view.size==self.size:
-            self.view=before.view
-
-    @property
-    def leaving(self):
-        """This connection has the wrong picture size for what comes next."""
-        return bool(self.move) or (self.original and not self.game and not self.pending)
 
     def toggle(self,key):
+        if key=='small':
+            names=('fast','native','sharp')
+            chosen=names[(names.index(profile(self.lib.cfg))+self.step)%3]
+            self.lib.cfg.update(small=chosen=='fast',sharp=chosen=='sharp')
+            save(self.lib.settings,self.lib.cfg)
+            # Native and sharp share one stream size: only a change from or to fast needs the app reopened.
+            fast=self.size!=self.panel
+            self.notice=t('restart') if fast!=(chosen=='fast') else ''
+            return
         self.lib.toggle(key)
         self.covers.enabled=bool(self.lib.cfg.get('online'))
-        self.notice=t('restart') if key=='small' else ''
+        self.notice=''
 
     def pad(self,data):
         if not self.players.multi:
@@ -150,6 +135,7 @@ class Session(app.Session):
             if self.option<2:
                 self.open(('language','pads')[self.option])
             else:
+                self.step=-1 if event=='left' else 1
                 self.toggle(('small','online','audio')[self.option-2])
             return
         if self.option==0:
@@ -203,6 +189,7 @@ class Session(app.Session):
 
     def launch(self):
         self.retro.sound_enabled=bool(self.lib.cfg.get('audio'))
+        self.retro.sharp=profile(self.lib.cfg)=='sharp' and self.size==self.panel
         try:
             if self.pending.platform in ('wii','gamecube'):
                 import shutil
@@ -219,9 +206,6 @@ class Session(app.Session):
                 self.pending=None
                 self.notice=t(reason)
                 self.dirty=True
-                return
-            if not self.original and original_size(self.pending.platform,self.panel):
-                self.move,self.pending=self.pending,None
                 return
             super().launch()
         except OSError as err:
@@ -250,26 +234,17 @@ class Session(app.Session):
         return self.view.home(self.lib,self)
 
 
-def serve(sock,books,covers,before=None):
-    """One connection. Returns a Handover when the app must be connected again at another size."""
+def serve(sock,books,covers):
     sock.settimeout(4)
     if sock.family==socket.AF_INET:
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
     panel=logical_size(app.read(sock,7))
     size=render_size(panel,books.cfg.get('small',False))
-    game=before and before.game
-    if game:
-        size=original_size(game.platform,panel) or size
     print('Launcher %d × %d • flux %d × %d' % (*panel,*size),flush=True)
-    if not before:
-        books.reload()
+    books.reload()
     retro=SoundRetro(app.DATA,size)
     try:
-        session=Session(size,books,retro,panel,covers)
-        if before:
-            session.resume(before)
-        pump(sock,session)
-        return Handover(session,before and before.view)
+        pump(sock,Session(size,books,retro,panel,covers))
     finally:
         retro.close()
 
@@ -293,10 +268,8 @@ def main():
         try:
             address=connect.discover(target)
             print('Connexion',*address,flush=True)
-            before=None
-            while True:
-                with socket.create_connection(address,4) as sock:
-                    before=serve(sock,books,covers,before)
+            with socket.create_connection(address,4) as sock:
+                serve(sock,books,covers)
         except (OSError,ValueError,EOFError) as err:
             print('En attente du P4',repr(err),flush=True)
             time.sleep(2)
