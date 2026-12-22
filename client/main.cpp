@@ -427,7 +427,7 @@ static bool draw_jpeg(const uint8_t *jpg, size_t len, int x, int y, int w,
 // ── Touch out ───────────────────────────────────────────────────────────
 static uint8_t last_touch[2 + 5 * 5];
 static size_t last_touch_len;
-static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
+static bool send_now(const papp_if_net_t *net, papp_sock_t *s,
                      const void *data, size_t len) {
   const uint8_t *p = (const uint8_t *)data;
   while (len) {
@@ -438,6 +438,63 @@ static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
     len -= (size_t)n;
   }
   return true;
+}
+// Answers, pads and touches leave from a thread of their own: lwIP takes a
+// send in its turn behind the packets just received, and the next picture
+// waited for that. One queue, so everything still leaves in order.
+struct Outgoing {
+  uint8_t len;  // 0: the session ends
+  uint8_t data[83];
+};
+static struct {
+  const papp_if_net_t *net;
+  papp_sock_t *sock;
+  papp_queue_t *q;  // NULL: no thread, sends go straight out
+  papp_thread_t *thread;
+  volatile bool failed;
+} outbox;
+static int sender_main(void *) {
+  Outgoing m;
+  while (papp_queue_recv(outbox.q, &m, PAPP_WAIT_FOREVER) && m.len)
+    if (!outbox.failed && !send_now(outbox.net, outbox.sock, m.data, m.len))
+      outbox.failed = true;
+  return 0;
+}
+static void outbox_open(const papp_if_net_t *net, papp_sock_t *s) {
+  outbox.net = net;
+  outbox.sock = s;
+  outbox.failed = false;
+  outbox.q = papp_queue_create(12, sizeof(Outgoing));
+  if (!outbox.q)
+    return;
+  papp_thread_cfg_t cfg{};
+  cfg.name = "portall_tx";
+  cfg.stack_size = 4096;
+  cfg.prio = PAPP_PRIO_HIGH;
+  cfg.core = -1;
+  outbox.thread = papp_thread_create(sender_main, NULL, &cfg);
+  if (!outbox.thread) {
+    papp_queue_destroy(outbox.q);
+    outbox.q = NULL;
+  }
+}
+static void outbox_close() {
+  if (!outbox.q)
+    return;
+  Outgoing end{};
+  papp_queue_send(outbox.q, &end, PAPP_WAIT_FOREVER);
+  papp_thread_join(outbox.thread, PAPP_WAIT_FOREVER, NULL);
+  papp_queue_destroy(outbox.q);
+  outbox.q = NULL;
+}
+static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
+                     const void *data, size_t len) {
+  Outgoing m;
+  if (!outbox.q || !len || len > sizeof m.data)
+    return send_now(net, s, data, len);
+  m.len = (uint8_t)len;
+  memcpy(m.data, data, len);
+  return !outbox.failed && papp_queue_send(outbox.q, &m, 200);
 }
 // Sends the fingers when they changed; returns how many are down.
 static int touches(const papp_if_net_t *net, papp_sock_t *s, bool *failed) {
@@ -624,6 +681,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     papp_queue_destroy(r.ready_q);
     return false;
   }
+  outbox_open(net, s);
 
   bool changed = false, failed = false, closed = false, quit = false;
   bool sized = false;
@@ -825,7 +883,37 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
         papp_queue_send(r.free_q, &it.slot, 0);
   papp_queue_destroy(r.free_q);
   papp_queue_destroy(r.ready_q);
+  outbox_close();
   return quit || papp_exit_requested();
+}
+
+// The launcher keeps an app's main thread on core 0, where the Wi-Fi's SDIO
+// workers run above it: the busier the link, the longer a picture took there.
+// A thread bound to no core runs on whichever is free.
+struct Session {
+  const papp_if_net_t *net;
+  papp_sock_t *sock;
+  bool quit;
+};
+static int session_main(void *arg) {
+  Session *it = (Session *)arg;
+  it->quit = serve(it->net, it->sock);
+  return 0;
+}
+static bool run_session(const papp_if_net_t *net, papp_sock_t *s) {
+  Session it{net, s, false};
+  papp_thread_cfg_t cfg{};
+  cfg.name = "portall_ui";
+  cfg.stack_size = 16384;  // as the main thread: the HOME menu runs in present()
+  cfg.prio = PAPP_PRIO_NORMAL;
+  cfg.core = -1;
+  papp_thread_t *t = papp_thread_create(session_main, &it, &cfg);
+  if (!t) {
+    papp_log(PG_NAME ": no memory for the picture thread, on the main one");
+    return serve(net, s);
+  }
+  papp_thread_join(t, PAPP_WAIT_FOREVER, NULL);
+  return it.quit;
 }
 
 static void free_slots() {
@@ -933,7 +1021,7 @@ int main(int, char **) {
     if (!client)
       break;
     papp_log(PG_NAME ": the add-on connected");
-    quit = serve(net, client);
+    quit = run_session(net, client);
     net->close(client);
     if (audio) {
       papp_audio_close(audio);
