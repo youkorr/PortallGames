@@ -16,6 +16,9 @@ SCALED={(1024,600):(816,480),(1280,720):(1024,576),(800,480):(640,384)}
 # Offer of a second picture in flight. Apps that know it answer 'W' and then
 # answer every picture once, in order; older apps ignore this heartbeat.
 WINDOW=b'\0\0\xff\xe4PG5\x02'+bytes(8)
+# Pictures in flight once the app answered 'W'. It holds four packets and answers whatever
+# number is sent, so a third needs nothing new there. PORTALL_IMAGES=3 tries it.
+IN_FLIGHT=3 if os.environ.get('PORTALL_IMAGES','').strip()=='3' else 2
 # Offer of panel pictures. An app whose launcher lets it decode straight into the
 # panel's framebuffers (no PPA copy) answers 'O' and the panel's quarter turns
 # (0 or 2): pictures of the panel's own size are then sent turned that way and in
@@ -120,15 +123,17 @@ class Pace:
         if span<5:
             return
         cycle,capture,jpeg,trip,n,extra=zip(*self.rows)
+        # Answered without times: the app skipped that picture for a newer one.
+        shown=[times for times in extra if times]
         def ms(vals):
             return statistics.mean(vals)*1000
         p95=sorted(cycle)[math.ceil(.95*len(cycle))-1]*1000
         cap=f' (plafond {self.limit//1024} Kio)' if self.limit else ''
         print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio{cap} '
               f'capture_ms={ms(capture):.1f} jpeg_ms={ms(jpeg):.1f} trajet_ms={ms(trip):.1f} '
-              f'cycle_P95_ms={p95:.1f}',flush=True)
-        if all(extra):
-            v=tuple(statistics.mean(col)/1000 for col in zip(*extra))
+              f'cycle_P95_ms={p95:.1f}'+(f' sautees={len(extra)-len(shown)}' if shown else ''),flush=True)
+        if shown:
+            v=tuple(statistics.mean(col)/1000 for col in zip(*shown))
             print('P4 • réception %.2f • file %.2f • JPEG %.2f • attente %.2f • présentation %.2f ms'%v,flush=True)
         self.start=stamp
         self.rows.clear()
@@ -217,8 +222,8 @@ def pump(sock,session):
                 pace.record(stamp,start,captured+shift,encoded+shift,length,details)
             last_ack=stamp
         elif key==b'W':
-            window=2
-            print('PG2 • deux images en vol',flush=True)
+            window=IN_FLIGHT
+            print('PG2 •',{2:'deux',3:'trois'}[window],'images en vol',flush=True)
         elif key==b'O':
             turn=app.read(sock,1)[0]
             if turn not in (0,2):

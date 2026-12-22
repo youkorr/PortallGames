@@ -5,6 +5,7 @@ import struct
 import threading
 import io
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 from PIL import Image, JpegImagePlugin
 import transport
@@ -62,7 +63,8 @@ class Window(unittest.TestCase):
             picture()
             screen.settimeout(.4)
             try:
-                picture()
+                while len(pictures) < 5:
+                    picture()
             except socket.timeout:
                 pass
             in_flight = len(pictures)
@@ -81,9 +83,27 @@ class Window(unittest.TestCase):
         self.assertEqual(pictures, [0, 1])
 
     def test_window_sends_the_next_picture_before_the_answer(self):
-        in_flight, pictures = self.run_pump(True)
+        with patch('transport.IN_FLIGHT', 2):
+            in_flight, pictures = self.run_pump(True)
         self.assertEqual(in_flight, 2)
         self.assertEqual(pictures, [0, 1, 2])
+
+    def test_three_in_flight_when_asked(self):
+        with patch('transport.IN_FLIGHT', 3):
+            in_flight, pictures = self.run_pump(True)
+        self.assertEqual(in_flight, 3)
+        self.assertEqual(pictures, [0, 1, 2, 3])
+
+    def test_skipped_pictures_are_counted_apart(self):
+        pace, out = transport.Pace(), io.StringIO()
+        with redirect_stdout(out):
+            for n in range(12):
+                pace.record(n * .5, n * .5 - .02, n * .5 - .018, n * .5 - .016, 1024,
+                            None if n % 4 == 3 else (9000, 100, 7000, 1000, 1000))
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertRegex(lines[0], r'^En jeu • 2\.0 ACK/s .* sautees=2$')
+        self.assertIn('réception 9.00', lines[1])
 
 
 class Corner(Live):
