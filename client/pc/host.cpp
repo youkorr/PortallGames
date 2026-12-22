@@ -2,7 +2,8 @@
 // The PortallRetro app on a PC, for tests: client/main.cpp unchanged, between a stand-in for the
 // P4 Launcher and real sockets. host WIDTH HEIGHT RESERVED PREFIX, then one command a line:
 //   a (press A)  count  port  home (leave)  anything else: a picture, PREFIX<word>.ppm
-// RESERVED: 0 = Gil's launcher, 258 = panel surfaces turned half a turn. HOST_IP=<this machine>
+// RESERVED: 0 = Gil's launcher, 258 = panel surfaces turned half a turn, 513 and 515 = by a quarter,
+// one way and the other. HOST_IP=<this machine>
 // announces the screen on the LAN as the board does; without it only 127.0.0.1 can connect.
 #include <papp/papp.h>
 #include <arpa/inet.h>
@@ -30,7 +31,7 @@ int app_main(int, char **);
 static const char *LAN = getenv("HOST_IP"); static int PW, PH, CAPS; static string OUT;
 static atomic<bool> leave{false}, press{false};
 static atomic<int> presents{0}, bad{0}, decoded{0}, surfaces{0}, threads{0}, socks{0};
-static mutex shot_m; static vector<uint16_t> last; static int lw, lh; static bool lturn;
+static mutex shot_m; static vector<uint16_t> last; static int lw, lh, lturn;
 static int64_t us() { return chrono::duration_cast<chrono::microseconds>(chrono::steady_clock::now().time_since_epoch()).count(); }
 static void nap(int u) { this_thread::sleep_for(chrono::microseconds(u)); }
 struct papp_surface { int w, h; bool panel; int at; vector<uint16_t> px[2]; int64_t shown; };
@@ -48,13 +49,14 @@ void papp_free(void *p) { free(p); }
 bool papp_disp_info(papp_disp_info_t *o) { *o = {}; o->width = PW; o->height = PH; o->refresh_hz = 60; o->reserved = CAPS; return true; }
 papp_surface_t *papp_disp_surface_create(const papp_surface_cfg_t *c) {
   if (surfaces) { FAIL("deuxieme surface"); return nullptr; }
-  if (c->width > PW || c->height > PH) FAIL("surface trop grande %dx%d", c->width, c->height);
-  auto s = new papp_surface{}; s->w = c->width; s->h = c->height; s->panel = CAPS && (c->reserved[0] & 1);
+  bool upright = (CAPS >> 8 & 2) && (c->reserved[0] & 1) && c->width == PH && c->height == PW;
+  if ((c->width > PW || c->height > PH) && !upright) FAIL("surface trop grande %dx%d", c->width, c->height);
+  auto s = new papp_surface{}; s->w = c->width; s->h = c->height; s->panel = upright || ((CAPS >> 8 & 1) && (c->reserved[0] & 1) && c->width == PW && c->height == PH);
   for (auto &p : s->px) p.assign((size_t)s->w * s->h, 0);
   surfaces++; return (papp_surface_t *)s; }
 void papp_disp_surface_destroy(papp_surface_t *p) { if (p) { delete (papp_surface *)p; surfaces--; } }
 void *papp_disp_lock(papp_surface_t *p, int *st) { auto s = (papp_surface *)p; *st = s->w; int64_t w = s->shown + 16000 - us(); if (w > 0) nap(w); return s->px[s->at].data(); }
-int papp_disp_present(papp_surface_t *p) { auto s = (papp_surface *)p; { lock_guard<mutex> l(shot_m); last = s->px[s->at]; lw = s->w; lh = s->h; lturn = s->panel && (CAPS & 255) == 2; }
+int papp_disp_present(papp_surface_t *p) { auto s = (papp_surface *)p; { lock_guard<mutex> l(shot_m); last = s->px[s->at]; lw = s->w; lh = s->h; lturn = s->panel ? CAPS & 255 : 0; }
   s->at ^= 1; s->shown = us(); presents++; return 0; }
 int papp_disp_touch(papp_surface_t *, papp_touch_point_t *, int) { return 0; }
 bool papp_input_gamepad(int i, papp_gamepad_t *o) { if (i) return false; *o = {}; o->connected = 1; o->vid = 1; o->pid = 2; o->buttons = press ? PAPP_BTN_A : 0; return true; }
@@ -109,13 +111,17 @@ extern "C" const papp_if_net_t *papp_net(void) { static papp_if_net_t n = [] { p
   t.set_opt = [](papp_sock_t *s, int o, int v) { if (o == PAPP_SO_REUSEADDR) setsockopt(FD(s), SOL_SOCKET, SO_REUSEADDR, &v, sizeof v); if (o == PAPP_SO_NODELAY) setsockopt(FD(s), IPPROTO_TCP, TCP_NODELAY, &v, sizeof v); return 0; };
   t.close = [](papp_sock_t *s) { close(FD(s)); delete (papp_sock *)s; socks--; };
   return t; }(); return &n; }
-static void shot(const string &name) { lock_guard<mutex> l(shot_m); if (last.empty()) return; FILE *f = fopen((OUT + name + ".ppm").c_str(), "wb"); fprintf(f, "P6 %d %d 255\n", lw, lh);
-  for (size_t i = 0; i < last.size(); i++) { uint16_t v = last[lturn ? last.size() - 1 - i : i]; uint8_t c[3] = {uint8_t(v >> 11 << 3), uint8_t((v >> 5 & 63) << 2), uint8_t((v & 31) << 3)}; fwrite(c, 1, 3, f); } fclose(f); }
+// The picture as the player sees it: turned back clockwise by the panel's quarter turns.
+static int seen_w() { return lturn & 1 ? lh : lw; } static int seen_h() { return lturn & 1 ? lw : lh; }
+static uint16_t seen(int x, int y) { int w = seen_w(), h = seen_h();
+  return lturn == 1 ? last[(w - 1 - x) * lw + y] : lturn == 2 ? last[(h - 1 - y) * lw + w - 1 - x] : lturn == 3 ? last[x * lw + h - 1 - y] : last[y * lw + x]; }
+static void shot(const string &name) { lock_guard<mutex> l(shot_m); if (last.empty()) return; FILE *f = fopen((OUT + name + ".ppm").c_str(), "wb"); fprintf(f, "P6 %d %d 255\n", seen_w(), seen_h());
+  for (int y = 0; y < seen_h(); y++) for (int x = 0; x < seen_w(); x++) { uint16_t v = seen(x, y); uint8_t c[3] = {uint8_t(v >> 11 << 3), uint8_t((v >> 5 & 63) << 2), uint8_t((v & 31) << 3)}; fwrite(c, 1, 3, f); } fclose(f); }
 int main(int, char **v) { PW = atoi(v[1]); PH = atoi(v[2]); CAPS = atoi(v[3]); OUT = v[4]; atomic<bool> done{false}; int code = -99;
   thread app([&] { code = app_main(0, nullptr); done = true; });
   char line[64]; while (fgets(line, sizeof line, stdin)) { string c(line); c.pop_back();
     if (c == "a") { press = true; nap(120000); press = false; } else if (c == "home") { leave = true; int64_t t = us(); while (!done && us() - t < 5000000) nap(5000); if (!done) { FAIL("HOME ne ferme pas l'application"); _exit(3); } printf("home %lld ms\n", (long long)(us() - t) / 1000); }
-    else if (c == "count") { lock_guard<mutex> l(shot_m); printf("%d %d %dx%d %d\n", presents.load(), decoded.load(), lw, lh, (int)lturn); } else if (c == "port") printf("%d\n", myport.load()); else shot(c);
+    else if (c == "count") { lock_guard<mutex> l(shot_m); printf("%d %d %dx%d %d\n", presents.load(), decoded.load(), seen_w(), seen_h(), lturn); } else if (c == "port") printf("%d\n", myport.load()); else shot(c);
     if (c != "count" && c != "home" && c != "port") puts("ok");
     fflush(stdout); }
   app.join(); if (surfaces || threads || socks) FAIL("restes: surfaces %d taches %d sockets %d", surfaces.load(), threads.load(), socks.load());

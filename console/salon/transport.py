@@ -21,9 +21,13 @@ WINDOW=b'\0\0\xff\xe4PG5\x02'+bytes(8)
 IN_FLIGHT=2 if os.environ.get('PORTALL_IMAGES','').strip()=='2' else 3
 # Offer of panel pictures. An app whose launcher lets it decode straight into the
 # panel's framebuffers (no PPA copy) answers 'O' and the panel's quarter turns
-# (0 or 2): pictures of the panel's own size are then sent turned that way and in
+# (counter-clockwise, 0 or 2): pictures of the panel's own size are then sent turned that way and in
 # JPEG 4:2:2, whose 8-row blocks end exactly at 600 rows. Older apps ignore it.
 PANEL=b'\0\0\xff\xe4PG6\x03'+bytes(8)
+# The same for a panel turned by a quarter (Tab5: 720x1280 used as 1280x720). The answer
+# is 'O' and 1 or 3; the pictures then go out upright, height x width.
+TURNED=b'\0\0\xff\xe4PG7\x04'+bytes(8)
+TURNS={1:Image.Transpose.ROTATE_90,2:Image.Transpose.ROTATE_180,3:Image.Transpose.ROTATE_270}
 # The most a picture may weigh before the quality drops for the next ones. Measured on the
 # Waveshare 7B (816x480, Q78): heavy scenes' pictures of 62-71 Kio ran at 38-40/s, the P4's
 # PPA copy slowed from 15 to 23 ms by the PSRAM traffic, while pictures of 45 Kio or less ran
@@ -47,7 +51,7 @@ def panel_picture(im,size,turn):
     """The picture as the panel takes it: turned, and marked for 4:2:2."""
     if turn is None or im.size!=size:
         return im
-    im=im.transpose(Image.Transpose.ROTATE_180) if turn==2 else im.copy()
+    im=im.transpose(TURNS[turn]) if turn else im.copy()
     im.info['pg_subsampling']=1
     return im
 
@@ -143,6 +147,7 @@ def pump(sock,session):
     sock.sendall(OFFER)
     sock.sendall(WINDOW)
     sock.sendall(PANEL)
+    sock.sendall(TURNED)
     window=1
     turn=None
     flight=deque()
@@ -226,7 +231,7 @@ def pump(sock,session):
             print('PG2 •',{2:'deux',3:'trois'}[window],'images en vol',flush=True)
         elif key==b'O':
             turn=app.read(sock,1)[0]
-            if turn not in (0,2):
+            if turn not in range(4):
                 raise ValueError('Rotation du panneau non prise en charge')
             session.dirty=True
             print(f'PG2 • images directes sur le panneau, rotation {turn*90}°',flush=True)

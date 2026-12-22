@@ -26,6 +26,16 @@ static inline bool pg_panel_offer(const uint8_t *h) {
   return true;
 }
 
+// The same for a panel turned by a quarter (PortallRetro 1.1.1): the answer is
+// 'O' and 1 or 3, and the pictures come upright, height x width. An offer of
+// its own, because an older add-on ends the session on such an answer.
+static inline bool pg_turned_offer(const uint8_t *h) {
+  const uint8_t offer[16]={0,0,255,0xe4,'P','G','7',4};
+  for (unsigned i=0; i<sizeof offer; ++i)
+    if (h[i]!=offer[i]) return false;
+  return true;
+}
+
 struct PgTimes {
   bool active;
   uint16_t id;

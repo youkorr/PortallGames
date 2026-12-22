@@ -47,8 +47,8 @@ class Window(unittest.TestCase):
                 done.set()
         with patch('app.rate', return_value=1000):
             threading.Thread(target=pump, daemon=True).start()
-            offers = [screen.recv(16, socket.MSG_WAITALL) for _ in range(3)]
-            self.assertEqual(offers[1:], [transport.WINDOW, transport.PANEL])
+            offers = [screen.recv(16, socket.MSG_WAITALL) for _ in range(4)]
+            self.assertEqual(offers[1:], [transport.WINDOW, transport.PANEL, transport.TURNED])
             if answer:
                 screen.sendall(b'W')
             pictures = []
@@ -122,7 +122,7 @@ class Panel(unittest.TestCase):
         screen.settimeout(3)
         with patch('app.rate', return_value=1000):
             threading.Thread(target=lambda: self.pump(server, session), daemon=True).start()
-            for _ in range(3):
+            for _ in range(4):
                 screen.recv(16, socket.MSG_WAITALL)
             if answer is not None:
                 screen.sendall(b'O' + bytes([answer]))
@@ -155,6 +155,17 @@ class Panel(unittest.TestCase):
         rgb = im.convert('RGB')
         self.assertGreater(rgb.getpixel((59, 43))[0], 200)     # the red corner, now bottom right
         self.assertLess(rgb.getpixel((4, 4))[0], 100)
+
+    def test_panel_turned_a_quarter_gets_upright_4_2_2(self):
+        # The red corner, top left for the player: bottom left once turned 90 degrees
+        # counter-clockwise, top right the other way.
+        for turn, corner, opposite in ((1, (4, 59), (43, 4)), (3, (43, 4), (4, 59))):
+            im = self.first_picture(Corner(), turn)
+            self.assertEqual(im.size, (48, 64))
+            self.assertEqual(JpegImagePlugin.get_sampling(im), 1)
+            rgb = im.convert('RGB')
+            self.assertGreater(rgb.getpixel(corner)[0], 200)
+            self.assertLess(rgb.getpixel(opposite)[0], 100)
 
     def test_other_sizes_stay_as_they_are(self):
         session = Corner()
