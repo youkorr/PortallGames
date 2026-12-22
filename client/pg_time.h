@@ -4,10 +4,10 @@
 
 // PG2 unmarked JPEG -> one 'R' as before. Full JPEG with cmd 0xd1 -> 'M',
 // frame id (u16 LE) and five consecutive durations in microseconds (u32 LE).
-// One frame in flight, or two once the add-on offers a window (pg_window_offer)
-// and the app answers 'W': then every JPEG gets exactly one answer, in order,
-// 'R' for one that was skipped or failed. Unsigned subtraction tolerates the
-// 32-bit clock wrap.
+// One frame in flight, or up to three once the add-on offers a window
+// (pg_window_offer) and the app answers 'W': then every JPEG gets exactly one
+// answer, in order, 'R' for one that failed (before 1.0.3: or was skipped).
+// Unsigned subtraction tolerates the 32-bit clock wrap.
 static inline bool pg_window_offer(const uint8_t *h) {
   const uint8_t offer[16]={0,0,255,0xe4,'P','G','5',2};
   for (unsigned i=0; i<sizeof offer; ++i)

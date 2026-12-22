@@ -87,7 +87,7 @@ static const uint8_t TYPE_JPEG = 3, TYPE_PCM = 0x10, TYPE_END = 0xFF;
 static const size_t PAYLOAD_MAX = 1u << 20;   // a whole panel is under 300 KiB
 static const int64_t SILENCE_US = 30000000;   // the add-on beats every 3 s
 static const int64_t EXIT_HOLD_US = 1500000;  // three fingers, as long as this
-static const int64_t PRESENT_US = 16000;      // at most one present a frame
+static const int64_t PRESENT_US = 16000;      // without a window: one present a frame
 
 // ── Screen ──────────────────────────────────────────────────────────────
 static papp_disp_info_t disp;
@@ -629,7 +629,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   bool sized = false;
 #ifdef PG_ONE
   PgTimes pending{};
-  // window: two pictures in flight, each answered once and in order.
+  // window: several pictures in flight, each shown and answered in order.
   // owed: the picture in the buffer is decoded and not answered yet.
   bool window = false, owed = false;
   const uint8_t skipped = 'R';
@@ -643,8 +643,16 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     Item got[SLOTS + 1];
     int n = 0;
     if (papp_queue_recv(r.ready_q, &got[0], changed ? 0 : 4))
-      for (n = 1; n < SLOTS + 1 && papp_queue_recv(r.ready_q, &got[n], 0); n++)
-        ;
+      for (n = 1; n < SLOTS + 1; n++) {
+#ifdef PG_ONE
+        // With a window every picture is shown, in its turn: there are never
+        // more waiting than the window, and one skipped was sent for nothing.
+        if (window && got[n - 1].type == TYPE_JPEG)
+          break;
+#endif
+        if (!papp_queue_recv(r.ready_q, &got[n], 0))
+          break;
+      }
     // A whole picture makes everything drawn before it pointless: decode
     // only from the newest one. Sound is played whatever comes after it.
     int from = 0;
@@ -671,17 +679,6 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       if (W == disp.width && H == disp.height && !make_surface(W, H))
         closed = true;
     }
-    // A newer picture replaces the one waiting for its present: answer that
-    // one first, so the answers keep the order of the pictures.
-    if (window && owed)
-      for (int i = 0; i < n; i++)
-        if (got[i].type == TYPE_JPEG) {
-          if (!send_all(net, s, &skipped, 1))
-            failed = true;
-          owed = false;
-          pending.active = false;
-          break;
-        }
 #endif
     for (int i = 0; i < n; i++) {
       Item &it = got[i];
@@ -737,8 +734,13 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     }
     int64_t now = papp_time_us();
     stats_tick(now, papp_queue_count(r.ready_q));
-    if (changed &&
-        now - presented >= PRESENT_US) {
+    bool due = now - presented >= PRESENT_US;
+#ifdef PG_ONE
+    // The launcher itself waits for the panel (lock() after a present), so a
+    // decoded picture never has to wait here, where a newer one replaced it.
+    due = due || window;
+#endif
+    if (changed && due) {
       int64_t t = papp_time_us();
       present();
       const int64_t locked = papp_time_us();
