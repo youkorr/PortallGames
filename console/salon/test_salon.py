@@ -154,16 +154,17 @@ class Salon(unittest.TestCase):
 
     def test_fine_picture(self):
         options={'ppsspp_internal_resolution':'1920x1088'}
-        self.assertEqual(fine_picture('psp',(1024,600)),((32,28,960,544),options))
-        (x,y,w,h),_=fine_picture('psp',(1280,720))
-        self.assertTrue(x>=0 and y>=0 and w>1200 and abs(w/h-480/272)<.01)
+        self.assertEqual(fine_picture('psp',(1024,600)),((960,544),options))
+        (w,h),_=fine_picture('psp',(1280,720))
+        self.assertTrue(1200<w<=1280 and h<=720 and abs(w/h-480/272)<.01)
         self.assertIsNone(fine_picture('psp',(816,480)))
         self.assertIsNone(fine_picture('ps2',(1024,600)))
         game=Mock(platform='psp',engine='')
-        plain,fine=config(self.data,game),config(self.data,game,fine_picture('psp',(1024,600)),self.data)
-        self.assertNotIn('custom_viewport',plain)
-        for line in ('aspect_ratio_index = "23"','custom_viewport_width = "960"','video_smooth = "true"'):
-            self.assertIn(line,fine)
+        plain,fine=config(self.data,game),config(self.data,game,options,self.data)
+        self.assertIn('video_smooth = "false"',plain)
+        self.assertNotIn('core_options_path',plain)
+        self.assertIn('video_smooth = "true"',fine)
+        self.assertIn('core_options_path',fine)
         self.assertEqual((self.data/'core-options.cfg').read_text(),'ppsspp_internal_resolution = "1920x1088"\n')
 
     def test_pacing(self):
