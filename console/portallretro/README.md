@@ -133,7 +133,7 @@ Réglages → Profil vidéo :
 - **Fluide** : image plus petite, agrandie par le P4. La cadence la plus haute.
 - **Natif** : image à la taille de l’écran.
 - **Netteté** : comme Natif, et les jeux PSP sont dessinés quatre fois plus finement en largeur et en hauteur, puis
-  réduits de moitié, sans agrandissement. Les images sont plus lourdes. Les autres consoles restent comme en Natif.
+  réduits à la taille de l’écran, sans agrandissement. Les images sont plus lourdes. Les autres consoles restent comme en Natif.
 
 ---
 
@@ -162,4 +162,4 @@ On the touch screen, swipe up or down to change console and left or right to cha
 select it, then the big cover (or the framed tile) to play.
 
 Settings → Video profile: **Smooth** (smaller picture, enlarged by the P4, highest rate), **Native** (the panel's own
-size) or **Sharp** (like Native, with PSP games drawn four times finer each way, then halved; heavier pictures).
+size) or **Sharp** (like Native, with PSP games drawn four times finer each way, then reduced to the panel; heavier pictures).

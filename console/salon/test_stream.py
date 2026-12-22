@@ -117,10 +117,10 @@ def sharp():
     size=(1024,600)
     game=Game('@demo',APP/'Comete.nes','nes','Comète')
     seen=[]
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(retro.FINE,nes=((960,544),{'pg_none':'0'})):
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(retro.FINE,nes=((480,272),{'pg_none':'0'})):
         child=SoundRetro(Path(tmp),size)
         try:
-            for fine,top,bottom in ((True,28,572),(False,0,600)):
+            for fine,top,bottom in ((True,10,590),(False,0,600)):
                 child.sharp=fine
                 child.start(game)
                 stop=time.monotonic()+9

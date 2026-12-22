@@ -154,10 +154,10 @@ class Salon(unittest.TestCase):
 
     def test_fine_picture(self):
         options={'ppsspp_internal_resolution':'1920x1088'}
-        self.assertEqual(fine_picture('psp',(1024,600)),((960,544),options))
+        self.assertEqual(fine_picture('psp',(1024,600)),((1024,580),options))
         (w,h),_=fine_picture('psp',(1280,720))
         self.assertTrue(1200<w<=1280 and h<=720 and abs(w/h-480/272)<.01)
-        self.assertIsNone(fine_picture('psp',(816,480)))
+        self.assertIsNone(fine_picture('psp',(480,320)))
         self.assertIsNone(fine_picture('ps2',(1024,600)))
         game=Mock(platform='psp',engine='')
         plain,fine=config(self.data,game),config(self.data,game,options,self.data)

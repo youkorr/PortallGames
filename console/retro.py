@@ -15,11 +15,11 @@ from PIL import Image, ImageGrab
 from library import APP
 
 NEUTRAL = bytes(16)
-# "Sharp" video profile: the core draws much finer than the console did, and RetroArch halves
-# that picture to fill a screen of this size, which also smooths the edges; frame() centres it.
+# "Sharp" video profile: the core draws much finer than the console did, and RetroArch reduces
+# that picture to the largest that fits the panel, which also smooths the edges; frame() centres it.
 # Without it PPSSPP draws at 480x272 and the picture is enlarged more than twice.
 # (No custom viewport: RetroArch 1.18 and 1.20 do not place it alike.)
-FINE = {"psp": ((960, 544), {"ppsspp_internal_resolution": "1920x1088"})}
+FINE = {"psp": ((480, 272), {"ppsspp_internal_resolution": "1920x1088"})}
 
 
 def fine_picture(platform, size):
@@ -28,13 +28,9 @@ def fine_picture(platform, size):
         return None
     (w, h), options = FINE[platform]
     sw, sh = size
-    if sw < w or sh < h:
-        return None
-    if min(sw / w, sh / h) >= 1.25:
-        # A larger screen: fill it, a little less reduced.
-        k = min(sw / w, sh / h)
-        w, h = int(w * k) // 2 * 2, int(h * k) // 2 * 2
-    return (w, h), options
+    k = min(sw / w, sh / h)
+    # As large as in Native, for panels that show at least 1.5 times the console's picture.
+    return ((int(w * k) // 2 * 2, int(h * k) // 2 * 2), options) if k >= 1.5 else None
 
 
 def driver_for(platform):
