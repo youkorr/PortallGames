@@ -1,10 +1,13 @@
-"""PortallRetro library: one shelf per console, Reprendre and Favoris first, eased motion.
+"""PortallRetro library: a home screen with the last game and one tile per console, then the console's games.
 
 The server draws every frame with PIL and the P4 only shows JPEG pictures, so motion is
 time based: each frame shows where a short eased move has got to, whatever the frame rate.
 lib.current stays the only source of the focused game, as in the PortallGames library.
+Home and shelves are drawn at the panel's own size; the settings pages keep the shared 600-line canvas.
 """
+import colorsys
 from functools import lru_cache
+import math
 from pathlib import Path
 import random
 import time
@@ -16,7 +19,7 @@ import language
 from deck import Deck as Base
 from language import t
 from library import SYSTEMS
-from ui import font
+from ui import APP, font
 
 # Quiet graphite with warm white type. Colour comes from the games and from each console.
 INK = '#111214'
@@ -40,12 +43,10 @@ TINTS = dict(
 ORDER = ('nes snes n64 gamecube wii wiiu gb gbc gba nds 3ds sg1000 mastersystem megadrive megacd saturn '
          'dreamcast gamegear psx ps2 ps3 psp atari2600 atari7800 lynx atarist amiga neogeo mame').split()
 
-LEFT = 44                    # left edge of the text and of the focused tile
-BIG, FOCUSED, SMALL = 150, 170, 122   # tile widths: the focused shelf, its focused game, other shelves
-RATIO = 1.4                  # tiles have the shape of a game box, taller than wide
+LEFT = 44                    # left edge of the text and of the first card
+RATIO = 1.4                  # covers have the shape of a game box, taller than wide
 SLOP = 18                    # a finger that moves less than this taps; more, it drags
-DRAG_V, DRAG_H = 110, 100    # finger travel for one shelf, for one game
-PITCH = 252                  # centre to centre between two shelves
+DRAG_V, DRAG_H = 110, 100    # finger travel for one console, for one game
 QUICK, CALM = 74, 91         # JPEG quality while moving, then for the settled frame
 
 
@@ -90,6 +91,14 @@ def write(d, xy, text, size, fill=TEXT, weight='SemiBold', anchor='ls', limit=0)
         text += '…'
     d.text(xy, text, font=f, fill=fill, anchor=anchor)
     return f.getlength(text)
+
+
+def fit(text, size, least, room):
+    """The largest bold size, down to least, at which a text fits."""
+    while size > least and (face(text, size) if any(ord(c) >= 0x3000 for c in text)
+                            else plex(size, 'Bold')).getlength(text) > room:
+        size -= 1
+    return size
 
 
 def spaced(d, xy, text, size, fill, gap=1.6):
@@ -140,11 +149,14 @@ class Tween:
         return bool(self.span) and now < self.start + self.span
 
 
-@lru_cache(maxsize=64)
-def rounded(size, radius):
-    mask = Image.new('L', size)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius, fill=255)
-    return mask
+@lru_cache(maxsize=96)
+def rounded(size, radius, line=0):
+    """A smooth rounded shape: whole, or only its outline."""
+    big = (size[0] * 3, size[1] * 3)
+    mask = Image.new('L', big)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, big[0] - 1, big[1] - 1), radius * 3, None if line else 255,
+                                           255 if line else None, line * 3)
+    return mask.resize(size, Image.Resampling.BOX)
 
 
 def flat(colour):
@@ -155,74 +167,98 @@ def flat(colour):
 
 
 def ground(tint, size):
-    """One plain colour, graphite with a little of the console's. No gradient: on this panel's 16 bits
+    """One plain colour, the console's over graphite. No gradient: on this panel's 16 bits
     a dark one shows as rings, like waves around the cover."""
-    return Image.new('RGB', size, flat(mix(tint, INK, .86)))
+    return Image.new('RGB', size, flat(mix(tint, INK, .56)))
 
 
-@lru_cache(maxsize=4)
-def fade(width, height):
-    # Soft edge where the shelves slide under the title area.
-    return Image.linear_gradient('L').rotate(180).resize((width, height))
+def tone(art, tint):
+    """The main colour of a cover, dark enough for white type; the console's colour when the cover is grey."""
+    x = y = total = 0
+    for r, g, b in art.resize((24, 24), Image.Resampling.BOX).getdata():
+        h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        x += math.cos(h * math.tau) * s * v
+        y += math.sin(h * math.tau) * s * v
+        total += s * v
+    if total < 24 * 24 * .06:
+        return ground(tint, (1, 1)).getpixel((0, 0))
+    hue = math.atan2(y, x) / math.tau % 1
+    return flat([c * 255 for c in colorsys.hsv_to_rgb(hue, .46, .37)])
 
 
-@lru_cache(maxsize=4)
-def rise(width, height):
-    # Soft edge where the shelves slide under the key hints.
-    return Image.linear_gradient('L').resize((width, height))
-
-
-@lru_cache(maxsize=4)
-def side(width, height):
-    # Soft edge where the shelves slide under the cover column.
-    return Image.linear_gradient('L').rotate(90).resize((width, height))
+def star(d, x, y, r):
+    d.polygon([(x + r * (1 if n % 2 == 0 else .45) * math.sin(n * math.pi / 5),
+                y - r * (1 if n % 2 == 0 else .45) * math.cos(n * math.pi / 5)) for n in range(10)], STAR)
 
 
 class Deck(Base):
     def __init__(self, size, covers):
         super().__init__(size, covers)
-        self.memory = {}
+        self.place = 'home'        # 'home', or 'shelf' for the games of one console
+        self.card = 'hero'         # focused card of the home screen: 'hero' or the key of a shelf
         self.row_key = ''
+        self.quick = False         # the favourites were opened from another card: back returns there
+        self.last = None           # uid this menu put in lib.current, to notice a change made elsewhere
+        self.memory = {}
         self.zone = 'shelves'
         self.bar = 0
-        self.rows_seen = ()
-        self.v = Tween()
-        self.h = Tween()
-        self.focus_row = None
-        self.bg_key = None
-        self.bg_old = None
-        self.bg_new = None
+        self.scroll = Tween()      # home: how far the cards have moved, in pixels
+        self.spot = Tween()        # home: where the ring is, in cards
+        self.h = Tween()           # shelf: which game is in front
+        self.enter = Tween()       # 1 or -1 down to 0 when a screen slides in
+        self.bg_old = self.bg_new = None
         self.bg_start = 0.0
         self.quality = CALM
         self.settle = False
         self.still = False
         self.tiles = {}
+        self.picks = {}
         self.favs = set()
         self.drag = None
-        self.badge = self.logo.resize((46, 46), Image.Resampling.LANCZOS).convert('RGBA')
-        # Only the round emblem: the icon's dark square would show on the tinted background.
-        disc = Image.new('L', (184, 184))
-        ImageDraw.Draw(disc).ellipse((10, 10, 174, 174), fill=255)
-        disc = disc.resize((46, 46), Image.Resampling.LANCZOS)
-        self.badge.putalpha(ImageChops.darker(self.badge.getchannel('A'), disc))
         self.layout()
 
+    def u(self, v):
+        return int(round(v * self.k))
+
     def layout(self):
-        """Where the big cover goes: a right-hand column on a wide screen, above the shelves on a tall one."""
-        w, h = self.canvas
-        tall = w / h < 1.28
-        if tall:
-            self.col = w
-            self.hero = (LEFT, 196, w - LEFT, 196 + min(440, h // 3))
-            self.top = self.hero[3] + 60 + int(FOCUSED * RATIO) // 2
+        """Sizes in design units, where the Tab5 (1280 x 720) has one unit per pixel."""
+        w, h = self.size
+        wide = min(w / 1280, h / 720) if w >= 1000 else min(w / 1024, h / 600)
+        self.k = w / 720 if self.tall else wide
+        W, H = w / self.k, h / self.k
+        self.low = H - 64                                   # the key hints start here
+        self.y0 = 178 if self.tall else 118
+        if self.tall:
+            room = self.low - self.y0 - 10
+            self.hero = (LEFT, self.y0, W - 2 * LEFT, min(620, room * .55))
+            self.ty = self.y0 + self.hero[3] + 30
+            self.th = max(90, min(390, self.low - 88 - self.ty))
+            self.tw = max(170, min(250, self.th * .641))
+            self.x1 = LEFT
         else:
-            self.col = int(w * .6)
-            self.hero = (self.col + 16, 72, w - 28, h - 62)
-            self.top = 337
-        self.mask = self.top - int(FOCUSED * RATIO) // 2 - 34   # shelves slide under the title above this line
+            tall = self.low - self.y0 - 38
+            self.hero = (LEFT, self.y0, min(560, W * .44), tall)
+            self.ty, self.th = self.y0, tall - 110
+            self.tw = min(250, self.th * .641)
+            self.x1 = LEFT + self.hero[2] + 28
+        # The games of one console: the focused cover, then smaller ones.
+        top = self.y0 + 64
+        room = H - 138 - top
+        self.ph = min(room, 400 if not self.tall else W * .62 * RATIO)
+        self.fw = self.ph / RATIO
+        self.sw = self.fw * .77
+        self.py = top + ((room - self.ph) / 2 if self.tall else 0)
+        size = self.u(84)
+        with Image.open(APP / 'icon.png') as icon:
+            self.badge = icon.convert('RGBA').resize((size, size), Image.Resampling.LANCZOS)
+        # Only the round emblem: the icon's dark square would show on the coloured background.
+        disc = Image.new('L', (size * 4, size * 4))
+        ImageDraw.Draw(disc).ellipse((size * .22, size * .22, size * 3.78, size * 3.78), fill=255)
+        self.badge.putalpha(ImageChops.darker(self.badge.getchannel('A'), disc.resize((size, size), Image.Resampling.BOX)))
 
     # Shelves ---------------------------------------------------------------
     def shelves(self, lib):
+        """(key, name, colour, games): the consoles, then favourites, last games and the demo."""
         consoles = {}
         demo = None
         for g in lib.all:
@@ -231,32 +267,29 @@ class Deck(Base):
             else:
                 consoles.setdefault(g.platform, []).append(g)
         by_uid = {g.uid: g for g in lib.all}
-        rows = []
-        recent = [by_uid[u] for u in lib.recent if u in by_uid][:12]
-        if recent:
-            rows.append(('recent', t('continue'), '#d9d4c9', recent))
+        keys = [k for k in ORDER if k in consoles] + [k for k in SYSTEMS if k in consoles and k not in ORDER]
+        rows = [(k, SYSTEMS[k][0], TINTS.get(k, '#8a8f98'), consoles[k]) for k in keys]
         favs = [g for g in lib.all if g.uid in lib.favorites]
         if favs:
             rows.append(('favs', t('favs'), STAR, favs))
-        keys = [k for k in ORDER if k in consoles] + [k for k in SYSTEMS if k in consoles and k not in ORDER]
-        for k in keys:
-            rows.append((k, SYSTEMS[k][0], TINTS.get(k, '#8a8f98'), consoles[k]))
+        recent = [by_uid[u] for u in lib.recent if u in by_uid][:12]
+        if len(recent) > 1:
+            rows.append(('recent', t('recent'), '#d9d4c9', recent))
         if demo:
-            rows.append(('demo', t('demo'), '#d9d4c9', [demo]))
+            rows.append(('demo', t('demo').capitalize(), '#d9d4c9', [demo]))
         return rows
 
-    def locate(self, lib, rows):
-        """Row and column of lib.current, keeping the shelf the player is browsing."""
-        game = lib.current
-        keys = [r[0] for r in rows]
-        if self.row_key in keys:
-            r = keys.index(self.row_key)
-            if game in rows[r][3]:
-                return r, rows[r][3].index(game)
-        for r, row in enumerate(rows):
-            if row[0] not in ('recent', 'favs') and game in row[3]:
-                return r, row[3].index(game)
-        return 0, 0
+    def cards(self, rows):
+        """Keys of the home screen, from left to right. Alone, the demo needs no tile of its own."""
+        return ['hero'] + ([row[0] for row in rows] if len(rows) > 1 else [])
+
+    def resume(self, lib, rows):
+        """The game of the large card: the last one played, otherwise the first of the library."""
+        for uid in lib.recent:
+            for g in lib.all:
+                if g.uid == uid:
+                    return g
+        return rows[0][3][0]
 
     def column(self, row):
         uid = self.memory.get(row[0])
@@ -265,57 +298,145 @@ class Deck(Base):
                 return c
         return 0
 
-    def focus(self, lib, rows, r, c, now):
-        key, _, _, games = rows[r]
-        c = max(0, min(c, len(games) - 1))
-        game = games[c]
-        lib.tab = 0
-        lib.filter()
+    def select(self, lib, game):
+        if lib.tab:
+            lib.tab = 0
+            lib.filter()
         lib.pos = lib.all.index(game)
-        self.memory[key] = game.uid
-        span = 0 if self.still else 1
-        if key != self.row_key:
-            self.row_key = key
-            self.v.go(r, now, .23 * span)
-            self.h.snap(c)
-        else:
-            self.h.go(c, now, .18 * span)
+        self.last = game.uid
+
+    def sync(self, lib, rows, now):
+        """Follow changes made outside this menu: a game played, added or removed, a favourite."""
+        cards = self.cards(rows)
+        keys = [row[0] for row in rows]
+        if lib.tab:
+            lib.tab = 0
+            lib.filter()
+        game = lib.current
+        if self.last is not None and game.uid != self.last and any(g.uid == self.last for g in lib.all):
+            # Added from the import page: show it among its console's games.
+            self.show(lib, rows, game, now)
+        if self.place == 'shelf':
+            if self.row_key in keys:
+                row = rows[keys.index(self.row_key)]
+                if game not in row[3]:
+                    if self.row_key in ('favs', 'recent'):
+                        self.select(lib, row[3][min(int(self.h.b), len(row[3]) - 1)])
+                    else:
+                        self.show(lib, rows, game, now)
+            elif len(rows) > 1:
+                self.show(lib, rows, game, now)
+            else:
+                self.place = 'home'
+        if self.place == 'home':
+            if self.card not in cards:
+                self.card = 'hero'
+                self.scroll.snap(0)
+            n = cards.index(self.card)
+            if self.spot.b != n and not self.spot.busy(now):
+                self.spot.snap(n)
+            row = rows[keys.index(self.card)] if n else None
+            want = row[3][self.column(row)] if row else self.resume(lib, rows)
+            if lib.current is not want:
+                self.select(lib, want)
+        self.last = lib.current.uid
+
+    def show(self, lib, rows, game, now):
+        for row in rows:
+            if row[0] not in ('favs', 'recent') and game in row[3]:
+                self.memory[row[0]] = game.uid
+                self.open(lib, row, now)
+                return
+
+    def span(self, seconds):
+        return 0 if self.still else seconds
+
+    def open(self, lib, row, now, side=1, quick=False):
+        """The games of one console."""
+        self.zone = 'shelves'
+        self.place, self.row_key, self.quick = 'shelf', row[0], quick
+        c = self.column(row)
+        self.h.snap(c)
+        self.select(lib, row[3][c])
+        self.memory[row[0]] = row[3][c].uid
+        self.enter.snap(side)
+        self.enter.go(0, now, self.span(.24))
+
+    def focus(self, lib, row, c, now):
+        c = max(0, min(c, len(row[3]) - 1))
+        self.select(lib, row[3][c])
+        self.memory[row[0]] = row[3][c].uid
+        self.h.go(c, now, self.span(.18))
+
+    def pick(self, lib, rows, n, now):
+        """Focus one card of the home screen."""
+        cards = self.cards(rows)
+        n = max(0, min(n, len(cards) - 1))
+        self.card = cards[n]
+        row = rows[n - 1] if n else None
+        self.select(lib, row[3][self.column(row)] if row else self.resume(lib, rows))
+        self.spot.go(n, now, self.span(.18))
+        self.scroll.go(self.reach(n, len(cards)), now, self.span(.22))
+
+    def reach(self, n, count):
+        """How far to scroll so that card n is whole, with a piece of its neighbour."""
+        w = self.size[0]
+        step = self.u(self.tw + 28)
+        first = self.u(self.x1)
+        end = max(0, first + (count - 1) * step - self.u(28) + self.u(LEFT) - w)
+        if n == 0:
+            return 0
+        left = first + (n - 1) * step
+        more = self.u(LEFT + self.tw * .45)
+        at = min(max(self.scroll.b, left + self.u(self.tw) + more - w), left - more)
+        return int(max(0, min(at, end)))
 
     def visible(self):
-        return max(2, (self.col - LEFT) // (BIG + 18) - 1)
+        w = self.size[0]
+        if self.place == 'home':
+            return max(1, (w - self.u(LEFT)) // self.u(self.tw + 28) - 1)
+        return max(2, int((w / self.k - LEFT - self.fw) / (self.sw + 24)))
 
+    # Moves -----------------------------------------------------------------
     def navigate(self, lib, event):
         """Handle moves and the top bar. True when done, otherwise the event to run."""
         if not isinstance(event, str) or not lib.all:
             return event
         now = time.monotonic()
         rows = self.shelves(lib)
-        if lib.tab:
-            lib.tab = 0
-            lib.filter()
-        r, c = self.locate(lib, rows)
-        self.row_key = rows[r][0]
-        self.memory[self.row_key] = lib.current.uid
+        self.sync(lib, rows, now)
         if event.startswith('bar:'):
-            self.zone, self.bar = 'bar', int(event[4:])
+            # A finger on a button leaves the pad's focus where it was, on the cards.
+            self.zone, self.bar = 'shelves', int(event[4:])
             return self.press(lib, rows, now)
-        if event == 'hero':
-            # Touching the big cover plays the focused game, wherever the pad focus was.
-            self.zone = 'shelves'
-            return 'play'
-        if event.startswith('drag:'):
-            # A finger dragging the carousel: the same moves as the arrows, never into the top bar.
+        dragged = event.startswith('drag:')
+        if dragged:
+            # A finger dragging the cards: the same moves as the arrows, never into the top bar.
             event = event[5:]
             self.zone = 'shelves'
-            if event == 'up' and not r:
-                return True
-        if event.startswith('tile:'):
-            rr, cc = (int(n) for n in event[5:].split(':'))
+        if event == 'hero':
+            # Touching the large card plays its game, wherever the pad focus was.
             self.zone = 'shelves'
-            if (rr, cc) == (r, c):
-                return 'play'
-            if rr < len(rows):
-                self.focus(lib, rows, rr, cc, now)
+            if self.place == 'home':
+                self.pick(lib, rows, 0, now)
+            return 'play'
+        if event == 'starred':
+            self.zone = 'shelves'
+            event = 'down'
+        if event.startswith('card:'):
+            n = int(event[5:])
+            if self.place == 'home' and 0 < n <= len(rows):
+                self.pick(lib, rows, n, now)
+                self.open(lib, rows[n - 1], now)
+            return True
+        if event.startswith('tile:'):
+            c = int(event[5:])
+            self.zone = 'shelves'
+            if self.place == 'shelf':
+                row = next(row for row in rows if row[0] == self.row_key)
+                if c == self.column(row):
+                    return 'play'
+                self.focus(lib, row, c, now)
             return True
         if self.zone == 'bar':
             if event in ('left', 'right'):
@@ -329,38 +450,70 @@ class Deck(Base):
             else:
                 return event
             return True
-        if event in ('left', 'right'):
-            self.focus(lib, rows, r, c + (1 if event == 'right' else -1), now)
-        elif event in ('prev', 'next'):
-            step = self.visible()
-            self.focus(lib, rows, r, c + (step if event == 'next' else -step), now)
-        elif event == 'down' and r + 1 < len(rows):
-            self.focus(lib, rows, r + 1, self.column(rows[r + 1]), now)
+        if event in ('page_back', 'page_next') or event.startswith(('tab:', 'row:')):
+            return True
+        return (self.at_home if self.place == 'home' else self.at_shelf)(lib, rows, event, dragged, now)
+
+    def at_home(self, lib, rows, event, dragged, now):
+        cards = self.cards(rows)
+        n = cards.index(self.card)
+        if event in ('left', 'right', 'prev', 'next'):
+            step = 1 if event in ('left', 'right') else self.visible()
+            self.pick(lib, rows, n + (step if event in ('right', 'next') else -step), now)
+        elif event == 'up':
+            if not dragged:
+                self.zone, self.bar = 'bar', 0
+        elif event == 'down':
+            favs = next((row for row in rows if row[0] == 'favs'), None)
+            if favs and not dragged:
+                self.open(lib, favs, now, quick=True)
+        elif event == 'back':
+            self.pick(lib, rows, 0, now)
+        elif event == 'play' and n:
+            self.open(lib, rows[n - 1], now)
+        elif event == 'fav' and n:
+            pass                    # a console is not a game
+        else:
+            return event
+        return True
+
+    def at_shelf(self, lib, rows, event, dragged, now):
+        r = next(n for n, row in enumerate(rows) if row[0] == self.row_key)
+        c = rows[r][3].index(lib.current)
+        if event in ('left', 'right', 'prev', 'next'):
+            step = 1 if event in ('left', 'right') else self.visible()
+            self.focus(lib, rows[r], c + (step if event in ('right', 'next') else -step), now)
+        elif event == 'down':
+            if r + 1 < len(rows):
+                self.open(lib, rows[r + 1], now)
         elif event == 'up':
             if r:
-                self.focus(lib, rows, r - 1, self.column(rows[r - 1]), now)
-            else:
+                self.open(lib, rows[r - 1], now, -1)
+            elif not dragged:
                 self.zone, self.bar = 'bar', 0
         elif event == 'back':
-            if c:
-                self.focus(lib, rows, r, 0, now)
-            elif r:
-                self.focus(lib, rows, 0, self.column(rows[0]), now)
-        elif event in ('down', 'page_back', 'page_next') or event.startswith(('tab:', 'row:')):
-            pass
+            self.place = 'home'
+            cards = self.cards(rows)
+            card = self.card if self.quick and self.row_key == 'favs' else self.row_key
+            self.pick(lib, rows, cards.index(card) if card in cards else 0, now)
+            self.spot.snap(self.spot.b)
+            self.scroll.snap(self.scroll.b)
+            self.enter.snap(-1)
+            self.enter.go(0, now, self.span(.24))
         else:
             return event
         return True
 
     def gesture(self, points, fresh):
-        """One finger on the home screen. Drag up or down to change shelf, left or right to change
-        game; lift without moving to choose what was touched. Returns the events to run."""
+        """One finger on the home screen. Drag left or right to change card or game, up or down to
+        change console; lift without moving to choose what was touched. Returns the events to run."""
         if not points:
             drag, self.drag = self.drag, None
             if drag and not drag['moved'] and drag['hit']:
                 return [drag['hit']]
             return []
-        (x, y), = [(px * self.units[0] // self.size[0], py * self.units[1] // self.size[1])
+        # Travel is counted on the 600-line canvas: the same distance under the finger on every panel.
+        (x, y), = [(px * self.canvas[0] // self.size[0], py * self.canvas[1] // self.size[1])
                    for px, py in points[:1]]
         if self.drag is None:
             if not fresh:
@@ -399,45 +552,44 @@ class Deck(Base):
             return 'settings'
         games = [g for g in lib.all if g.uid != '@demo'] or lib.all
         pick = random.choice(games)
-        for r, row in enumerate(rows):
-            if row[0] not in ('recent', 'favs') and pick in row[3]:
-                self.zone = 'shelves'
-                self.focus(lib, rows, r, row[3].index(pick), now)
+        if len(rows) > 1:
+            self.show(lib, rows, pick, now)
+        self.zone = 'shelves'
         return True
 
     def moving(self):
         now = time.monotonic()
-        return self.settle or self.v.busy(now) or self.h.busy(now) or now < self.bg_start + .26
+        return (self.settle or now < self.bg_start + .22 or
+                any(m.busy(now) for m in (self.scroll, self.spot, self.h, self.enter)))
 
     # Pictures --------------------------------------------------------------
-    def tile(self, game, tint, size, dim=0.0):
-        # Covers are read only when a tile is first painted at this size, never on every frame.
-        # size is (width, height); dim darkens the tiles of the shelves out of focus.
-        key = (game.uid, self.covers.generation, size, dim)
+    def keep(self, key, make):
+        """A finished picture, made once: covers are read only when a card is first drawn at this size."""
+        key += (self.covers.generation, language.active)
         pic = self.tiles.get(key)
         if pic is None:
-            if len(self.tiles) > 240:
+            if len(self.tiles) > 160:
                 self.tiles.clear()
-            pic = self.paint(game, tint, size, self.art(game))
-            if dim:
-                pic = Image.blend(pic, Image.new('RGB', size, INK), dim)
-            self.tiles[key] = pic
+            pic = self.tiles[key] = make()
         return pic
 
     def paint(self, game, tint, size, art):
         w, h = size
         if art is None:
             # No cover: a card in the console's colour, its name and the title, always readable.
-            pic = Image.new('RGB', size, mix(tint, CARD, .55))
+            pic = Image.new('RGB', size, mix(tint, INK, .76))
             d = ImageDraw.Draw(pic)
             d.rectangle((0, 0, w, max(5, w // 22)), tint)
-            pad = max(10, w // 10)
-            label = max(10, w // 11)
-            spaced(d, (pad, pad + label + w // 14), game.system, label, mix(tint, TEXT, .7), 1)
-            pt = max(14, w // 7)
-            y = pad + label + w // 14 + pt + 10
-            for line in deck.lines(game.title, pt, w - 2 * pad, 5 if h > 260 else 4 if h > 140 else 3):
-                write(d, (pad, y), line, pt, TEXT, 'Bold')
+            pad = max(8, w // 10)
+            label = max(9, w // 12)
+            while label > 7 and plex(label, 'Condensed' if PLEX['Condensed'] else 'SemiBold').getlength(
+                    game.system.upper()) + len(game.system) > w - 2 * pad:
+                label -= 1
+            spaced(d, (pad, pad + label + w // 20), game.system, label, mix(tint, TEXT, .7), 1)
+            pt = max(12, w // 8)
+            y = pad + label + w // 20 + pt + pt // 3
+            for line in deck.lines(game.title, pt, w - 2 * pad, max(1, min(5, int((h - pad - y) / (pt * 1.18)) + 1))):
+                write(d, (pad, y), line, pt, TEXT, 'Bold', limit=w - 2 * pad)
                 y += int(pt * 1.18)
             return pic
         if abs(art.width / art.height - w / h) < .18 * w / h:
@@ -449,8 +601,98 @@ class Deck(Base):
         pic.paste(front, ((w - front.width) // 2, (h - front.height) // 2))
         return pic
 
+    def band(self, game, tint, size):
+        """The middle of a cover, filling a wide space. A small picture stays whole: enlarged it would blur."""
+        art = self.art(game)
+        if art is None:
+            return self.paint(game, tint, size, None)
+        if max(size[0] / art.width, size[1] / art.height) <= 1.6:
+            return ImageOps.fit(art, size, Image.Resampling.LANCZOS, centering=(.5, .35))
+        pic = Image.new('RGB', size, mix(tint, CARD, .6))
+        k = min(2, size[0] / art.width, size[1] / art.height)
+        front = art.resize((max(1, int(art.width * k)), max(1, int(art.height * k))), Image.Resampling.LANCZOS)
+        pic.paste(front, ((size[0] - front.width) // 2, (size[1] - front.height) // 2))
+        return pic
+
+    def drawn(self, game):
+        """Whether a game has a picture, without opening it."""
+        if game.uid == '@demo' or game.platform in ('psp', 'nds') and self.art(game) is not None:
+            return game.uid != '@demo'
+        return self.covers.path(game).is_file() or any(
+            game.path.with_suffix(ext).is_file() for ext in ('.jpg', '.png', '.jpeg', '.JPG', '.PNG'))
+
+    def console(self, row, size):
+        """The tile of one console: two of its covers, one whole, or titles when it has none."""
+        key, _, tint, games = row
+        some = tuple(g.uid for g in games[:40])
+        mark = (self.covers.generation, len(games), some)
+        if self.picks.get(key, (None,))[0] != mark:
+            found = []
+            for g in games[:40]:
+                if self.drawn(g):
+                    found.append(g)
+                    if len(found) == 2:
+                        break
+            self.picks[key] = mark, found or games[:2]
+        chosen = self.picks[key][1][:2 if size[1] >= self.u(180) else 1]
+        gap = max(2, self.u(8))
+
+        def make():
+            pic = Image.new('RGB', size, INK)
+            mask = rounded(size, self.u(16)).copy()
+            colours = [TINTS.get(g.platform, tint) for g in chosen]
+            if len(chosen) == 1:
+                pic.paste(self.band(chosen[0], colours[0], size))
+            else:
+                half = (size[1] - gap) // 2
+                for n, g in enumerate(chosen):
+                    pic.paste(self.band(g, colours[n], (size[0], half)), (0, n * (size[1] - half)))
+                mask.paste(0, (0, half, size[0], size[1] - half))
+            return pic, mask
+        return self.keep(('console', key, tuple(g.uid for g in chosen), size), make)
+
+    def large(self, lib, game):
+        """The large card: the last game, its picture, its name and the button that plays it."""
+        size = self.u(self.hero[2]), self.u(self.hero[3])
+        again = game.uid in lib.recent
+        liked = game.uid in lib.favorites
+        tint = TINTS.get(game.platform, '#8a8f98')
+
+        def make():
+            u, (w, h) = self.u, size
+            tall = h - u(116)
+            pic = Image.new('RGB', size, flat(mix('#%02x%02x%02x' % self.mood(game, tint), '#000000', .38)))
+            pic.paste(self.band(game, tint, (w, tall)), (0, 0))
+            d = ImageDraw.Draw(pic)
+            text = t('continue' if again else 'play')
+            pt = max(9, u(20))
+            pw = int(plex(pt, 'Bold').getlength(text) if ord(text[0]) < 0x3000 else face(text, pt).getlength(text)) + u(80)
+            box = (w - u(24) - pw, tall + u(30), w - u(24), tall + u(86))
+            shape = box[2] - box[0], box[3] - box[1]
+            pic.paste(TEXT, box[:2], rounded(shape, shape[1] // 2))
+            my = (box[1] + box[3]) // 2
+            d.polygon([(box[0] + u(26), my - u(10)), (box[0] + u(26), my + u(10)), (box[0] + u(43), my)], INK)
+            write(d, (box[0] + u(54), my + u(8)), text, pt, INK, 'Bold')
+            room = box[0] - u(26) - u(16)
+            write(d, (u(26), tall + u(54)), game.title, fit(game.title, u(34), u(24), room), TEXT, 'Bold', limit=room)
+            x = u(26)
+            if liked:
+                star(d, x + u(9), tall + u(82), u(10))
+                x += u(28)
+            write(d, (x, tall + u(88)), t('catch') if game.uid == '@demo' and not again else
+                  game.system + (' · ' + t('last') if again else ''), max(9, u(19)), '#d3d1cc', 'Regular',
+                  limit=box[0] - u(16) - x)
+            return pic, rounded(size, u(20))
+        return self.keep(('hero', game.uid, again, liked, size), make)
+
+    def mood(self, game, tint):
+        def make():
+            art = self.art(game)
+            return ground(tint, (1, 1)).getpixel((0, 0)) if art is None else tone(art, tint)
+        return self.keep(('mood', game.uid), make)
+
     def cover(self, game, tint, box):
-        """The focused game's cover, sharp, as large as the box allows."""
+        """The game's whole cover, sharp, as large as the box allows."""
         art = self.art(game)
         bw, bh = box[2] - box[0], box[3] - box[1]
         if art is None:
@@ -458,118 +700,223 @@ class Deck(Base):
             pic = self.paint(game, tint, (pw, int(pw * RATIO)), None)
         else:
             pic = ImageOps.contain(art, (bw, bh), Image.Resampling.LANCZOS)
-        x = box[0] + (bw - pic.width) // 2
-        y = box[1] + (bh - pic.height) // 2
-        return pic, (x, y)
+        return pic, (box[0] + (bw - pic.width) // 2, box[1] + (bh - pic.height) // 2)
 
-    def background(self, game, tint):
-        key = (game.uid, self.covers.generation, self.canvas, tint)
-        if key == self.bg_key:
-            return
-        pic, (x, y) = self.cover(game, tint, self.hero)
-        bg = ground(tint, self.canvas)
-        bg.paste(pic, (x, y), rounded(pic.size, 12))
-        pic = bg
-        first = self.bg_new is None
-        self.bg_old = pic if first else self.bg_new
-        self.bg_new = pic
-        self.bg_key = key
-        # The first picture appears at once: no fade, and the full JPEG quality.
-        self.bg_start = 0 if first or self.still else time.monotonic()
+    def background(self, colour, now):
+        """The plain colour behind everything; it changes in a few steps, each one the panel shows whole."""
+        if self.bg_new is None or self.still:
+            self.bg_old = self.bg_new = colour
+        elif colour != self.bg_new:
+            self.bg_old, self.bg_new, self.bg_start = self.shade(now), colour, now
+        return self.shade(now)
+
+    def behind(self, row):
+        # The star's yellow would fill the screen with mustard: a quiet bronze instead.
+        return ground('#8a7350' if row[0] == 'favs' else row[2], (1, 1)).getpixel((0, 0))
+
+    def shade(self, now):
+        k = ease((now - self.bg_start) / .22)
+        if k >= 1 or self.bg_old == self.bg_new:
+            return self.bg_new
+        return flat([a + (b - a) * k for a, b in zip(self.bg_old, self.bg_new)])
 
     # Drawing ---------------------------------------------------------------
-    def topbar(self, im, d, w):
-        im.paste(self.badge, (LEFT - 4, 12), self.badge)
-        write(d, (LEFT + 52, 45), 'PortallRetro', 27, TEXT, 'Bold')
-        x = w - 28
+    def ring(self, im, box, soft):
+        o, line, radius = self.u(8), max(2, self.u(4)), self.u(25)
+        box = box[0] - o, box[1] - o, box[2] + o, box[3] + o
+        if soft:
+            im.paste(FOCUS, box[:2], rounded((box[2] - box[0], box[3] - box[1]), radius, line))
+        else:
+            ImageDraw.Draw(im).rounded_rectangle((box[0], box[1], box[2] - 1, box[3] - 1), radius, None, FOCUS, line)
+
+    def topbar(self, im, d):
+        u, w = self.u, self.size[0]
+        im.paste(self.badge, (u(38), u(10)), self.badge)
+        top, x = u(112 if self.tall else 29), w - u(LEFT)
+        pt = max(9, u(20))
         for i, name in reversed(list(enumerate((t('surprise'), '+ ' + t('add'), t('settings'))))):
-            width = int(plex(19).getlength(name)) + 34
-            box = (x - width, 13, x, 59)
+            width = int(face(name, pt).getlength(name)) + u(36)
+            box = (x - width, top, x, top + u(46))
             self.targets['bar:' + str(i)] = box
             on = self.zone == 'bar' and self.bar == i
-            d.rounded_rectangle(box, 23, TEXT if on else None, None if on else '#5a5b60', 2)
-            write(d, ((box[0] + box[2]) // 2, 43), name, 19, INK if on else TEXT, 'Medium', 'ms')
-            x -= width + 10
+            im.paste(TEXT if on else '#9a9a9e', box[:2],
+                     rounded((width, u(46)), u(23), 0 if on else max(1, u(2))))
+            write(d, ((box[0] + box[2]) // 2, top + u(30)), name, pt, INK if on else TEXT, 'Medium', 'ms')
+            x -= width + u(12)
+        # The name takes what the buttons leave.
+        room = (w if self.tall else x) - u(136) - u(20)
+        size = fit('PortallRetro', u(46), u(26), room)
+        write(d, (u(136), u(52) + int(size * .35)), 'PortallRetro', size, TEXT, 'Bold')
 
-    def info(self, d, lib, row, c, w):
-        game = lib.current
-        key, title, tint, games = row
-        x, y = LEFT, 100
-        d.rounded_rectangle((x, y - 13, x + 10, y - 3), 2, TINTS.get(game.platform, tint))
-        spaced(d, (x + 18, y), game.system if key in ('recent', 'favs', 'demo') else title, 15, SOFT, 1.8)
-        if lib.all == [game]:
-            write(d, (x, y + 44), t('welcome'), 38, TEXT, 'Bold', limit=self.col - LEFT - 24)
-            for n, line in enumerate(deck.lines(t('frompc'), 17, min(620, self.col - LEFT - 24), 2)):
-                write(d, (x, y + 76 + n * 24), line, 17, SOFT, 'Regular')
-            return
-        room = self.col - LEFT - 24
-        pt = 40
-        while pt > 26 and face(game.title, pt).getlength(game.title) > room:
-            pt -= 2
-        write(d, (x, y + 44), game.title, pt, TEXT, 'Bold', limit=room)
-        meta = [t('catch')] if game.uid == '@demo' else []
-        if game.uid in lib.favorites:
-            meta.insert(0, '★ ' + t('favs'))
-        if len(games) > 1:
-            meta.append(f'{c + 1} / {len(games)}')
-        if meta:
-            write(d, (x, y + 76), '   ·   '.join(meta), 18, SOFT, 'Regular', limit=room)
+    def cap(self, d, x, y, name):
+        """A key of the pad, drawn: letters, or arrows the typeface lacks. Returns its width."""
+        u, pt = self.u, max(8, self.u(16))
+        q = max(u(34), int(plex(pt, 'Bold').getlength(name)) + u(18)) if name not in ('<>', '^v', 'v') else u(38)
+        cx, cy, a = x + q / 2, y - self.k * 7, self.k * 6
+        d.rounded_rectangle((x, y - u(24), x + q, y + u(9)), u(8), None, '#9a9a9e', max(1, u(2)))
+        if name == '<>':
+            for s in (-1, 1):
+                d.polygon([(cx + s * a * .5, cy - a), (cx + s * a * .5, cy + a), (cx + s * a * 1.8, cy)], TEXT)
+        elif name in ('^v', 'v'):
+            for s in ((-1, 1) if name == '^v' else (0,)):
+                up = -1 if s < 0 else 1
+                my = cy + s * a * .9
+                d.polygon([(cx - a, my - up * a * .55), (cx + a, my - up * a * .55), (cx, my + up * a * .7)], TEXT)
+        else:
+            write(d, (int(cx), y - 1), name, pt, TEXT, 'Bold', 'ms')
+        return q
 
-    def shelf(self, im, d, row, r, s, hx, w, h, mask_y, focus_c):
-        key, title, tint, games = row
-        near = max(0.0, 1 - abs(r - s))
-        size = SMALL + (BIG - SMALL) * near                 # width; height is RATIO times more
-        tall = size * RATIO
-        focused = FOCUSED * RATIO
-        centre = self.top + (r - s) * PITCH
-        if centre - tall / 2 > h - 54 or centre + tall / 2 < mask_y + 12:
-            return
-        step = size + 14 + 4 * near
-        head = int(centre - (tall + (focused - tall) * near) / 2 - 16)
-        cols = hx if key == self.row_key else self.column(row)
-        for c, g in enumerate(games):
-            off = c - cols
-            if off < -2:
-                continue
-            grow = near * max(0.0, 1 - abs(off))
-            side = (FOCUSED - size) / 2 * near * (1 if off > 0 else -1) * min(1.0, abs(off))
-            pw = int(round(size + (FOCUSED - size) * grow)) // 2 * 2
-            ph = int(round(pw * RATIO)) // 2 * 2
-            cx = LEFT + FOCUSED * near / 2 + size * (1 - near) / 2 + off * step + side
-            left, top = int(cx - pw / 2), int(centre - ph / 2)
-            if left > self.col:
-                break
-            if left + pw < 0:
-                continue
-            pic = self.tile(g, TINTS.get(g.platform, tint), (pw, ph), round(.4 * (1 - near), 1))
-            im.paste(pic, (left, top), rounded((pw, ph), max(8, pw // 12)))
-            if g.uid in self.favs and key != 'favs':
-                d.ellipse((left + pw - 22, top + 8, left + pw - 8, top + 22), STAR)
-            if top + ph / 2 > mask_y and left >= -pw // 3 and left + pw <= self.col + pw // 3:
-                box = (max(0, left), max(int(mask_y), top), min(self.col, left + pw), min(h - 56, top + ph))
-                if box[2] - box[0] > 20 and box[3] - box[1] > 20:
-                    self.targets[f'tile:{r}:{c}'] = box
-            if self.zone == 'shelves' and key == self.row_key and c == focus_c and grow > .5:
-                d.rounded_rectangle((left - 5, top - 5, left + pw + 4, top + ph + 4), max(12, pw // 10), None, FOCUS, 3)
-        if head > mask_y - 4:
-            colour = TEXT if near > .5 else SOFT
-            end = LEFT + spaced(d, (LEFT, head), title, 15, colour, 1.8)
-            write(d, (end + 10, head), str(len(games)), 15, tint if near > .5 else '#8a8984', 'Medium')
-
-    def footer(self, d, w, h, state):
-        d.line((LEFT, h - 56, w - LEFT, h - 56), '#4a4b52')
+    def footer(self, d, state, hints):
+        """Key hints; a finger can use those that name an action."""
+        u, (w, h) = self.u, self.size
+        y, pt = h - u(24), max(9, u(20))
         if state.notice:
-            write(d, (w // 2, h - 20), state.notice, 19, STAR, 'Medium', 'ms', w - 2 * LEFT)
+            write(d, (w // 2, y), state.notice, pt, STAR, 'Medium', 'ms', w - 2 * u(LEFT))
             return
-        x = LEFT
-        for keyname, text in (('A', t('play')), ('Y', t('fav')), ('X', t('scan')), ('L R', t('page')),
-                              ('SELECT', t('settings'))):
-            kw = max(32, int(plex(15, 'Bold').getlength(keyname)) + 18)
-            if x + kw + 10 + plex(19, 'Regular').getlength(text) > w - LEFT:
+        x = u(LEFT)
+        for name, text, event in hints:
+            wide = u(80 if len(name) > 3 else 44) + face(text, pt, False).getlength(text)
+            if x + wide > w - u(20):
                 break
-            d.rounded_rectangle((x, h - 45, x + kw, h - 13), 7, None, '#6a6a6e', 2)
-            write(d, (x + kw // 2, h - 23), keyname, 15, TEXT, 'Bold', 'ms')
-            x += kw + 10 + int(write(d, (x + kw + 10, h - 21), text, 19, TEXT, 'Regular')) + 26
+            x0 = x
+            x += self.cap(d, x, y, name) + u(10)
+            x += int(write(d, (x, y), text, pt, TEXT, 'Regular'))
+            if event:
+                self.targets[event] = (x0 - u(8), y - u(34), min(w, x + u(8)), min(h, y + u(20)))
+            x += u(28)
+
+    def front(self, lib, state, rows, now, calm):
+        """The home screen."""
+        u, (w, h) = self.u, self.size
+        cards = self.cards(rows)
+        n = cards.index(self.card)
+        game = lib.current
+        hero = self.resume(lib, rows)
+        colour = self.mood(hero, TINTS.get(hero.platform, '#8a8f98')) if not n else \
+            self.behind(rows[n - 1])
+        im = Image.new('RGB', self.size, self.background(colour, now))
+        d = ImageDraw.Draw(im)
+        slide = int(self.enter.value(now) * u(90))
+        # On a tall panel the large card stays and only the consoles move under it.
+        move = int(self.scroll.value(now))
+        x, y = u(self.hero[0]) + slide - (0 if self.tall else move), u(self.y0)
+        pic, mask = self.large(lib, hero)
+        boxes = [(x, y, x + pic.width, y + pic.height)]
+        if x + pic.width > 0:
+            im.paste(pic, (x, y), mask)
+            if x + pic.width > u(120):
+                self.targets['hero'] = (max(0, x), y, x + pic.width, y + pic.height)
+        size, ty = (u(self.tw), u(self.th)), u(self.ty)
+        pt, small = max(9, u(25)), max(9, u(19))
+        for i, row in enumerate(rows if len(cards) > 1 else ()):
+            x = u(self.x1) + i * u(self.tw + 28) + slide - move
+            boxes.append((x, ty, x + size[0], ty + size[1]))
+            if x >= w or x + size[0] <= 0:
+                continue
+            pic, mask = self.console(row, size)
+            im.paste(pic, (x, ty), mask)
+            low = ty + size[1]
+            d.rounded_rectangle((x, low + u(28), x + u(12), low + u(40)), max(1, u(3)), row[2])
+            write(d, (x + u(22), low + u(42)), row[1], fit(row[1], pt, u(19), size[0] - u(22)), TEXT, 'Bold',
+                  limit=size[0] - u(22))
+            count = len(row[3])
+            write(d, (x + u(22), low + u(72)), t('onegame') if count == 1 else t('manygames').replace('{}', str(count)),
+                  small, '#d3d1cc', 'Regular', limit=size[0] - u(22))
+            left, right = max(0, x), min(w, x + size[0])
+            if right - left > u(24):
+                self.targets['card:' + str(i + 1)] = (left, ty, right, low + u(76))
+        if self.zone == 'shelves':
+            at = min(self.spot.value(now), len(boxes) - 1)
+            a, b = boxes[int(at)], boxes[min(int(at) + 1, len(boxes) - 1)]
+            self.ring(im, [int(p + (q - p) * (at % 1)) for p, q in zip(a, b)], calm)
+        if len(cards) == 1:
+            self.welcome(d)
+        self.topbar(im, d)
+        hints = [('A', t('open') if n else t('continue' if game.uid in lib.recent else 'play'), 'play')]
+        if len(cards) > 1:
+            hints.append(('<>', t('choose'), ''))
+        if any(row[0] == 'favs' for row in rows):
+            hints.append(('v', t('favs'), 'starred'))
+        self.footer(d, state, hints + [('X', t('scan'), 'refresh'), ('SELECT', t('settings'), 'settings')])
+        if calm and len(cards) > 1:
+            # Make the next tiles now, while nothing moves: the first scroll then has nothing to load.
+            for row in rows[max(0, n - 1):n + self.visible() + 1]:
+                self.console(row, size)
+        return im
+
+    def welcome(self, d):
+        """Only the demo: say how to add games, beside or under its card."""
+        u, w = self.u, self.size[0]
+        x, y = (u(LEFT), u(self.ty + 34)) if self.tall else (u(self.x1 + 14), u(self.y0 + 60))
+        write(d, (x, y), t('welcome'), u(38), TEXT, 'Bold', limit=w - x - u(LEFT))
+        y += u(44)
+        pt = max(9, u(20))
+        for text in (t('frompc'), t('drop')):
+            for line in deck.lines(text, pt, w - x - u(LEFT), 3):
+                write(d, (x, y), line, pt, '#d3d1cc', 'Regular', limit=w - x - u(LEFT))
+                y += u(28)
+            y += u(10)
+
+    def games(self, lib, state, rows, now, calm):
+        """The games of one console."""
+        u, (w, h) = self.u, self.size
+        key, title, tint, games = next(row for row in rows if row[0] == self.row_key)
+        game = lib.current
+        focus = games.index(game)
+        if self.h.b != focus:
+            self.h.go(focus, now, self.span(.18))
+        im = Image.new('RGB', self.size, self.background(self.behind((key, title, tint)), now))
+        d = ImageDraw.Draw(im)
+        slide = int(self.enter.value(now) * u(90))
+        base = u(self.y0 + 28)
+        count = t('onegame') if len(games) == 1 else t('manygames').replace('{}', str(len(games)))
+        small = max(9, u(20))
+        end = u(LEFT) + write(d, (u(LEFT), base), title, u(36), TEXT, 'Bold', limit=w - u(2 * LEFT + 160))
+        write(d, (end + u(18), base), count, small, '#d3d1cc', 'Regular')
+        fw, sw, ph = u(self.fw), u(self.sw), u(self.ph)
+        top, at = u(self.py), self.h.value(now)
+        for c in range(max(0, int(at) - 2), len(games)):
+            off = c - at
+            near = max(0.0, 1 - abs(off))
+            if off <= 0:
+                x = u(LEFT) + off * (sw + u(34))
+            else:
+                x = u(LEFT) + min(off, 1) * (fw + u(34)) + max(0, off - 1) * (sw + u(24))
+            x = int(x) + slide
+            if x >= w:
+                break
+            pw = int(sw + (fw - sw) * near)
+            tall = int(pw * RATIO) if pw != fw else ph
+            if x + pw <= 0:
+                continue
+            g = games[c]
+            shade = TINTS.get(g.platform, tint)
+            full = (sw, int(sw * RATIO)) if pw == sw else (fw, ph)
+            pic = self.keep(('tile', g.uid, full), lambda: self.paint(g, shade, full, self.art(g)))
+            if pic.size != (pw, tall):
+                pic = pic.resize((pw, tall), Image.Resampling.BILINEAR)     # growing: exact again once settled
+            y = top + (ph - tall) // 2
+            im.paste(pic, (x, y), rounded((pw, tall), u(16)))
+            if g.uid in self.favs and key != 'favs':
+                r = max(6, u(17))
+                d.ellipse((x + pw - 2 * r - u(8), y + u(8), x + pw - u(8), y + u(8) + 2 * r), INK)
+                star(d, x + pw - r - u(8), y + r + u(8), r * .72)
+            if self.zone == 'shelves' and c == focus and near > .5:
+                self.ring(im, (x, y, x + pw, y + tall), calm)
+            left, right = max(0, x), min(w, x + pw)
+            if right - left > u(24):
+                self.targets['tile:' + str(c)] = (left, y, right, y + tall)
+        base = top + ph + u(52)
+        spot = f'{focus + 1} / {len(games)}'
+        if key in ('favs', 'recent'):
+            spot = game.system + ' · ' + spot
+        end = u(LEFT) + write(d, (u(LEFT), base), game.title, u(32), TEXT, 'Bold',
+                              limit=w - u(2 * LEFT + 24) - int(plex(small, 'Regular').getlength(spot)))
+        write(d, (end + u(20), base), spot, small, '#d3d1cc', 'Regular')
+        self.topbar(im, d)
+        self.footer(d, state, [('A', t('play'), 'play'), ('B', t('home'), 'back'), ('Y', t('fav'), 'fav'),
+                               ('^v', t('console'), ''), ('L R', t('page'), ''), ('X', t('scan'), 'refresh')])
+        return im
 
     def launching(self, im, d, game, w, h):
         self.targets.clear()
@@ -609,76 +956,33 @@ class Deck(Base):
                 write(d, (50, y + 43), hint, 14, SOFT, 'Regular', limit=w - 100)
 
     def home(self, lib, state):
-        self.units = self.canvas
-        if not hasattr(self, 'col'):
-            self.layout()
         self.targets.clear()
         self.still = bool(lib.cfg.get('still'))
-        w, h = self.canvas
-        im = Image.new('RGB', self.canvas, INK)
-        d = ImageDraw.Draw(im)
         now = time.monotonic()
-        moving = False
-        if state.page:
-            self.panel(d, lib, state)
-            deck_footer(self, d, w, h, state)
-        elif state.pending:
-            self.launching(im, d, state.pending, w, h)
-        elif lib.all:
-            if lib.tab:
-                lib.tab = 0
-                lib.filter()
-            rows = self.shelves(lib)
-            if not self.row_key and not lib.pos:
-                # First picture: start on the first shelf, not on the first title of the alphabet.
-                lib.pos = lib.all.index(rows[0][3][0])
-                self.row_key = rows[0][0]
-            r, c = self.locate(lib, rows)
-            keys = tuple(k for k, *_ in rows)
-            if keys != self.rows_seen or rows[r][0] != self.row_key:
-                # A new or removed shelf (favourite, first game played): no slide from a stale place.
-                self.rows_seen = keys
-                self.v.snap(r)
-                self.h.snap(c)
-                self.row_key = rows[r][0]
-            elif self.h.b != c:
-                self.h.go(c, now, 0 if self.still else .18)
-            self.memory[self.row_key] = lib.current.uid
-            self.favs = lib.favorites
-            tint = rows[r][2] if rows[r][0] not in ('recent', 'favs', 'demo') else TINTS.get(lib.current.platform, '#8a8f98')
-            self.background(lib.current, tint)
-            k = 1.0 if self.still else ease((now - self.bg_start) / .26)
-            im.paste(self.bg_new if k >= 1 else Image.blend(self.bg_old, self.bg_new, k))
-            s, hx = self.v.value(now), self.h.value(now)
-            mask_y = self.mask
-            for n, row in enumerate(rows):
-                if abs(n - s) < 3.2:
-                    self.shelf(im, d, row, n, s, hx, w, h, mask_y, c)
-            top = int(mask_y) - 2
-            bg = self.bg_new if k >= 1 else Image.blend(self.bg_old, self.bg_new, k)
-            im.paste(bg.crop((0, 0, w, top)), (0, 0))
-            im.paste(bg.crop((0, top, w, top + 10)), (0, top), fade(w, 10))
-            # Nor do they run into the key hints at the bottom.
-            low = h - 58
-            im.paste(bg.crop((0, low, w, h)), (0, low))
-            im.paste(bg.crop((0, low - 14, w, low)), (0, low - 14), rise(w, 14))
-            if self.col < w:
-                # The shelves slide under the cover column, which stays whole.
-                edge = 32
-                im.paste(bg.crop((self.col + edge, top, w, h)), (self.col + edge, top))
-                im.paste(bg.crop((self.col, top, self.col + edge, h)), (self.col, top), side(edge, h - top))
-            for key in [k for k in self.targets if k.startswith('tile:')]:
-                if self.targets[key][1] < top + 10:
-                    del self.targets[key]
-            # Touching the big cover plays the game, as touching its focused tile does.
-            self.targets['hero'] = self.hero
-            self.topbar(im, d, w)
-            self.info(d, lib, rows[r], c, w)
-            self.footer(d, w, h, state)
-            moving = self.v.busy(now) or self.h.busy(now) or k < 1
+        if state.page or state.pending or not lib.all:
+            self.units = self.canvas
+            w, h = self.canvas
+            im = Image.new('RGB', self.canvas, INK)
+            d = ImageDraw.Draw(im)
+            if state.page:
+                self.panel(d, lib, state)
+                deck_footer(self, d, w, h, state)
+            elif state.pending:
+                self.launching(im, d, state.pending, w, h)
+            self.quality, self.settle = CALM, False
+            return im.resize(self.size, Image.Resampling.LANCZOS) if im.size != self.size else im
+        self.units = self.size
+        rows = self.shelves(lib)
+        self.sync(lib, rows, now)
+        self.favs = lib.favorites
+        moves = self.scroll, self.spot, self.h, self.enter
+        calm = not any(m.busy(now) for m in moves)
+        im = (self.front if self.place == 'home' else self.games)(lib, state, rows, now, calm)
+        # Drawing can start a move or a change of colour: one more frame, at full quality, ends it.
+        moving = not self.still and (any(m.busy(now) for m in moves) or now < self.bg_start + .22)
         self.quality = QUICK if moving else CALM
         self.settle = moving
-        return im.resize(self.size, Image.Resampling.LANCZOS) if im.size != self.size else im
+        return im
 
 
 def deck_footer(view, d, w, h, state):

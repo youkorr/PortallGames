@@ -47,7 +47,7 @@ class Shelves(unittest.TestCase):
 
     def test_no_waves(self):
         """The background stays one colour on the P4's 16-bit panel, through the JPEG, for every console."""
-        for tint in {*menu.TINTS.values(), '#8a8f98'}:
+        for tint in {*menu.TINTS.values(), '#8a8f98', '#8a7350', '#d9d4c9'}:
             im = menu.ground(tint, (256, 160))
             im.paste('white', (0, 0, 40, 40))
             for quality in (menu.QUICK, menu.CALM):
@@ -58,30 +58,103 @@ class Shelves(unittest.TestCase):
                     steps = [v >> 3 for v in range(256)], [v >> 2 for v in range(256)], [v >> 3 for v in range(256)]
                     self.assertEqual(len(seen.point(sum(steps, [])).getcolors()), 1, (tint, quality, sampling))
 
+    def test_cover_colour(self):
+        """The colour taken from a cover is dark enough for white type, and one the panel shows whole."""
+        for colour in ('#ff2020', '#ffff40', '#20ff80', '#3040ff', '#ffffff', '#000000', '#808080'):
+            seen = menu.tone(Image.new('RGB', (300, 420), colour), '#8e7cc3')
+            self.assertEqual(seen, menu.flat(seen))
+            self.assertLess(max(seen), 120, colour)
+
+    def place(self):
+        view = self.s.view
+        return (view.place, view.card if view.place == 'home' else view.row_key, self.lib.current.title)
+
+    def go(self, *events):
+        for event in events:
+            self.s.action(event)
+            self.s.render()
+
     def test_shelves_by_console(self):
         self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'demo'])
         self.lib.favorites.add('snes/Bravo.sfc')
         self.lib.recent = ['amiga/Zeta.adf']
-        self.assertEqual(self.keys(), ['recent', 'favs', 'nes', 'snes', 'amiga', 'demo'])
+        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'favs', 'demo'])
+        self.lib.recent = ['amiga/Zeta.adf', 'gone/Old.adf', 'nes/Orbit.nes']
+        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'favs', 'recent', 'demo'])
 
-    def test_moves_and_memory(self):
-        self.assertEqual(self.lib.current.title, 'Nova')
-        self.s.action('down')
-        self.s.action('right')
-        self.s.action('right')
-        self.assertEqual(self.lib.current.title, 'Charlie')
-        self.s.action('up')
-        self.assertEqual(self.lib.current.title, 'Nova')
-        self.s.action('down')
-        self.assertEqual(self.lib.current.title, 'Charlie')
-        self.s.action('next')
-        self.assertEqual(self.lib.current.title, 'Delta')
-        self.s.action('back')
-        self.assertEqual(self.lib.current.title, 'Alpha')
-        self.s.action('down')
-        self.s.action('down')
-        self.assertEqual(self.lib.current.uid, '@demo')
-        self.s.action('down')
+    def test_home(self):
+        self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
+        self.go('right', 'right')
+        self.assertEqual(self.place(), ('home', 'snes', 'Alpha'))
+        self.go('right', 'right', 'right', 'right')
+        self.assertEqual(self.place()[:2], ('home', 'demo'))
+        self.go('back')
+        self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
+        self.go('left', 'down')
+        self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
+
+    def test_console_and_back(self):
+        self.go('right', 'right', 'play')
+        self.assertIsNone(self.s.pending)
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Alpha'))
+        self.go('right', 'right')
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Charlie'))
+        # Up and down change console, and each one keeps its place.
+        self.go('up')
+        self.assertEqual(self.place(), ('shelf', 'nes', 'Nova'))
+        self.go('down', 'next')
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Delta'))
+        self.go('down', 'down', 'down')
+        self.assertEqual(self.place()[:2], ('shelf', 'demo'))
+        self.go('up', 'back')
+        self.assertEqual(self.place(), ('home', 'amiga', 'Zeta'))
+        self.go('left', 'play')
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Delta'))
+        self.go('play')
+        self.assertEqual(self.s.pending.title, 'Delta')
+
+    def test_large_card_is_the_last_game(self):
+        self.lib.recent = ['amiga/Zeta.adf']
+        self.s.render()
+        self.assertEqual(self.place(), ('home', 'hero', 'Zeta'))
+        self.s.action('play')
+        self.assertEqual(self.s.pending.title, 'Zeta')
+
+    def test_favourites(self):
+        self.lib.favorites.update({'snes/Bravo.sfc', 'nes/Orbit.nes'})
+        self.go('right', 'down')
+        self.assertEqual(self.place(), ('shelf', 'favs', 'Bravo'))
+        self.go('back')
+        self.assertEqual(self.place()[:2], ('home', 'nes'))
+        # A console is not a game: Y does nothing on its tile.
+        self.go('fav')
+        self.assertEqual(self.lib.favorites, {'snes/Bravo.sfc', 'nes/Orbit.nes'})
+        # Taking a game out of the favourites stays there, until none is left.
+        self.go('down', 'fav')
+        self.assertEqual(self.place(), ('shelf', 'favs', 'Orbit'))
+        self.go('fav')
+        self.assertEqual(self.lib.favorites, set())
+        self.assertEqual(self.place(), ('shelf', 'nes', 'Orbit'))
+
+    def test_library_changes(self):
+        """A game removed, a console removed, a game added elsewhere: always a valid place."""
+        self.go('right', 'right', 'right', 'play')
+        self.assertEqual(self.place(), ('shelf', 'amiga', 'Zeta'))
+        (self.lib.root / 'amiga/Zeta.adf').unlink()
+        self.go('refresh')
+        self.assertIn(self.lib.current, self.lib.all)
+        self.assertNotIn('amiga', self.keys())
+        self.go('back', 'back')
+        self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
+        # As the import page does once a console is chosen.
+        self.lib.pos = next(i for i, g in enumerate(self.lib.all) if g.title == 'Delta')
+        self.s.render()
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Delta'))
+        for folder in ('snes', 'nes'):
+            for rom in (self.lib.root / folder).iterdir():
+                rom.unlink()
+        self.go('refresh')
+        self.assertEqual(self.place()[:2], ('home', 'hero'))
         self.assertEqual(self.lib.current.uid, '@demo')
 
     def test_top_bar(self):
@@ -97,39 +170,69 @@ class Shelves(unittest.TestCase):
         self.s.action('back')
         self.s.view.bar = 0
         for _ in range(8):
-            self.s.action('play')
+            self.go('play')
             self.assertNotEqual(self.lib.current.uid, '@demo')
-            self.assertEqual(self.s.view.zone, 'shelves')
-            self.s.action('up')
-            while self.s.view.zone != 'bar':
-                self.s.action('up')
+            self.assertEqual((self.s.view.zone, self.s.view.place), ('shelves', 'shelf'))
+            self.go('back', 'up')
+            self.assertEqual(self.s.view.zone, 'bar')
         self.s.action('down')
         self.assertEqual(self.s.view.zone, 'shelves')
 
     def test_play_and_favourite_follow_focus(self):
-        self.s.action('down')
-        self.s.action('right')
-        self.s.action('fav')
+        self.go('right', 'right', 'play', 'right', 'fav')
         self.assertEqual(self.lib.favorites, {'snes/Bravo.sfc'})
-        self.s.render()
         self.assertEqual(self.lib.current.title, 'Bravo')
         self.s.action('play')
         self.assertEqual(self.s.pending.title, 'Bravo')
         self.assertEqual(self.s.render().size, (1024, 600))
 
     def test_touch(self):
-        self.s.render()
-        targets = self.s.view.targets
-        self.assertIn('bar:2', targets)
-        tile = next(k for k in targets if k.startswith('tile:') and k != 'tile:0:0' and k.endswith(':1'))
-        self.s.action(tile)
+        self.assertIn('bar:2', self.s.view.targets)
+        self.go('card:2')
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Alpha'))
         self.assertIsNone(self.s.pending)
-        focused = self.lib.current
+        self.go('tile:1')
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Bravo'))
+        self.assertIsNone(self.s.pending)
+        self.s.action('tile:1')
+        self.assertEqual(self.s.pending.title, 'Bravo')
+
+    def tap(self, name):
+        l, t, r, b = self.s.view.targets[name]
+        self.finger(((l + r) // 2, (t + b) // 2))
         self.s.render()
-        mine = next(k for k in self.s.view.targets if k.startswith('tile:')
-                    and self.s.view.shelves(self.lib)[int(k.split(':')[1])][3][int(k.split(':')[2])] == focused)
-        self.s.action(mine)
-        self.assertIs(self.s.pending, focused)
+
+    def test_tap_the_key_hints(self):
+        self.lib.favorites.add('snes/Bravo.sfc')
+        self.s.render()
+        self.tap('starred')
+        self.assertEqual(self.place(), ('shelf', 'favs', 'Bravo'))
+        self.tap('back')
+        self.assertEqual(self.place()[:2], ('home', 'hero'))
+        self.tap('settings')
+        self.assertEqual(self.s.page, 'settings')
+
+    def test_every_panel(self):
+        """All that can be touched is on the panel and apart, on each size, in each language."""
+        import language
+        self.addCleanup(language.select, 'en')
+        self.lib.favorites.add('snes/Bravo.sfc')
+        self.lib.recent = ['snes/Delta.sfc', 'nes/Orbit.nes']
+        for size in [(1024, 600), (1280, 720), (800, 480), (720, 1280), (800, 1280), (720, 720), (480, 320)]:
+            s = Session(size, self.lib, Mock(), size, self.s.covers)
+            for code in language.CODES:
+                language.select(code)
+                for event in ('back', 'right', 'right', 'play', 'right', 'down', 'back', 'back'):
+                    s.action(event)
+                    self.clock.now += 1
+                    s.render()
+                    self.assertEqual(s.render().size, size)
+                    boxes = list(s.view.targets.items())
+                    for n, (name, a) in enumerate(boxes):
+                        self.assertTrue(0 <= a[0] < a[2] <= size[0] and 0 <= a[1] < a[3] <= size[1], (size, code, name, a))
+                        for other, b in boxes[:n]:
+                            apart = a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+                            self.assertTrue(apart, (size, code, name, other))
 
     def finger(self, *path):
         # Touch packets as the P4 client sends them: count, then id, x, y per finger; then lift.
@@ -141,17 +244,22 @@ class Shelves(unittest.TestCase):
     def test_drag_and_tap(self):
         self.s.render()
         self.assertEqual(self.lib.current.title, 'Nova')
-        # Finger up the screen: the next console; down again: back; never into the top bar.
-        self.finger((300, 450), (300, 420), (300, 330))
-        self.assertEqual(self.lib.current.title, 'Alpha')
-        self.finger((300, 300), (300, 330), (300, 420))
-        self.assertEqual(self.lib.current.title, 'Nova')
+        # Finger to the left: the next card. Up or down: nothing here, and never into the top bar.
+        self.finger((600, 330), (570, 330), (490, 330))
+        self.assertEqual(self.place(), ('home', 'nes', 'Nova'))
         self.finger((300, 300), (300, 420), (300, 540))
-        self.assertEqual(self.s.view.zone, 'shelves')
-        # Finger to the left: the next game. A drag never plays.
+        self.assertEqual((self.s.view.zone, self.place()), ('shelves', ('home', 'nes', 'Nova')))
+        self.go('play')
+        # Among the games: left for the next one, up for the next console, down for the one before.
         self.finger((400, 330), (370, 330), (290, 330))
-        self.assertEqual(self.lib.current.title, 'Orbit')
+        self.assertEqual(self.place(), ('shelf', 'nes', 'Orbit'))
         self.assertIsNone(self.s.pending)
+        self.finger((300, 450), (300, 420), (300, 330))
+        self.assertEqual(self.place(), ('shelf', 'snes', 'Alpha'))
+        self.finger((300, 300), (300, 330), (300, 420))
+        self.assertEqual(self.place(), ('shelf', 'nes', 'Orbit'))
+        self.finger((300, 300), (300, 420), (300, 540))
+        self.assertEqual((self.s.view.zone, self.place()), ('shelves', ('shelf', 'nes', 'Orbit')))
         # Lift without moving: choose what was touched (here the settings button).
         self.s.render()
         l, t, r, b = self.s.view.targets['bar:2']
@@ -167,15 +275,18 @@ class Shelves(unittest.TestCase):
         self.s.fingers(struct.pack('<BHH', 0, (l + r) // 2, (t + b) // 2 + 2))
         self.s.fingers(b'')
         self.assertEqual(self.s.page, '')
-        # Touching the big cover plays the focused game.
-        self.s.render()
+        # Touching the large card plays the last game, wherever the focus is.
+        self.go('back')
+        self.assertEqual(self.place()[:2], ('home', 'nes'))
         l, t, r, b = self.s.view.targets['hero']
-        focused = self.lib.current
         self.finger(((l + r) // 2, (t + b) // 2))
-        self.assertIs(self.s.pending, focused)
+        self.assertEqual(self.s.pending.title, 'Nova')
 
     def test_motion_settles(self):
         view = self.s.view
+        self.go('card:1')
+        self.clock.now += 1
+        self.s.render()
         self.s.action('right')
         self.assertEqual(self.lib.current.title, 'Orbit')
         self.assertTrue(view.moving())
@@ -207,7 +318,9 @@ class Shelves(unittest.TestCase):
         lib = Shelf(data / 'roms', data)
         s = Session((800, 480), lib, Mock(), (800, 480), Covers(data))
         self.assertEqual(s.render().size, (800, 480))
+        self.assertEqual([k for k in s.view.targets if k.startswith('card:')], [])
         s.action('right')
+        s.render()
         s.action('play')
         self.assertEqual(s.pending.uid, '@demo')
 
