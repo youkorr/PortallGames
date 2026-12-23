@@ -106,9 +106,9 @@ class Shelves(unittest.TestCase):
         self.assertEqual(self.place(), ('shelf', 'snes', 'Delta'))
         self.go('down', 'down', 'down')
         self.assertEqual(self.place()[:2], ('shelf', 'demo'))
-        self.go('up', 'back')
-        self.assertEqual(self.place(), ('home', 'amiga', 'Zeta'))
-        self.go('left', 'play')
+        self.go('back')
+        self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
+        self.go('right', 'right', 'play')
         self.assertEqual(self.place(), ('shelf', 'snes', 'Delta'))
         self.go('play')
         self.assertEqual(self.s.pending.title, 'Delta')
@@ -120,12 +120,40 @@ class Shelves(unittest.TestCase):
         self.s.action('play')
         self.assertEqual(self.s.pending.title, 'Zeta')
 
+    def test_back_to_the_start_after_a_game(self):
+        """After a game, by pad or by finger: the home screen as it first appeared, with that game on the large card."""
+        for place in (('card:3', 'tile:0'), ('right', 'right', 'right', 'play', 'play')):
+            self.go(*place)
+            self.assertEqual(self.s.pending.title, 'Zeta')
+            self.s.game, self.s.pending = self.s.pending, None
+            self.s.retro.paused = False
+            self.s.retro.frame.return_value = Image.new('RGB', (1024, 600))
+            self.s.render()
+            self.lib.played(self.s.game)
+            self.s.finish()
+            self.s.render()
+            self.assertEqual(self.place(), ('home', 'hero', 'Zeta'))
+            self.assertEqual(self.s.view.scroll.value(self.clock()), 0)
+            self.assertFalse(self.s.view.enter.busy(self.clock()))
+        # The logo leads there from anywhere, even when the large card has left the screen.
+        for name in ('logo', 'start'):
+            for moves in (('right',) * 4, ('right', 'right', 'play', 'right')):
+                self.go(*moves)
+                self.clock.now += 1
+                self.s.render()
+                self.tap(name)
+                self.clock.now += 1
+                self.s.render()
+                self.assertEqual(self.place()[:2], ('home', 'hero'))
+                self.assertEqual(self.s.view.targets['hero'][0], self.s.view.u(menu.LEFT))
+
     def test_favourites(self):
         self.lib.favorites.update({'snes/Bravo.sfc', 'nes/Orbit.nes'})
         self.go('right', 'down')
         self.assertEqual(self.place(), ('shelf', 'favs', 'Bravo'))
         self.go('back')
-        self.assertEqual(self.place()[:2], ('home', 'nes'))
+        self.assertEqual(self.place()[:2], ('home', 'hero'))
+        self.go('right')
         # A console is not a game: Y does nothing on its tile.
         self.go('fav')
         self.assertEqual(self.lib.favorites, {'snes/Bravo.sfc', 'nes/Orbit.nes'})
@@ -207,7 +235,7 @@ class Shelves(unittest.TestCase):
         self.s.render()
         self.tap('starred')
         self.assertEqual(self.place(), ('shelf', 'favs', 'Bravo'))
-        self.tap('back')
+        self.tap('start')
         self.assertEqual(self.place()[:2], ('home', 'hero'))
         self.tap('settings')
         self.assertEqual(self.s.page, 'settings')
@@ -276,7 +304,7 @@ class Shelves(unittest.TestCase):
         self.s.fingers(b'')
         self.assertEqual(self.s.page, '')
         # Touching the large card plays the last game, wherever the focus is.
-        self.go('back')
+        self.go('back', 'right')
         self.assertEqual(self.place()[:2], ('home', 'nes'))
         l, t, r, b = self.s.view.targets['hero']
         self.finger(((l + r) // 2, (t + b) // 2))

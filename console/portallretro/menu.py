@@ -197,7 +197,7 @@ class Deck(Base):
         self.place = 'home'        # 'home', or 'shelf' for the games of one console
         self.card = 'hero'         # focused card of the home screen: 'hero' or the key of a shelf
         self.row_key = ''
-        self.quick = False         # the favourites were opened from another card: back returns there
+        self.away = False          # a game has been on the screen: come back to the start of the home screen
         self.last = None           # uid this menu put in lib.current, to notice a change made elsewhere
         self.memory = {}
         self.zone = 'shelves'
@@ -307,6 +307,10 @@ class Deck(Base):
 
     def sync(self, lib, rows, now):
         """Follow changes made outside this menu: a game played, added or removed, a favourite."""
+        if self.away:
+            self.away = False
+            self.start(now)
+            self.enter.snap(0)
         cards = self.cards(rows)
         keys = [row[0] for row in rows]
         if lib.tab:
@@ -351,10 +355,26 @@ class Deck(Base):
     def span(self, seconds):
         return 0 if self.still else seconds
 
-    def open(self, lib, row, now, side=1, quick=False):
+    def start(self, now):
+        """The home screen as it first appears, the large card in front. sync() then selects its game."""
+        slide = self.place == 'shelf'
+        self.place, self.card, self.zone = 'home', 'hero', 'shelves'
+        self.spot.snap(0)
+        if slide:
+            self.scroll.snap(0)
+            self.enter.snap(-1)
+            self.enter.go(0, now, self.span(.24))
+        else:
+            self.scroll.go(0, now, self.span(.22))
+
+    def play(self, *args):
+        self.away = True
+        return super().play(*args)
+
+    def open(self, lib, row, now, side=1):
         """The games of one console."""
         self.zone = 'shelves'
-        self.place, self.row_key, self.quick = 'shelf', row[0], quick
+        self.place, self.row_key = 'shelf', row[0]
         c = self.column(row)
         self.h.snap(c)
         self.select(lib, row[3][c])
@@ -420,6 +440,11 @@ class Deck(Base):
             if self.place == 'home':
                 self.pick(lib, rows, 0, now)
             return 'play'
+        if event in ('start', 'logo'):
+            # The logo, or the hint that names the home screen.
+            self.start(now)
+            self.sync(lib, rows, now)
+            return True
         if event == 'starred':
             self.zone = 'shelves'
             event = 'down'
@@ -466,9 +491,10 @@ class Deck(Base):
         elif event == 'down':
             favs = next((row for row in rows if row[0] == 'favs'), None)
             if favs and not dragged:
-                self.open(lib, favs, now, quick=True)
+                self.open(lib, favs, now)
         elif event == 'back':
-            self.pick(lib, rows, 0, now)
+            self.start(now)
+            self.sync(lib, rows, now)
         elif event == 'play' and n:
             self.open(lib, rows[n - 1], now)
         elif event == 'fav' and n:
@@ -492,14 +518,8 @@ class Deck(Base):
             elif not dragged:
                 self.zone, self.bar = 'bar', 0
         elif event == 'back':
-            self.place = 'home'
-            cards = self.cards(rows)
-            card = self.card if self.quick and self.row_key == 'favs' else self.row_key
-            self.pick(lib, rows, cards.index(card) if card in cards else 0, now)
-            self.spot.snap(self.spot.b)
-            self.scroll.snap(self.scroll.b)
-            self.enter.snap(-1)
-            self.enter.go(0, now, self.span(.24))
+            self.start(now)
+            self.sync(lib, rows, now)
         else:
             return event
         return True
@@ -746,7 +766,8 @@ class Deck(Base):
         # The name takes what the buttons leave.
         room = (w if self.tall else x) - u(136) - u(20)
         size = fit('PortallRetro', u(46), u(26), room)
-        write(d, (u(136), u(52) + int(size * .35)), 'PortallRetro', size, TEXT, 'Bold')
+        end = u(136) + write(d, (u(136), u(52) + int(size * .35)), 'PortallRetro', size, TEXT, 'Bold')
+        self.targets['logo'] = (u(38), u(10), int(end), u(94))
 
     def cap(self, d, x, y, name):
         """A key of the pad, drawn: letters, or arrows the typeface lacks. Returns its width."""
@@ -833,6 +854,8 @@ class Deck(Base):
             self.welcome(d)
         self.topbar(im, d)
         hints = [('A', t('open') if n else t('continue' if game.uid in lib.recent else 'play'), 'play')]
+        if n:
+            hints.append(('B', t('home'), 'start'))
         if len(cards) > 1:
             hints.append(('<>', t('choose'), ''))
         if any(row[0] == 'favs' for row in rows):
@@ -914,7 +937,7 @@ class Deck(Base):
                               limit=w - u(2 * LEFT + 24) - int(plex(small, 'Regular').getlength(spot)))
         write(d, (end + u(20), base), spot, small, '#d3d1cc', 'Regular')
         self.topbar(im, d)
-        self.footer(d, state, [('A', t('play'), 'play'), ('B', t('home'), 'back'), ('Y', t('fav'), 'fav'),
+        self.footer(d, state, [('A', t('play'), 'play'), ('B', t('home'), 'start'), ('Y', t('fav'), 'fav'),
                                ('^v', t('console'), ''), ('L R', t('page'), ''), ('X', t('scan'), 'refresh')])
         return im
 
