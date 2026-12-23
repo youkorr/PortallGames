@@ -43,6 +43,7 @@ struct papp_audio_stream { int x; };
 extern "C" {
 void papp_log(const char *f, ...) { va_list a; va_start(a, f); char b[300]; vsnprintf(b, sizeof b, f, a); va_end(a); if (!strstr(b, "fps")) fprintf(stderr, "app: %s\n", b); }
 int64_t papp_time_us(void) { return us(); }
+void papp_delay_ms(uint32_t ms) { this_thread::sleep_for(chrono::milliseconds(ms)); }
 bool papp_exit_requested(void) { return leave; }
 void *papp_alloc(size_t n, uint32_t, size_t al) { return aligned_alloc(al, (n + al - 1) / al * al); }
 void papp_free(void *p) { free(p); }
@@ -105,7 +106,16 @@ extern "C" const papp_if_net_t *papp_net(void) { static papp_if_net_t n = [] { p
   t.bind = [](papp_sock_t *s, uint16_t p) { sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(p); a.sin_addr.s_addr = htonl(LAN ? INADDR_ANY : INADDR_LOOPBACK); if (bind(FD(s), (sockaddr *)&a, sizeof a)) return (int)PAPP_E_ARG; myport = p; return 0; };
   t.listen = [](papp_sock_t *s, int b) { return listen(FD(s), b) ? (int)PAPP_E_ARG : 0; };
   t.accept = [](papp_sock_t *s, papp_addr_t *, uint32_t ms, int *) -> papp_sock_t * { if (!ready(FD(s), POLLIN, ms)) return nullptr; return mk(accept(FD(s), nullptr, nullptr)); };
-  t.send = [](papp_sock_t *s, const void *b, size_t n, uint32_t) { int r = send(FD(s), b, n, MSG_NOSIGNAL); return r < 0 ? (int)PAPP_E_RESET : r; };
+  // PG_STALL=ms: every 3 s nothing leaves for that long, as on a Wi-Fi link that is full.
+  t.send = [](papp_sock_t *s, const void *b, size_t n, uint32_t ms) {
+    static const int64_t stall = getenv("PG_STALL") ? atoll(getenv("PG_STALL")) : 0;
+    const int64_t at = papp_time_us() / 1000 % 3000;
+    if (at < stall) {
+      const int64_t rest = stall - at;
+      this_thread::sleep_for(chrono::milliseconds(min<int64_t>(rest, ms)));
+      if (rest > ms) return (int)PAPP_E_TIMEOUT;
+    }
+    int r = send(FD(s), b, n, MSG_NOSIGNAL); return r < 0 ? (int)PAPP_E_RESET : r; };
   t.recv = [](papp_sock_t *s, void *b, size_t n, uint32_t ms) { if (leave) return (int)PAPP_E_EXIT; if (!ready(FD(s), POLLIN, ms)) return (int)PAPP_E_TIMEOUT; int r = recv(FD(s), b, n, 0); return r < 0 ? (int)PAPP_E_RESET : r; };
   t.sendto = [](papp_sock_t *s, const void *b, size_t n, const papp_addr_t *to) { if (!LAN) return (int)n; sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(to->port); a.sin_addr.s_addr = inet_addr(LAN); return (int)sendto(FD(s), b, n, 0, (sockaddr *)&a, sizeof a); };
   t.set_opt = [](papp_sock_t *s, int o, int v) { if (o == PAPP_SO_REUSEADDR) setsockopt(FD(s), SOL_SOCKET, SO_REUSEADDR, &v, sizeof v); if (o == PAPP_SO_NODELAY) setsockopt(FD(s), IPPROTO_TCP, TCP_NODELAY, &v, sizeof v); return 0; };

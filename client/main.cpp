@@ -433,13 +433,29 @@ static bool draw_jpeg(const uint8_t *jpg, size_t len, int x, int y, int w,
 // ── Touch out ───────────────────────────────────────────────────────────
 static uint8_t last_touch[2 + 5 * 5];
 static size_t last_touch_len;
+// A Wi-Fi link full of pictures can hold an answer back for a second (a lost
+// packet is only sent again after that long): the game waits for it. Giving up
+// after 200 ms closed the session and the player was back in the menu. Less
+// than the 6 s after which the add-on gives up.
+static const int64_t PATIENCE_US = 5000000;
+static bool sending_over;  // atomic: the session ends, wait for nothing more
 static bool send_now(const papp_if_net_t *net, papp_sock_t *s,
                      const void *data, size_t len) {
   const uint8_t *p = (const uint8_t *)data;
+  const int64_t since = papp_time_us();
   while (len) {
-    int n = net->send(s, p, len, 200);
-    if (n <= 0)
+    int n = net->send(s, p, len, 100);
+    if ((n == PAPP_E_TIMEOUT || n == PAPP_E_NOMEM) && papp_time_us() - since < PATIENCE_US &&
+        !__atomic_load_n(&sending_over, __ATOMIC_ACQUIRE)) {
+      if (n == PAPP_E_NOMEM)
+        papp_delay_ms(5);
+      continue;
+    }
+    if (n <= 0) {
+      papp_log(PG_NAME ": an answer could not leave (%d) after %d ms", n,
+               (int)((papp_time_us() - since) / 1000));
       return false;
+    }
     p += n;
     len -= (size_t)n;
   }
@@ -486,6 +502,7 @@ static void outbox_open(const papp_if_net_t *net, papp_sock_t *s) {
   }
 }
 static void outbox_close() {
+  __atomic_store_n(&sending_over, true, __ATOMIC_RELEASE);
   if (!outbox.q)
     return;
   Outgoing end{};
@@ -501,8 +518,18 @@ static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
     return send_now(net, s, data, len);
   m.len = (uint8_t)len;
   memcpy(m.data, data, len);
-  return !__atomic_load_n(&outbox.failed, __ATOMIC_ACQUIRE) && papp_queue_send(outbox.q, &m, 200);
+  const int64_t since = papp_time_us();
+  while (!__atomic_load_n(&outbox.failed, __ATOMIC_ACQUIRE)) {
+    if (papp_queue_send(outbox.q, &m, 50))
+      return true;
+    if (papp_exit_requested() || papp_time_us() - since > PATIENCE_US)
+      break;
+  }
+  return false;
 }
+// The last places are kept for the answers to the pictures in flight: a pad
+// state stays behind and leaves later, as it is then.
+static bool outbox_busy() { return outbox.q && papp_queue_count(outbox.q) >= 9; }
 // Sends the fingers when they changed; returns how many are down.
 static int touches(const papp_if_net_t *net, papp_sock_t *s, bool *failed) {
   papp_touch_point_t p[5];
@@ -643,6 +670,7 @@ static int reader_main(void *arg) {
 
 // Returns true when the app should end (HOME, or three fingers).
 static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
+  __atomic_store_n(&sending_over, false, __ATOMIC_RELEASE);
   net->set_opt(s, PAPP_SO_NODELAY, 1);
   net->set_opt(s, PAPP_SO_KEEPALIVE, 10);
   // What a Portall panel says first: awake, 16-bit colour, sound at 48 kHz.
@@ -849,7 +877,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     team=__atomic_load_n(&r.team,__ATOMIC_ACQUIRE)!=0;
 #endif
     const int bytes=pg_report(state,team);
-    if(now-last_pad>=250000 || (now-last_pad>=8000 && memcmp(prior,state,bytes))){
+    if(!outbox_busy() && (now-last_pad>=250000 || (now-last_pad>=8000 && memcmp(prior,state,bytes)))){
       if(!send_all(net,s,state,bytes)) failed=true;
       memcpy(prior,state,bytes);
       last_pad=now;

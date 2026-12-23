@@ -9,6 +9,8 @@ for size in '1024 600 0' '1024 600 258' '800 480 0' '1280 720 0' '1280 720 513' 
     read -r w h r <<<"$size"
     timeout 90 python3 -B "$here/run.py" "$1/stage" "$1/app" "$w" "$h" "$r" "$1/${w}x$h-$r-" & jobs+=($!)
 done
+# the Tab5 on a link that holds the answers back for 0.7 s every 3 s: the game goes on
+PG_STALL=700 timeout 90 python3 -B "$here/run.py" "$1/stage" "$1/app" 1280 720 513 "$1/stall-" & jobs+=($!)
 bad=0
 for job in "${jobs[@]}"; do wait "$job" || bad=1; done
 exit $bad
