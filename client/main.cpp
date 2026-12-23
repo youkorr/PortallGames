@@ -85,7 +85,7 @@ static const uint16_t PORT = 5010;
 static const int HEADER = 16;
 static const uint8_t TYPE_JPEG = 3, TYPE_PCM = 0x10, TYPE_END = 0xFF;
 static const size_t PAYLOAD_MAX = 1u << 20;   // a whole panel is under 300 KiB
-static const uint32_t SILENCE_US = 30000000;   // the add-on beats every 3 s
+static const int32_t SILENCE_US = 30000000;    // the add-on beats every 3 s
 static const int64_t EXIT_HOLD_US = 1500000;  // three fingers, as long as this
 static const int64_t PRESENT_US = 16000;      // without a window: one present a frame
 
@@ -922,7 +922,10 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       }
     } else
       three_since = 0;
-    if ((uint32_t)papp_time_us() - __atomic_load_n(&r.heard, __ATOMIC_RELAXED) > SILENCE_US) {
+    // Signed: the reader may note a later time than the one just read here, and
+    // unsigned that was an hour of silence, which closed a healthy session.
+    const uint32_t clock = (uint32_t)papp_time_us();
+    if ((int32_t)(clock - __atomic_load_n(&r.heard, __ATOMIC_RELAXED)) > SILENCE_US) {
       papp_log(PG_NAME ": nothing from the add-on for 30 s, waiting again");
       break;
     }

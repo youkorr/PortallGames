@@ -42,7 +42,14 @@ struct papp_audio_stream { int x; };
 #define FAIL(...) do { fprintf(stderr, "ERREUR " __VA_ARGS__); fputc('\n', stderr); bad++; } while (0)
 extern "C" {
 void papp_log(const char *f, ...) { va_list a; va_start(a, f); char b[300]; vsnprintf(b, sizeof b, f, a); va_end(a); if (!strstr(b, "fps")) fprintf(stderr, "app: %s\n", b); }
-int64_t papp_time_us(void) { return us(); }
+// PG_PREEMPT=n: one call in n is followed by 2 ms of another thread's work, as when the reader takes the core.
+int64_t papp_time_us(void) {
+  static const int one_in = getenv("PG_PREEMPT") ? atoi(getenv("PG_PREEMPT")) : 0;
+  static atomic<int> calls{0};
+  const int64_t t = us();
+  if (one_in && ++calls % one_in == 0) nap(2000);
+  return t;
+}
 void papp_delay_ms(uint32_t ms) { this_thread::sleep_for(chrono::milliseconds(ms)); }
 bool papp_exit_requested(void) { return leave; }
 void *papp_alloc(size_t n, uint32_t, size_t al) { return aligned_alloc(al, (n + al - 1) / al * al); }
