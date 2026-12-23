@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The PortallRetro app on a PC, for tests: client/main.cpp unchanged, between a stand-in for the
 // P4 Launcher and real sockets. host WIDTH HEIGHT RESERVED PREFIX, then one command a line:
-//   a (press A)  count  port  home (leave)  anything else: a picture, PREFIX<word>.ppm
+//   a (press A)  count  port  loss  home (leave)  anything else: a picture, PREFIX<word>.ppm
 // RESERVED: 0 = Gil's launcher, 258 = panel surfaces turned half a turn, 513 and 515 = by a quarter,
 // one way and the other. HOST_IP=<this machine>
 // announces the screen on the LAN as the board does; without it only 127.0.0.1 can connect.
@@ -106,6 +106,26 @@ static int decode(const void *jpg, size_t len, uint16_t *out, int stride, size_t
   while (c.output_scanline < c.output_height) { uint16_t *to = out + c.output_scanline * stride; jpeg_read_scanlines(&c, &r, 1); for (int x = 0; x < *w; x++) to[x] = PAPP_RGB565(row[x * 3], row[x * 3 + 1], row[x * 3 + 2]); }
   jpeg_finish_decompress(&c); jpeg_destroy_decompress(&c); nap(4000); decoded++; return PAPP_E_OK; }
 extern "C" const papp_if_codc_t *papp_codc(void) { static papp_if_codc_t c = [] { papp_if_codc_t t{}; t.jpeg_decode = decode; return t; }(); return &c; }
+// PG_LOSS=ms: every 2 s all that leaves for that long after an answer is lost. As in the P4's lwIP, a packet lost
+// leaves again once three later ones have got through, one lost packet at a time, or all of them after a second;
+// the add-on sees nothing newer before that. "loss": how often, and the longest wait.
+static atomic<int> loss_ms{0}, losses{0};
+struct Segment { vector<uint8_t> b; bool lost; };
+static bool lost(int fd, const void *b, size_t n) {
+  static const int64_t span = atoll(getenv("PG_LOSS")) * 1000;
+  static mutex m; static deque<Segment> kept; static int later, sock; static int64_t since, timer, next;
+  lock_guard<mutex> l(m); const int64_t now = us(); const uint8_t *p = (const uint8_t *)b;
+  if (!kept.empty() && sock != fd) kept.clear();
+  if (kept.empty()) {
+    if (!b || *p != 'M' || now < next) return false;
+    later = 0; sock = fd; since = timer = now; next = now + 2000000; }
+  if (b) { const bool gone = now - since <= span; kept.push_back({{p, p + n}, gone}); later += !gone; }
+  const bool all = now - timer > 1000000;
+  if (later >= 3 || all) {
+    kept.front().lost = false; later = 0; timer = now;
+    while (!kept.empty() && (all || !kept.front().lost)) { (void)!send(fd, kept.front().b.data(), kept.front().b.size(), MSG_NOSIGNAL); kept.pop_front(); }
+    if (kept.empty()) { losses++; loss_ms = max(loss_ms.load(), int((now - since) / 1000)); } }
+  return b != nullptr; }
 extern "C" const papp_if_net_t *papp_net(void) { static papp_if_net_t n = [] { papp_if_net_t t{};
   t.up = [](uint32_t) { return 0; };
   t.info = [](papp_net_info_t *o) { *o = {}; uint32_t me = inet_addr(LAN ? LAN : "192.168.1.50"); memcpy(o->ip, &me, 4); for (int i = 0; i < 6; i++) o->mac[i] = 0x10 + i; };
@@ -122,8 +142,9 @@ extern "C" const papp_if_net_t *papp_net(void) { static papp_if_net_t n = [] { p
       this_thread::sleep_for(chrono::milliseconds(min<int64_t>(rest, ms)));
       if (rest > ms) return (int)PAPP_E_TIMEOUT;
     }
+    if (getenv("PG_LOSS") && lost(FD(s), b, n)) return (int)n;
     int r = send(FD(s), b, n, MSG_NOSIGNAL); return r < 0 ? (int)PAPP_E_RESET : r; };
-  t.recv = [](papp_sock_t *s, void *b, size_t n, uint32_t ms) { if (leave) return (int)PAPP_E_EXIT; if (!ready(FD(s), POLLIN, ms)) return (int)PAPP_E_TIMEOUT; int r = recv(FD(s), b, n, 0); return r < 0 ? (int)PAPP_E_RESET : r; };
+  t.recv = [](papp_sock_t *s, void *b, size_t n, uint32_t ms) { if (getenv("PG_LOSS")) lost(FD(s), nullptr, 0); if (leave) return (int)PAPP_E_EXIT; if (!ready(FD(s), POLLIN, ms)) return (int)PAPP_E_TIMEOUT; int r = recv(FD(s), b, n, 0); return r < 0 ? (int)PAPP_E_RESET : r; };
   t.sendto = [](papp_sock_t *s, const void *b, size_t n, const papp_addr_t *to) { if (!LAN) return (int)n; sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(to->port); a.sin_addr.s_addr = inet_addr(LAN); return (int)sendto(FD(s), b, n, 0, (sockaddr *)&a, sizeof a); };
   t.set_opt = [](papp_sock_t *s, int o, int v) { if (o == PAPP_SO_REUSEADDR) setsockopt(FD(s), SOL_SOCKET, SO_REUSEADDR, &v, sizeof v); if (o == PAPP_SO_NODELAY) setsockopt(FD(s), IPPROTO_TCP, TCP_NODELAY, &v, sizeof v); return 0; };
   t.close = [](papp_sock_t *s) { close(FD(s)); delete (papp_sock *)s; socks--; };
@@ -138,8 +159,8 @@ int main(int, char **v) { PW = atoi(v[1]); PH = atoi(v[2]); CAPS = atoi(v[3]); O
   thread app([&] { code = app_main(0, nullptr); done = true; });
   char line[64]; while (fgets(line, sizeof line, stdin)) { string c(line); c.pop_back();
     if (c == "a") { press = true; nap(120000); press = false; } else if (c == "home") { leave = true; int64_t t = us(); while (!done && us() - t < 5000000) nap(5000); if (!done) { FAIL("HOME ne ferme pas l'application"); _exit(3); } printf("home %lld ms\n", (long long)(us() - t) / 1000); }
-    else if (c == "count") { lock_guard<mutex> l(shot_m); printf("%d %d %dx%d %d\n", presents.load(), decoded.load(), seen_w(), seen_h(), lturn); } else if (c == "port") printf("%d\n", myport.load()); else shot(c);
-    if (c != "count" && c != "home" && c != "port") puts("ok");
+    else if (c == "count") { lock_guard<mutex> l(shot_m); printf("%d %d %dx%d %d\n", presents.load(), decoded.load(), seen_w(), seen_h(), lturn); } else if (c == "port") printf("%d\n", myport.load()); else if (c == "loss") printf("%d %d\n", losses.load(), loss_ms.load()); else shot(c);
+    if (c != "count" && c != "home" && c != "port" && c != "loss") puts("ok");
     fflush(stdout); }
   app.join(); if (surfaces || threads || socks) FAIL("restes: surfaces %d taches %d sockets %d", surfaces.load(), threads.load(), socks.load());
   return code || bad ? 1 : 0; }

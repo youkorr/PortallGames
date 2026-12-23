@@ -2,7 +2,7 @@
 
 python3 -B run.py STAGE HOST WIDTH HEIGHT RESERVED PREFIX
 STAGE is written by console/portallretro/package.py --stage. Smooth, back to the waiting screen, Native, HOME."""
-import sys, time, socket, subprocess, threading, tempfile, io, contextlib
+import os, sys, time, socket, subprocess, threading, tempfile, io, contextlib
 from pathlib import Path
 stage, binary, w, h, caps, name = sys.argv[1], sys.argv[2], *map(int, sys.argv[3:6]), sys.argv[6]
 sys.path.insert(0, stage)
@@ -57,6 +57,9 @@ def session(small, last):
         want = transport.render_size((w, h), small)
         expect(b[2] == '%dx%d' % want, f'size {b[2]} instead of {want}'); expect(not end, end); expect(fps[-1] > 15, f'{fps[-1]:.0f} pictures/s')
         if caps and last: expect(int(b[3]) == caps & 255, f'turn {b[3]}')
+        if last and os.getenv('PG_LOSS'):
+            lost, longest = map(int, ask('loss').split()); print(f'{lost} answers lost, the longest wait {longest} ms', file=sys.stderr)
+            expect(lost > 1 and longest < 300, f'a lost answer held the picture for {longest} ms')
         if last: got = ask('home'); expect(got.startswith('home') and int(got.split()[1]) < 1500, got)
         else: sock.shutdown(2)
         t.join(8); expect(not t.is_alive(), 'server stuck')

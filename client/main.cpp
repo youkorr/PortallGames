@@ -63,6 +63,8 @@ __attribute__((section(".papp_manifest"),
 #ifdef PG_AUTO
 static uint16_t PORT = 5011;
 static char panel_id[9];
+// The add-on connects at the first of these it hears.
+static const int64_t ANNOUNCE_US = 300000;
 static void announce(const papp_if_net_t *net, papp_sock_t *udp) {
   papp_net_info_t info{};
   net->info(&info);
@@ -527,6 +529,14 @@ static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
   }
   return false;
 }
+// An answer lost on the Wi-Fi leaves again once three later packets have got
+// through (lwIP's fast retransmit), else after a second. The pad's state is
+// that packet: sent every 250 ms, it left the picture of a Tab5 standing for
+// 0.7 s. So it goes out more often after an answer, and as fast as a moving
+// stick when the next picture is late.
+static int64_t pad_pause(int64_t since_answer) {
+  return since_answer < 40000 ? 20000 : since_answer < 600000 ? 8000 : 250000;
+}
 // The last places are kept for the answers to the pictures in flight: a pad
 // state stays behind and leaves later, as it is then.
 static bool outbox_busy() { return outbox.q && papp_queue_count(outbox.q) >= 9; }
@@ -686,7 +696,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   last_touch_len = 0;
 #ifdef PG_PAD
   uint8_t prior[PG_REPORT_SIZE]={};
-  int64_t last_pad=0;
+  int64_t last_pad=0, answered=-1000000;
 #else
   unsigned previous=~0u;
 #endif
@@ -868,6 +878,9 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       const uint8_t ack=82; if(!send_all(net,s,&ack,1)) failed=true;
 #endif
       presented = now;
+#ifdef PG_PAD
+      answered = now;
+#endif
       changed = false;
     }
 #ifdef PG_PAD
@@ -877,7 +890,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
     team=__atomic_load_n(&r.team,__ATOMIC_ACQUIRE)!=0;
 #endif
     const int bytes=pg_report(state,team);
-    if(!outbox_busy() && (now-last_pad>=250000 || (now-last_pad>=8000 && memcmp(prior,state,bytes)))){
+    if(!outbox_busy() && (now-last_pad>=pad_pause(now-answered) || (now-last_pad>=8000 && memcmp(prior,state,bytes)))){
       if(!send_all(net,s,state,bytes)) failed=true;
       memcpy(prior,state,bytes);
       last_pad=now;
@@ -1049,7 +1062,7 @@ int main(int, char **) {
     auto *udp=net->socket(PAPP_SOCK_UDP,NULL);
     if (udp) net->set_opt(udp,PAPP_SO_BROADCAST,1);
     announce(net,udp);
-    int64_t next=papp_time_us()+1000000;
+    int64_t next=papp_time_us()+ANNOUNCE_US;
 #endif
     waiting_screen(net, status);
     papp_sock_t *client = NULL;
@@ -1057,7 +1070,7 @@ int main(int, char **) {
 #ifdef PG_AUTO
       if (papp_time_us()>=next) {
         announce(net,udp);
-        next=papp_time_us()+1000000;
+        next=papp_time_us()+ANNOUNCE_US;
       }
 #endif
       papp_addr_t from;
