@@ -1,5 +1,5 @@
 #!/bin/bash
-# PortallRetro • pourquoi la recherche Bluetooth d'un P4 ne trouve rien. Mesure la liaison série de l'Atom (launcher bt4) et cherche, à deux vitesses. Rien n'est enregistré.
+# PortallRetro • pourquoi la recherche Bluetooth d'un P4 ne trouve rien. Mesure la liaison série de l'Atom (launcher bt4) et cherche les appareils. Rien n'est enregistré.
 # bash PortallRetro-test-recherche.sh ADRESSE_IP_DU_P4
 ip=${1:-}
 [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "bash $0 ADRESSE_IP_DU_P4"; exit 1; }
@@ -8,7 +8,7 @@ W=$(mktemp -d /tmp/pg-recherche.XXXXXX) || exit 1
 curl -fsSL -o "$W/papp_dev.py" https://raw.githubusercontent.com/youkorr/ESP32_P4_Launcher/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py &&
   echo "ccca24a811b59e77df4f67c5db6fb2e1176c323970373a2ad9399e8727fc87eb  $W/papp_dev.py" | sha256sum -c --status || { echo "Outil DevLink introuvable ou différent : rien n'est lancé."; exit 1; }
 cat > "$W/essai.py" <<'PY'
-# Lancé par PortallRetro-test-recherche.sh dans le conteneur : échos et recherche Bluetooth à deux vitesses, avec les compteurs des deux côtés.
+# Lancé par PortallRetro-test-recherche.sh dans le conteneur : échos et recherche Bluetooth, avec les compteurs des deux côtés.
 import json, os, re, sys, time
 from papp_dev import DevLink, DevLinkError, BT, INFO
 
@@ -18,6 +18,7 @@ relances = []
 def sur_log(app, texte):
     for t in re.sub(r'\x1b\[[0-9;]*m', '', texte).splitlines():
         t = re.sub(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', '**', t.strip())
+        if 'no matching command' in t: continue      # les échos du test, inconnus de Bluedroid
         if not re.search(r'lx_bt|USB device|\bBT_|HCI|ENUM|USBH|HUB|HCD', t): continue
         dire(re.sub(r'^([VDIWE]) \(\d+\) ', r'\1 ', t)[:150])
         if re.search(r'restarted by itself|transfer error| gone$', t): relances.append(t)
@@ -26,7 +27,7 @@ try: dl = DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.
 except (DevLinkError, OSError) as e: sys.exit(f'Le P4 ne répond pas à DevLink : {e}')
 def bt(commande): return dl.request(BT, commande.encode(), timeout=15).decode('utf-8', 'replace')
 def etat(): return json.loads(bt('status'), strict=False)
-VITESSES = [750000, 500000]
+VITESSES = [750000]     # 500000 essayé : l'Atom Lite y envoie des octets faux
 c, essais, trouves, cle, info = '', [], {}, '', {}
 def lien(n):
     r = bt(f'link {n}')
@@ -73,8 +74,6 @@ except (DevLinkError, OSError, ValueError, KeyError) as x: c = f"test interrompu
 finally:
     propre = lambda q: q[1] and not q[1][0] and not sum(q[1][1]) and not sum(q[1][4])
     bon = next((q[0] for q in essais if propre(q)), 0)
-    try: bt(f'baud {bon or 750000}')
-    except (DevLinkError, OSError): pass
     dl.close()
 print('--- Résultat (à copier en entier)')
 print(f"{info.get('launcher', '?')} • {cle or 'clé disparue'} • relances : {len(relances)}")
@@ -83,10 +82,9 @@ for x in trouves.values(): print(f"  {x['name'] or 'sans nom'} • {x['rssi']} d
 enceinte = any(x['audio'] for x in trouves.values())
 if c: pass
 elif relances: c = "l'Atom redémarre ou perd la liaison pendant le test : alimentation, ou octets perdus"
-elif not bon: c = "des octets se perdent aux deux vitesses entre l'Atom et le P4"
-elif bon != VITESSES[0]: c = f'des octets se perdent à {VITESSES[0]}, pas à {bon}'
+elif not bon: c = "des octets se perdent entre l'Atom et le P4"
 else: c = f'aucun octet perdu à {bon}'
-print('CONCLUSION :', c + ('. Enceinte trouvée : fais Scan sur l\'écran et choisis-la, sans redémarrer.' if enceinte else ". Enceinte non trouvée."))
+print('CONCLUSION :', c + ('. Enceinte trouvée : fais Scan sur l\'écran et choisis-la.' if enceinte else ". Enceinte non trouvée."))
 PY
 # l'utilisateur du conteneur n'est pas root : il doit pouvoir lire ce dossier
 chmod 755 "$W"; chmod 644 "$W"/*.py
