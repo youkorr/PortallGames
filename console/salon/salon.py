@@ -225,8 +225,9 @@ class Session(app.Session):
             self.generation=self.covers.generation
             self.dirty=True
         if self.covers.enabled and time.monotonic()>=self.dwell:
-            self.dwell=time.monotonic()+3
-            self.covers.request(self.lib.current)
+            self.dwell=time.monotonic()+1.5
+            current=self.lib.current
+            self.covers.request_near(current,[g for g in self.lib.all if current and g.platform==current.platform])
 
     def render(self):
         if self.game:

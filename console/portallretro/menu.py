@@ -636,7 +636,7 @@ class Deck(Base):
 
     def drawn(self, game):
         """Whether a game has a picture, without opening it."""
-        if game.uid == '@demo' or game.platform in ('psp', 'nds') and self.art(game) is not None:
+        if game.uid == '@demo' or game.platform in ('psp', 'nds', 'ps3') and self.art(game) is not None:
             return game.uid != '@demo'
         return self.covers.path(game).is_file() or any(
             game.path.with_suffix(ext).is_file() for ext in ('.jpg', '.png', '.jpeg', '.JPG', '.PNG'))

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
-from covers import Covers, links
+from covers import Covers, Index, Lists, download, links, sfo_title
 from salon import Session, profile
 from retro import config, FINE, WIDE, TELEVISION
 from shelf import Shelf
@@ -76,11 +76,81 @@ class Salon(unittest.TestCase):
         with patch('covers.download',return_value=Image.new('RGB',(60,88),'green')) as fetch:
             self.covers.request(game)
             self.covers.requests.join()
-            fetch.assert_called_once_with(game)
+            fetch.assert_called_once_with(game,self.covers.lists)
             self.covers.request(game)
             self.assertEqual(self.covers.local(game,1).size,(60,88))
         Image.new('RGB',(33,77),'blue').save(rom.with_suffix('.png'))
         self.assertEqual(self.covers.local(game,2).size,(33,77))
+
+    def test_cover_names(self):
+        index=Index(['Sonic The Hedgehog 2 (World)','Sonic The Hedgehog 2 (World) (Rev A)','Sonic _ Knuckles (Europe)',
+            'Sonic _ Knuckles + Sonic The Hedgehog 2 (World) (Rev A) (Lock-On)','Lion King, The (World)',
+            'Legend of Zelda, The (USA)','Legend of Zelda, The - Redux (USA)','Zelda II - The Adventure of Link (Europe)',
+            'Grand Theft Auto V (USA)','Tomb Raider Underworld (Europe)','God of War II (Europe) (En,Fr)',
+            'God of War II (Japan)','Final Fantasy XIII (USA)','Dune (Japan) (Beta)','Dune (USA)','Dune (Europe)'])
+        for asked,name in (('Sonic The Hedgehog 2','Sonic The Hedgehog 2 (World)'),('Sonic & Knuckles','Sonic _ Knuckles (Europe)'),
+                ('The Lion King (E) [!]','Lion King, The (World)'),('lion_king','Lion King, The (World)'),
+                ('Zelda 2','Zelda II - The Adventure of Link (Europe)'),('GTA V','Grand Theft Auto V (USA)'),
+                ('BLES01807-[Grand Theft Auto V]','Grand Theft Auto V (USA)'),('Final Fantasy 13','Final Fantasy XIII (USA)'),
+                ('SCES_542.06.God of War II','God of War II (Europe) (En,Fr)'),('God of War II (Japan)','God of War II (Japan)'),
+                ('Dune (U)','Dune (USA)'),('Dune','Dune (Europe)'),
+                ('Tomb Raider',None),('God of War III',None),('God of War',None),('Final Fantasy XII',None),('[!]',None)):
+            self.assertEqual((index.find(asked) or [None])[0],name,asked)
+
+    def test_cover_list(self):
+        rom=self.root/'Lion King.md'
+        rom.write_bytes(b'x')
+        game=next(g for g in Shelf(self.root,self.data).all if g.path==rom)
+        lists=Lists(self.covers.folder)
+        with patch.object(lists,'fetch',side_effect=OSError) as fetch,patch('builtins.print'):
+            self.assertIn('Lion%20King.png',next(links(game,lists)))    # no list: the old guesses
+            next(links(game,lists))
+            fetch.assert_called_once()                                  # and not asked again at once
+        lists=Lists(self.covers.folder)
+        with patch.object(lists,'fetch',return_value=['Lion King, The (World)']) as fetch:
+            self.assertEqual(len(list(links(game,lists))),1)
+            self.assertIn('Lion%20King%2C%20The%20%28World%29.png',next(links(game,lists)))
+            self.assertIn('World',next(links(game,Lists(self.covers.folder))))
+            fetch.assert_called_once()
+        picture=io.BytesIO()
+        Image.new('RGB',(60,88),'green').save(picture,'PNG')
+        with patch('covers.fetch',side_effect=[b'Other name (USA).png',picture.getvalue()]) as fetch:
+            self.assertEqual(download(game,lists).size,(60,88))
+            self.assertTrue(fetch.call_args[0][1].endswith('/Named_Boxarts/Other%20name%20%28USA%29.png'))
+
+    def test_ps3_icon(self):
+        title=b'Un jeu\0'
+        sfo=b'\0PSF\1\1\0\0'+b''.join(n.to_bytes(4,'little') for n in (36,42,1))
+        sfo+=bytes((0,0,4,2))+b''.join(n.to_bytes(4,'little') for n in (len(title),len(title),0))+b'TITLE\0'+title
+        self.assertEqual(sfo_title(sfo),'Un jeu')
+        self.assertEqual(sfo_title(b'illisible'),'')
+        folder=self.root/'ps3/Copie/PS3_GAME'
+        (folder/'USRDIR').mkdir(parents=True)
+        (folder/'USRDIR/EBOOT.BIN').write_bytes(b'x')
+        (folder/'PARAM.SFO').write_bytes(sfo)
+        Image.new('RGB',(320,176),'red').save(folder/'ICON0.PNG')
+        game=next(g for g in Shelf(self.root,self.data).all if g.platform=='ps3')
+        self.assertEqual(self.covers.local(game,0).size,(320,176))
+        from covers import embedded, titles
+        self.assertIn('Un jeu',list(titles(game)))
+        (folder/'ICON0.PNG').write_bytes(b'illisible')
+        embedded.cache_clear()
+        self.assertIsNone(self.covers.local(game,1))
+        disc=self.root/'ps3/Disque.iso'
+        disc.write_bytes(disc_fixture().replace(b'PSP_GAME',b'PS3_GAME'))
+        game=next(g for g in Shelf(self.root,self.data).all if g.path==disc)
+        self.assertEqual(self.covers.local(game,0).size,(22,20))
+
+    def test_covers_around(self):
+        for i in range(6):
+            (self.root/f'Cartouche {i}.nes').write_bytes(b'x')
+        games=[g for g in Shelf(self.root,self.data).all if g.path.suffix=='.nes' and g.uid!='@demo']
+        self.covers.enabled=True
+        with patch('covers.download',return_value=None) as fetch,patch('builtins.print'):
+            for _ in games:
+                self.covers.request_near(games[2],games)
+                self.covers.requests.join()
+            self.assertEqual([c[0][0] for c in fetch.call_args_list],[games[i] for i in (2,3,1,4,0,5)])
 
     def test_menus(self):
         for i in range(10):
