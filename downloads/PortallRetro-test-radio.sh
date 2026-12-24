@@ -35,7 +35,7 @@ def bt(commande): return dl.request(BT, commande.encode(), timeout=15).decode('u
 def radio():
     r = bt('radio')
     if r.startswith('{'): return json.loads(r)
-    sys.exit("Ce firmware n'a pas le test radio : installe la version bt1." if r.startswith('commands') else
+    sys.exit(f"L'écran {ip} est un {info.get('board_name') or info.get('board', '?')} avec le launcher {info.get('launcher', '?')} : ce firmware n'a pas le test radio, installe la version bt1." if r.startswith('commands') else
              "Le launcher n'utilise pas la clé Bluetooth : branche-la et connecte l'enceinte." if r.startswith('no Bluetooth') else r)
 
 def attendre(n, limite):
