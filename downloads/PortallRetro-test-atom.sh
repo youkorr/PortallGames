@@ -10,7 +10,7 @@ curl -fsSL -o "$W/papp_dev.py" https://raw.githubusercontent.com/youkorr/ESP32_P
 cat > "$W/essai.py" <<'PY'
 # Lancé par PortallRetro-test-atom.sh dans le conteneur : écoute le journal du P4 pendant qu'on rebranche l'Atom.
 import os, re, sys, time
-from papp_dev import DevLink, DevLinkError, BT, INFO
+from papp_dev import DevLink, DevLinkError, BT, INFO, PING
 
 ip, DUREE = sys.argv[1], float(os.getenv('PG_DUREE', '45'))
 def dire(texte): print(time.strftime('%H:%M:%S'), '', texte, flush=True)
@@ -30,8 +30,9 @@ def sur_log(app, texte):
         if m: octets = int(m[1]), int(m[2])
         if re.match('E ', t): erreur = t
 
-try: dl = DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'), on_log=sur_log)
-except DevLinkError as e: sys.exit(f'Le P4 ne répond pas à DevLink : {e}')
+def lier(): return DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'), on_log=sur_log)
+try: dl = lier()
+except (DevLinkError, OSError) as e: sys.exit(f'Le P4 ne répond pas à DevLink : {e}')
 info = dl.json(INFO); version = info.get('launcher', '?')
 dire(f"{info.get('board_name') or info.get('board', '?')} • launcher {version}")
 cle = dl.json(BT)['dongle']
@@ -39,20 +40,39 @@ dire('Clé Bluetooth reconnue en ce moment : ' + (cle or 'aucune'))
 if int((re.search(r'\bbt(\d+)', version) or [0, 0])[1]) < 3:
     sys.exit("CONCLUSION : il faut le launcher bt3 (le bt2 n'attendait pas assez l'Atom Lite, les autres ne le connaissent pas). Flashe-le d'abord.")
 print(f'>>> DÉBRANCHE l\'Atom, attends 3 secondes, REBRANCHE-le. J\'écoute pendant {DUREE:.0f} secondes.', flush=True)
-fin = time.time() + DUREE; fini = None
+fin = time.time() + DUREE; fini = None; ping = 0
 while time.time() < (min(fin, fini) if fini else fin):
-    if (reconnu or refuse) and not fini: fini = time.time() + 3
-    if not dl.alive: print('Liaison avec le P4 coupée.'); break
+    if (reconnu or refuse) and not fini: fini = time.time() + 6
+    # Le P4 n'envoie son journal que si on lui parle (10 s), et coupe au bout de 30 s de silence
+    if time.time() > ping:
+        ping = time.time() + 2
+        try: dl.request(PING, timeout=4)
+        except (DevLinkError, OSError): break
     time.sleep(.1)
+coupe = not dl.alive; depart = time.time(); redemarre = False
 try: cle = dl.json(BT)['dongle']
-except (DevLinkError, OSError, ValueError): pass
+except (DevLinkError, OSError, ValueError): coupe = True
+if coupe:
+    dire('Le P4 ne répond plus : j\'attends son retour (60 secondes au maximum).'); cle = ''
+    while time.time() < depart + float(os.getenv('PG_RETOUR', '60')):
+        dl.close()
+        try:
+            dl = lier(); i = dl.json(INFO); cle = dl.json(BT)['dongle']; coupe = False
+            redemarre = i.get('uptime_ms', 1e12) < info.get('uptime_ms', 0) + 1000
+            dire(f"De retour, allumé depuis {i.get('uptime_ms', 0) / 1000:.0f} s, cause du dernier démarrage : {i.get('reset_reason', '?')}")
+            if redemarre: time.sleep(4); cle = dl.json(BT)['dongle']
+            break
+        except (DevLinkError, OSError, ValueError): time.sleep(2)
 dl.close()
 
 FTDI, AUTRES = ('0403:6001', '0403:6015'), ('1A86:7523', '1A86:5523', '1A86:55D4', '10C4:EA60')
 der = next((v for v in reversed(vus) if v in FTDI + AUTRES), vus[-1] if vus else '')
 print('--- Résultat (à copier en entier)')
 print(f"{info.get('board_name', '?')} • {version} • appareils USB vus : {', '.join(vus) or 'aucun'} • clé : {cle or 'aucune'}")
-if reconnu and cle: c = "l'Atom est reconnu, tu peux appairer l'enceinte"
+if coupe: c = "le P4 ne répond plus depuis le rebranchement : regarde s'il affiche encore l'accueil"
+elif redemarre: c = f"le P4 a REDÉMARRÉ quand tu as rebranché l'Atom (cause {i.get('reset_reason', '?')})" + (", et l'Atom est reconnu depuis" if cle else '')
+elif cle and (reconnu or vus): c = "l'Atom est reconnu, même après l'avoir rebranché"
+elif cle: c = "l'Atom est reconnu ; je ne t'ai pas vu le rebrancher"
 elif not vus: c = "le P4 n'a rien vu se brancher : câble qui ne fait que la charge, mauvaise prise USB, ou Atom non alimenté" + (f' ({erreur})' if erreur else '')
 elif der in FTDI and octets and not any(octets): c = "le convertisseur USB est le bon, mais l'Atom n'envoie rien du tout : flash non réussi, ou l'Atom ne redémarre pas"
 elif der in FTDI and octets: c = f"l'Atom démarre et parle, mais pas comme prévu ({octets[0]} puis {octets[1]} octets) : ce n'est pas le programme à 750000"

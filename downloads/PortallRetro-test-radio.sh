@@ -12,7 +12,7 @@ cat > "$W/essai.py" <<'PY'
 # Lancé par PortallRetro-test-radio.sh dans le conteneur, pendant une partie. Entrée : le journal de PortallRetro.
 # Change un réglage Bluetooth du P4 à la fois, mesure, puis remet tout comme avant. Rien n'est enregistré.
 import json, os, re, sys, threading, time
-from papp_dev import DevLink, DevLinkError, BT, INFO
+from papp_dev import DevLink, DevLinkError, BT, INFO, PING
 
 ip = sys.argv[1]
 MESURES = 3                     # relevés de 5 secondes gardés à chaque passage, après un relevé jeté
@@ -41,8 +41,9 @@ def radio():
 def attendre(n, limite):
     """n relevés complets, après avoir jeté celui qui était en cours"""
     with verrou: debut = len(releves)
-    fin = time.time() + limite
+    fin = time.time() + limite; ping = time.time() + 12     # le P4 coupe au bout de 30 s de silence
     while time.time() < fin:
+        if time.time() > ping: ping = time.time() + 12; dl.request(PING)
         with verrou: neufs = releves[debut + 1:]
         if len(neufs) >= n: return neufs[:n]
         time.sleep(.1)
