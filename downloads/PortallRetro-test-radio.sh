@@ -11,8 +11,8 @@ curl -fsSL -o "$W/papp_dev.py" https://raw.githubusercontent.com/youkorr/ESP32_P
 cat > "$W/essai.py" <<'PY'
 # Lancé par PortallRetro-test-radio.sh dans le conteneur, pendant une partie. Entrée : le journal de PortallRetro.
 # Change un réglage Bluetooth du P4 à la fois, mesure, puis remet tout comme avant. Rien n'est enregistré.
-import json, os, re, sys, threading, time
-from papp_dev import DevLink, DevLinkError, BT, INFO, PING
+import collections, json, os, re, sys, threading, time
+from papp_dev import DevLink, DevLinkError, BT, CRASH, INFO, PING
 
 ip = sys.argv[1]
 MESURES = 3                     # relevés de 5 secondes gardés à chaque passage, après un relevé jeté
@@ -29,9 +29,44 @@ def lire():
             suite[0] = None
 threading.Thread(target=lire, daemon=True).start()
 
-try: dl = DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'))
-except DevLinkError as e: sys.exit(f'Le P4 ne répond pas à DevLink : {e}')
-def bt(commande): return dl.request(BT, commande.encode(), timeout=15).decode('utf-8', 'replace')
+journal = collections.deque(maxlen=30)
+def sur_log(app, texte):
+    for l in re.sub(r'\x1b\[[0-9;]*m', '', texte).splitlines():
+        l = re.sub(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', '**', l.strip())
+        if re.match(r'[WE] \(|I \(\d+\) lx_bt', l) and 'no matching command' not in l:
+            journal.append(time.strftime('%H:%M:%S  ') + re.sub(r'^([IWE]) \(\d+\) ', r'\1 ', l)[:150])
+def lier(): return DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'), on_log=sur_log)
+try: dl = lier()
+except (DevLinkError, OSError) as e: sys.exit(f'Le P4 ne répond pas à DevLink : {e}')
+derniere, info = '', {}
+def bt(commande):
+    global derniere
+    derniere = commande
+    return dl.request(BT, commande.encode(), timeout=30).decode('utf-8', 'replace')
+CAUSES = {1: 'mise sous tension', 3: 'redémarrage demandé', 4: 'plantage', 5: 'blocage', 6: 'blocage', 7: 'blocage', 9: 'tension trop basse'}
+def enquete(e):
+    """Le P4 ne répond plus : redémarré, bloqué, ou seule la liaison est coupée ?"""
+    global dl
+    with verrou: avant = len(releves)
+    depart = time.time(); i = None
+    print(f'--- Enquête (à copier en entier)\nPlus de réponse à « {derniere} » : {e}', flush=True)
+    dl.close()
+    while time.time() < depart + float(os.getenv('PG_RETOUR', '60')) and i is None:
+        try: dl = lier(); i = dl.json(INFO)
+        except (DevLinkError, OSError, ValueError): time.sleep(2)
+    with verrou: images = len(releves) - avant
+    if i is None: c = "le P4 ne répond plus du tout" if not images else "le jeu continue, mais le Bluetooth du launcher est bloqué"
+    elif i.get('uptime_ms', 0) < info.get('uptime_ms', 0): c = f"le P4 a REDÉMARRÉ (cause {i.get('reset_reason')} : {CAUSES.get(i.get('reset_reason'), 'autre')})"
+    else: c = "le P4 n'a pas redémarré : seule la liaison de test s'est coupée"
+    if i is not None:
+        try:
+            print('État :', bt('status').replace('\n', ' ')[:600])
+            d = json.loads(dl.request(CRASH, timeout=10), strict=False).get('coredump')
+            if d: print(f"Dernier plantage enregistré : tâche {d['task']}, " + ', '.join(f'{k} {d[k]:#x}' for k in ('pc', 'ra', 'mcause', 'mtval')) + '\n  pile :',
+                        ' '.join(f'{x:x}' for x in d['stack'] if 0x40000000 <= x < 0x41000000 or 0x4ff00000 <= x < 0x4ffc0000)[:900])
+        except (DevLinkError, OSError, ValueError, KeyError, TypeError) as x: print('Suite illisible :', x)
+    print('Journal :', *(journal or ['vide']), sep='\n  ')
+    print(f'launcher {info.get("launcher", "?")} • relevés du jeu depuis : {images}\nCONCLUSION : {c}.')
 def radio():
     r = bt('radio')
     if r.startswith('{'): return json.loads(r)
@@ -41,9 +76,9 @@ def radio():
 def attendre(n, limite):
     """n relevés complets, après avoir jeté celui qui était en cours"""
     with verrou: debut = len(releves)
-    fin = time.time() + limite; ping = time.time() + 12     # le P4 coupe au bout de 30 s de silence
+    fin = time.time() + limite; ping = time.time() + 5     # le P4 coupe au bout de 30 s de silence
     while time.time() < fin:
-        if time.time() > ping: ping = time.time() + 12; dl.request(PING)
+        if time.time() > ping: ping = time.time() + 5; dl.request(PING)
         with verrou: neufs = releves[debut + 1:]
         if len(neufs) >= n: return neufs[:n]
         time.sleep(.1)
@@ -52,8 +87,11 @@ def attendre(n, limite):
 REGLAGES = [('Tel quel', None), ('Enceinte liée, son coupé', 'mute 1'), ('Son 212 kbit/s', 'bitpool 32'),
             ('Son 146 kbit/s', 'bitpool 20'), ('Canal Wi-Fi non évité', 'span 0'), ('Écart de 20 MHz au Wi-Fi', 'span 20'),
             ('Paquets radio rapides', 'mbit 3'), ('Paquets radio moyens', 'mbit 2'), ('Wi-Fi du P4 à 8 dBm', 'wifi 8')]
-info = dl.json(INFO)
-r = radio()
+try:
+    info = dl.json(INFO); e = json.loads(bt('status'), strict=False)
+    dire(f"{info.get('board_name', '?')} • launcher {info.get('launcher', '?')} • allumé depuis {info.get('uptime_ms', 0) // 1000} s • {e['dongle'] or 'aucune clé'} • enceinte {e['speaker']['name'] or 'aucune'} ({e['speaker']['state']}) {e['speaker']['error']}")
+    r = radio()
+except DevLinkError as e: enquete(e); sys.exit(1)
 dire(f"Launcher {info.get('launcher', '?')} • clé {r['dongle']} • Wi-Fi canal {r['wifi_channel']}")
 if not r['link']: sys.exit("L'enceinte Bluetooth n'est pas connectée : connecte-la, puis recommence.")
 if not r['playing']: sys.exit("Le son ne sort pas sur l'enceinte Bluetooth : relance le son, puis recommence.")
@@ -88,6 +126,7 @@ try:
             passage(nom, commande)
 except (DevLinkError, RuntimeError, OSError, ValueError, KeyError) as e:
     print('ARRÊT :', e); code = 1
+    if isinstance(e, DevLinkError): enquete(e)
 except KeyboardInterrupt:
     print('ARRÊT demandé'); code = 1
 finally:
