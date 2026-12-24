@@ -1,0 +1,66 @@
+#!/bin/bash
+# PortallRetro • pourquoi un P4 ne reconnaît pas l'ESP32 (Atom Lite) utilisé comme clé Bluetooth. Lecture seule.
+# bash PortallRetro-test-atom.sh ADRESSE_IP_DU_P4
+ip=${1:-}
+[[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "bash $0 ADRESSE_IP_DU_P4"; exit 1; }
+image=$(docker inspect -f '{{.Image}}' PortallRetro) || exit 1
+W=$(mktemp -d /tmp/pg-atom.XXXXXX) || exit 1
+curl -fsSL -o "$W/papp_dev.py" https://raw.githubusercontent.com/youkorr/ESP32_P4_Launcher/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py &&
+  echo "ccca24a811b59e77df4f67c5db6fb2e1176c323970373a2ad9399e8727fc87eb  $W/papp_dev.py" | sha256sum -c --status || { echo "Outil DevLink introuvable ou différent : rien n'est lancé."; exit 1; }
+cat > "$W/essai.py" <<'PY'
+# Lancé par PortallRetro-test-atom.sh dans le conteneur : écoute le journal du P4 pendant qu'on rebranche l'Atom.
+import os, re, sys, time
+from papp_dev import DevLink, DevLinkError, BT, INFO
+
+ip, DUREE = sys.argv[1], float(os.getenv('PG_DUREE', '45'))
+def dire(texte): print(time.strftime('%H:%M:%S'), '', texte, flush=True)
+vus, lignes, reconnu, refuse, erreur = [], [], '', '', ''
+def sur_log(app, texte):
+    global reconnu, refuse, erreur
+    for t in re.sub(r'\x1b\[[0-9;]*m', '', texte).splitlines():
+        t = re.sub(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', '**', t.strip())
+        if not re.search(r'lx_bt_usb|USB device|ENUM|USBH|HUB|HCD', t): continue
+        t = re.sub(r'^([VDIWE]) \(\d+\) ', r'\1 ', t)[:150]
+        lignes.append(t); dire(t)
+        m = re.search(r'USB device \d+: ([0-9A-F]{4}:[0-9A-F]{4}) class (\w\w)', t)
+        if m and m[2] != '09': vus.append(m[1])
+        if 'Bluetooth controller' in t: reconnu = t
+        if 'not the ESP32 Bluetooth dongle' in t: refuse = t
+        if re.match('E ', t): erreur = t
+
+try: dl = DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'), on_log=sur_log)
+except DevLinkError as e: sys.exit(f'Le P4 ne répond pas à DevLink : {e}')
+info = dl.json(INFO); version = info.get('launcher', '?')
+dire(f"{info.get('board_name') or info.get('board', '?')} • launcher {version}")
+cle = dl.json(BT)['dongle']
+dire('Clé Bluetooth reconnue en ce moment : ' + (cle or 'aucune'))
+if 'bt2' not in version:
+    sys.exit("CONCLUSION : cet écran n'a pas le launcher bt2, qui est le seul à connaître l'Atom Lite. Flashe-le d'abord.")
+print(f'>>> DÉBRANCHE l\'Atom, attends 3 secondes, REBRANCHE-le. J\'écoute pendant {DUREE:.0f} secondes.', flush=True)
+fin = time.time() + DUREE; fini = None
+while time.time() < (min(fin, fini) if fini else fin):
+    if (reconnu or refuse) and not fini: fini = time.time() + 3
+    if not dl.alive: print('Liaison avec le P4 coupée.'); break
+    time.sleep(.1)
+try: cle = dl.json(BT)['dongle']
+except (DevLinkError, OSError, ValueError): pass
+dl.close()
+
+FTDI, AUTRES = ('0403:6001', '0403:6015'), ('1A86:7523', '1A86:5523', '1A86:55D4', '10C4:EA60')
+der = next((v for v in reversed(vus) if v in FTDI + AUTRES), vus[-1] if vus else '')
+print('--- Résultat (à copier en entier)')
+print(f"{info.get('board_name', '?')} • {version} • appareils USB vus : {', '.join(vus) or 'aucun'} • clé : {cle or 'aucune'}")
+if reconnu and cle: c = "l'Atom est reconnu, tu peux appairer l'enceinte"
+elif not vus: c = "le P4 n'a rien vu se brancher : câble qui ne fait que la charge, mauvaise prise USB, ou Atom non alimenté" + (f' ({erreur})' if erreur else '')
+elif der in FTDI: c = "le convertisseur USB est le bon, mais l'Atom ne répond pas : son programme n'est pas celui à 750000, ou le flash n'a pas réussi"
+elif der in AUTRES: c = f"cet Atom a un autre convertisseur ({der}) : il lui faut le programme de Gil à 921600, pas celui à 750000"
+else: c = f"convertisseur USB inconnu du launcher ({der}) : il faut l'ajouter"
+print('CONCLUSION :', c)
+PY
+# l'utilisateur du conteneur n'est pas root : il doit pouvoir lire ce dossier
+chmod 755 "$W"; chmod 644 "$W"/*.py
+read -rsp 'PIN DevLink du P4 (rien ne s affiche) : ' PAPP_DEVLINK_TOKEN; echo; export PAPP_DEVLINK_TOKEN
+docker run --rm --network host -e PAPP_DEVLINK_TOKEN -e PYTHONUTF8=1 -v "$W:/w:ro" --entrypoint python3 "$image" -B -u /w/essai.py "$ip" 2>&1
+code=$?
+unset PAPP_DEVLINK_TOKEN
+exit $code
