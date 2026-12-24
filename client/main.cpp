@@ -26,6 +26,7 @@
 #endif
 #ifdef PG_ONE
 #include "pg_time.h"
+#include "fast.h"
 #endif
 
 
@@ -468,11 +469,18 @@ static bool send_now(const papp_if_net_t *net, papp_sock_t *s,
 // waited for that. One queue, so everything still leaves in order.
 struct Outgoing {
   uint8_t len;  // 0: the session ends
+  bool fast;    // a datagram: lost or too late, the next one says it again
+#ifdef PG_ONE
+  uint8_t data[PG_FAST_SIZE];
+#else
   uint8_t data[83];
+#endif
 };
 static struct {
   const papp_if_net_t *net;
   papp_sock_t *sock;
+  papp_sock_t *udp;  // the datagrams, NULL without
+  papp_addr_t to;
   papp_queue_t *q;  // NULL: no thread, sends go straight out
   papp_thread_t *thread;
   bool failed;  // atomic
@@ -480,7 +488,9 @@ static struct {
 static int sender_main(void *) {
   Outgoing m;
   while (papp_queue_recv(outbox.q, &m, PAPP_WAIT_FOREVER) && m.len)
-    if (!__atomic_load_n(&outbox.failed, __ATOMIC_ACQUIRE) &&
+    if (m.fast)
+      outbox.net->sendto(outbox.udp, m.data, m.len, &outbox.to);
+    else if (!__atomic_load_n(&outbox.failed, __ATOMIC_ACQUIRE) &&
         !send_now(outbox.net, outbox.sock, m.data, m.len))
       __atomic_store_n(&outbox.failed, true, __ATOMIC_RELEASE);
   return 0;
@@ -519,6 +529,7 @@ static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
   if (!outbox.q || !len || len > sizeof m.data)
     return send_now(net, s, data, len);
   m.len = (uint8_t)len;
+  m.fast = false;
   memcpy(m.data, data, len);
   const int64_t since = papp_time_us();
   while (!__atomic_load_n(&outbox.failed, __ATOMIC_ACQUIRE)) {
@@ -529,13 +540,28 @@ static bool send_all(const papp_if_net_t *net, papp_sock_t *s,
   }
   return false;
 }
+#ifdef PG_ONE
+// Never waits: what does not leave now is in the next datagram.
+static void send_fast(PgFast &fast, const uint8_t *report) {
+  Outgoing m;
+  m.len = PG_FAST_SIZE;
+  m.fast = true;
+  fast.encode(m.data, report);
+  if (outbox.q)
+    papp_queue_send(outbox.q, &m, 0);
+  else
+    outbox.net->sendto(outbox.udp, m.data, m.len, &outbox.to);
+}
+#endif
 // An answer lost on the Wi-Fi leaves again once three later packets have got
 // through (lwIP's fast retransmit), else after a second. The pad's state is
 // that packet: sent every 250 ms, it left the picture of a Tab5 standing for
 // 0.7 s. So it goes out more often after an answer, and as fast as a moving
 // stick when the next picture is late.
+// By UDP the next datagram brings back a lost answer: they go on for longer.
 static int64_t pad_pause(int64_t since_answer) {
-  return since_answer < 40000 ? 20000 : since_answer < 600000 ? 8000 : 250000;
+  return since_answer < 40000 ? 20000 : since_answer < 600000 ? 8000 :
+         outbox.udp && since_answer < 6000000 ? 30000 : 250000;
 }
 // The last places are kept for the answers to the pictures in flight: a pad
 // state stays behind and leaves later, as it is then.
@@ -598,6 +624,8 @@ struct Reader {
   uint32_t window;  // the add-on offered two pictures in flight
   uint32_t panel;   // the add-on offered panel pictures
   uint32_t turned;  // and those of a panel turned by a quarter
+  uint32_t fast;    // the add-on's offer of answers by UDP, 0 without
+  uint32_t fast_heard;  // it receives them
 #endif
   uint32_t heard;  // atomic, papp_time_us() cut to 32 bits: RV32 reads 64 in two halves
 };
@@ -641,6 +669,8 @@ static int reader_main(void *arg) {
     if (pg_window_offer(header)) __atomic_store_n(&r->window,1,__ATOMIC_RELEASE);
     if (pg_panel_offer(header)) __atomic_store_n(&r->panel,1,__ATOMIC_RELEASE);
     if (pg_turned_offer(header)) __atomic_store_n(&r->turned,1,__ATOMIC_RELEASE);
+    if (const uint32_t offer=pg_fast_offer(header)) __atomic_store_n(&r->fast,offer,__ATOMIC_RELEASE);
+    if (pg_fast_heard(header)) __atomic_store_n(&r->fast_heard,1,__ATOMIC_RELEASE);
     if (it.type == TYPE_JPEG && header[3] == 0xd1) {
       it.times.active = true;
       it.times.id = (uint16_t)(packed & 1023);
@@ -679,7 +709,8 @@ static int reader_main(void *arg) {
 }
 
 // Returns true when the app should end (HOME, or three fingers).
-static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
+static bool serve(const papp_if_net_t *net, papp_sock_t *s,
+                  [[maybe_unused]] const papp_addr_t &peer) {
   __atomic_store_n(&sending_over, false, __ATOMIC_RELEASE);
   net->set_opt(s, PAPP_SO_NODELAY, 1);
   net->set_opt(s, PAPP_SO_KEEPALIVE, 10);
@@ -712,6 +743,8 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   r.window = 0;
   r.panel = 0;
   r.turned = 0;
+  r.fast = 0;
+  r.fast_heard = 0;
 #endif
   r.heard = (uint32_t)papp_time_us();
   r.free_q = papp_queue_create(SLOTS, 1);
@@ -739,6 +772,17 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   // owed: the picture in the buffer is decoded and not answered yet.
   bool window = false, owed = false;
   const uint8_t skipped = 'R';
+  // Each picture's answer: by TCP until the add-on hears the datagrams, and
+  // by UDP from its offer on.
+  PgFast fast{};
+  bool heard = false;
+  uint8_t state[PG_REPORT_SIZE] = {};
+  auto answer = [&](const uint8_t *data, unsigned len) {
+    fast.answer(data, len);
+    if (outbox.udp)
+      send_fast(fast, state);
+    return heard || send_all(net, s, data, len);
+  };
 #endif
   int64_t presented = 0, three_since = 0, four_since = 0;
   bool four_done = false;
@@ -767,6 +811,15 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
           got[i].w == W && got[i].h == H)
         from = i;
 #ifdef PG_ONE
+    if (!outbox.udp && (fast.offer = __atomic_load_n(&r.fast, __ATOMIC_ACQUIRE)) != 0 &&
+        peer.family == PAPP_AF_INET) {
+      outbox.to = peer;
+      outbox.to.port = (uint16_t)fast.offer;
+      outbox.udp = net->socket(PAPP_SOCK_UDP, NULL);
+      if (!outbox.udp)
+        __atomic_store_n(&r.fast, 0, __ATOMIC_RELEASE);  // by TCP, then
+    }
+    heard = outbox.udp && __atomic_load_n(&r.fast_heard, __ATOMIC_ACQUIRE);
     if (!window && __atomic_load_n(&r.window, __ATOMIC_ACQUIRE)) {
       const uint8_t yes = 'W';
       if (!send_all(net, s, &yes, 1))
@@ -839,13 +892,13 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
             changed = true;
           }
 #ifdef PG_ONE
-          else if (window && !send_all(net, s, &skipped, 1))
+          else if (window && !answer(&skipped, 1))
             failed = true;
 #endif
         } else {
           stat.dropped++;
 #ifdef PG_ONE
-          if (window && !send_all(net, s, &skipped, 1))
+          if (window && !answer(&skipped, 1))
             failed = true;
 #endif
         }
@@ -872,7 +925,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       unsigned len = pending.encode(ack, (uint32_t)t, (uint32_t)locked);
       pending.active = false;
       // Without a window every present is answered, as before.
-      if ((owed || !window) && !send_all(net,s,ack,len)) failed=true;
+      if ((owed || !window) && !answer(ack,len)) failed=true;
       owed = false;
 #else
       const uint8_t ack=82; if(!send_all(net,s,&ack,1)) failed=true;
@@ -884,13 +937,19 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
       changed = false;
     }
 #ifdef PG_PAD
+#ifndef PG_ONE
     uint8_t state[PG_REPORT_SIZE];
+#endif
     bool team=false;
 #ifdef PG_ONE
     team=__atomic_load_n(&r.team,__ATOMIC_ACQUIRE)!=0;
 #endif
     const int bytes=pg_report(state,team);
     if(!outbox_busy() && (now-last_pad>=pad_pause(now-answered) || (now-last_pad>=8000 && memcmp(prior,state,bytes)))){
+#ifdef PG_ONE
+      if(outbox.udp) send_fast(fast,state);
+      if(!heard)
+#endif
       if(!send_all(net,s,state,bytes)) failed=true;
       memcpy(prior,state,bytes);
       last_pad=now;
@@ -953,6 +1012,9 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
   papp_queue_destroy(r.free_q);
   papp_queue_destroy(r.ready_q);
   outbox_close();
+  if (outbox.udp)
+    net->close(outbox.udp);
+  outbox.udp = NULL;
   return quit || papp_exit_requested();
 }
 
@@ -962,15 +1024,16 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s) {
 struct Session {
   const papp_if_net_t *net;
   papp_sock_t *sock;
+  papp_addr_t peer;
   bool quit;
 };
 static int session_main(void *arg) {
   Session *it = (Session *)arg;
-  it->quit = serve(it->net, it->sock);
+  it->quit = serve(it->net, it->sock, it->peer);
   return 0;
 }
-static bool run_session(const papp_if_net_t *net, papp_sock_t *s) {
-  Session it{net, s, false};
+static bool run_session(const papp_if_net_t *net, papp_sock_t *s, const papp_addr_t &peer) {
+  Session it{net, s, peer, false};
   papp_thread_cfg_t cfg{};
   cfg.name = "portall_ui";
   cfg.stack_size = 16384;  // as the main thread: the HOME menu runs in present()
@@ -979,7 +1042,7 @@ static bool run_session(const papp_if_net_t *net, papp_sock_t *s) {
   papp_thread_t *t = papp_thread_create(session_main, &it, &cfg);
   if (!t) {
     papp_log(PG_NAME ": no memory for the picture thread, on the main one");
-    return serve(net, s);
+    return serve(net, s, peer);
   }
   papp_thread_join(t, PAPP_WAIT_FOREVER, NULL);
   return it.quit;
@@ -1066,6 +1129,7 @@ int main(int, char **) {
 #endif
     waiting_screen(net, status);
     papp_sock_t *client = NULL;
+    papp_addr_t from{};
     while (!client && !papp_exit_requested()) {
 #ifdef PG_AUTO
       if (papp_time_us()>=next) {
@@ -1073,7 +1137,6 @@ int main(int, char **) {
         next=papp_time_us()+ANNOUNCE_US;
       }
 #endif
-      papp_addr_t from;
       int err = 0;
       client = net->accept(listener, &from, 50, &err);
 #ifdef PG_PAD
@@ -1090,7 +1153,7 @@ int main(int, char **) {
     if (!client)
       break;
     papp_log(PG_NAME ": the add-on connected");
-    quit = run_session(net, client);
+    quit = run_session(net, client, from);
     net->close(client);
     if (audio) {
       papp_audio_close(audio);

@@ -17,7 +17,11 @@ jobs=()
 PG_STALL=700 timeout 90 python3 -B "$here/run.py" "$1/stage" "$1/app" 1280 720 513 "$1/stall-" & jobs+=($!)
 # and with threads that interrupt each other right after reading the clock
 PG_PREEMPT=97 timeout 90 python3 -B "$here/run.py" "$1/stage" "$1/app" 1280 720 513 "$1/preempt-" & jobs+=($!)
-# and with the answers of 40 ms lost every 2 s: the pad states that follow it bring it back at once
-PG_LOSS=40 timeout 90 python3 -B "$here/run.py" "$1/stage" "$1/app" 1280 720 513 "$1/loss-" & jobs+=($!)
+# and with all that leaves the board in 300 ms lost every 2 s: the first answer after it says the rest
+PG_LOSS=300 timeout 90 python3 -B "$here/run.py" "$1/stage" "$1/app" 1280 720 513 "$1/loss-" & jobs+=($!)
+for job in "${jobs[@]}"; do wait "$job" || bad=1; done
+jobs=()
+# and with a network that lets no datagram through: the answers stay on TCP
+PG_NO_UDP=1 timeout 90 python3 -B "$here/run.py" "$1/stage" "$1/app" 1280 720 513 "$1/tcp-" & jobs+=($!)
 for job in "${jobs[@]}"; do wait "$job" || bad=1; done
 exit $bad

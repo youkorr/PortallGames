@@ -1,8 +1,10 @@
 """PG2 window: one picture in flight for older apps, two once the app answers 'W'.
-Panel pictures: turned and in 4:2:2 once the app answers 'O'."""
+Panel pictures: turned and in 4:2:2 once the app answers 'O'.
+Answers by UDP: a lost one is made good by the next."""
 import socket
 import struct
 import threading
+import time
 import io
 import unittest
 from contextlib import redirect_stdout
@@ -173,6 +175,131 @@ class Panel(unittest.TestCase):
         im = self.first_picture(session, 2)
         self.assertEqual(JpegImagePlugin.get_sampling(im), 2)
         self.assertGreater(im.convert('RGB').getpixel((4, 4))[0], 200)
+
+
+class Datagrams(unittest.TestCase):
+    """The app's side of the answers by UDP, on this machine's own network."""
+    def setUp(self):
+        self.session = Live()
+        self.session.tracked = True
+        self.pads = []
+        self.session.pad = self.pads.append
+        listener = socket.create_server(('127.0.0.1', 0))
+        self.screen = socket.create_connection(listener.getsockname(), 3)
+        self.server, _ = listener.accept()
+        listener.close()
+        self.out = io.StringIO()
+        self.error = []
+        self.heard = 0
+        self.number = 0
+        for one in (patch('app.rate', return_value=1000), patch('transport.IN_FLIGHT', 2), redirect_stdout(self.out)):
+            one.__enter__()
+            self.addCleanup(one.__exit__, None, None, None)
+        self.thread = threading.Thread(target=self.pump, daemon=True)
+        self.thread.start()
+        self.assertEqual([self.head()[4:8] for _ in range(4)], [b'PG4\x01', b'PG5\x02', b'PG6\x03', b'PG7\x04'])
+        offer = self.head()
+        self.assertEqual(offer[:8], transport.FAST)
+        self.assertEqual(offer[12:], bytes(4))      # nothing follows: older apps step over it
+        port, self.token = struct.unpack_from('<HH', offer, 8)
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.connect(('127.0.0.1', port))
+        self.screen.sendall(b'W')
+
+    def tearDown(self):
+        self.screen.close()
+        self.thread.join(3)
+        self.server.close()
+        self.udp.close()
+
+    def pump(self):
+        try:
+            transport.pump(self.server, self.session)
+        except (OSError, EOFError) as err:
+            self.error.append(err)
+        except ValueError as err:
+            self.error.append(err)
+
+    def head(self):
+        return self.screen.recv(16, socket.MSG_WAITALL)
+
+    def picture(self):
+        """The next picture's number, or None when none comes."""
+        self.screen.settimeout(.3)
+        try:
+            while True:
+                head = self.head()
+                if head == transport.HEARD:
+                    self.heard += 1
+                    continue
+                packed = struct.unpack_from('<I', head, 12)[0]
+                self.screen.recv(packed >> 10, socket.MSG_WAITALL)
+                return packed & 1023
+        except socket.timeout:
+            return None
+
+    def answer(self, count, token=None, number=None, pads=b'J' + bytes(81)):
+        self.number += 1
+        slots = [b''] * 4
+        for i in range(max(0, count - 4), count):
+            slots[i % 4] = b'M' + transport.DETAIL.pack(i, 1, 2, 3, 4, 5)
+        self.udp.send(transport.REPORT.pack(b'PGU1', self.token if token is None else token, number or self.number, count)
+                      + b''.join(s.ljust(23, b'\0') for s in slots) + pads)
+
+    def test_one_datagram_makes_good_those_lost_before_it(self):
+        self.assertEqual([self.picture(), self.picture(), self.picture()], [0, 1, None])
+        self.answer(2)                              # the one that said 1 never arrived
+        self.assertEqual([self.picture(), self.picture(), self.picture()], [2, 3, None])
+        self.assertEqual(self.heard, 1)
+        self.answer(4)
+        self.assertEqual([self.picture(), self.picture()], [4, 5])
+        self.assertFalse(self.error)
+
+    def test_foreign_and_late_datagrams_change_nothing(self):
+        self.assertEqual([self.picture(), self.picture()], [0, 1])
+        self.answer(1, token=self.token ^ 1)
+        self.udp.send(b'PGU1')
+        self.assertEqual((self.picture(), self.heard, self.pads), (None, 0, []))
+        self.answer(1, number=9)
+        self.assertEqual(self.picture(), 2)
+        self.answer(2, number=8, pads=b'J' + b'\1' * 81)
+        self.assertIsNone(self.picture())
+        self.assertEqual(self.pads, [bytes(16)])
+
+    def test_an_answer_that_comes_both_ways_counts_once(self):
+        self.assertEqual([self.picture(), self.picture()], [0, 1])
+        self.answer(1)
+        self.assertEqual(self.picture(), 2)
+        self.screen.sendall(b'M' + transport.DETAIL.pack(0, 1, 2, 3, 4, 5))     # the same, late
+        self.assertIsNone(self.picture())
+        self.screen.sendall(b'M' + transport.DETAIL.pack(1, 1, 2, 3, 4, 5))     # the next, first this way
+        self.assertEqual(self.picture(), 3)
+        self.answer(2)
+        self.assertIsNone(self.picture())
+        self.assertFalse(self.error)
+
+    def test_more_answers_than_pictures_end_the_session(self):
+        self.assertEqual(self.picture(), 0)
+        self.answer(40)
+        self.thread.join(3)
+        self.assertIsInstance(self.error[0], ValueError)
+
+    def test_the_log_names_the_cause_of_a_pause(self):
+        self.picture(), self.picture()
+        self.answer(1)
+        self.picture()
+        for _ in range(30):                         # the pads go on, the picture does not
+            time.sleep(.02)
+            self.answer(1)
+        self.answer(2)
+        self.picture()
+        time.sleep(.6)                              # nothing at all
+        self.answer(3)
+        self.picture()
+        lines = [line for line in self.out.getvalue().splitlines() if line.startswith('Pause')]
+        self.assertEqual(len(lines), 2, lines)
+        self.assertRegex(lines[0], r'^Pause • \d+ ms • le P4 répond sans afficher • image confirmée après \d+ ms • 3\d messages')
+        self.assertRegex(lines[1], r'^Pause • \d+ ms • application du P4 muette • image confirmée')
 
 
 if __name__ == '__main__':

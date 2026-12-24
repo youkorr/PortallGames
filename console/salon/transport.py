@@ -2,7 +2,9 @@
 from collections import deque
 import math
 import os
+import secrets
 import select
+import socket
 import statistics
 import struct
 import time
@@ -35,6 +37,20 @@ TURNS={1:Image.Transpose.ROTATE_90,2:Image.Transpose.ROTATE_180,3:Image.Transpos
 BUDGET_KIO={(816,480):45,(1024,600):65}
 BUDGET_PER_PIXEL=.115
 Q_FLOOR=40
+
+
+# Offer of answers by UDP, followed by our port and a token for this session. An app that knows it
+# repeats its last answers and its pads in every datagram, so one lost on the Wi-Fi costs nothing:
+# by TCP each lost answer waits for the one before it to be sent again, and the game stood still for
+# up to seconds. HEARD tells the app that they get through: it then stops answering by TCP.
+# PORTALL_UDP=0 goes back to TCP. Older apps ignore both.
+FAST=b'\0\0\xff\xe4PG8\x05'
+HEARD=b'\0\0\xff\xe4PG9\x06'+bytes(8)
+REPORT=struct.Struct('<4sHxxII')
+SLOT=1+DETAIL.size
+KEPT=4
+# Shown to the player as a pause; written in the log with what the link did meanwhile.
+PAUSE=.4
 
 
 def budget(size):
@@ -143,11 +159,135 @@ class Pace:
         self.rows.clear()
 
 
+class Fast:
+    """The app's answers by UDP. A datagram: PGU1, token, number, how many pictures were answered since
+    the session began, the last four answers, the pads."""
+    def __init__(self,sock):
+        self.peer=sock.getpeername()[0]
+        self.token=secrets.randbits(16)
+        self.udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+        self.udp.bind((sock.getsockname()[0],0))
+        self.udp.setblocking(False)
+        self.number=0
+        self.heard=False
+
+    def offer(self):
+        return FAST+struct.pack('<HH',self.udp.getsockname()[1],self.token)+bytes(4)
+
+    def read(self):
+        """What has arrived, oldest first, without the late and the foreign: (count, answers, pads)."""
+        news=[]
+        while True:
+            try:
+                data,(host,_)=self.udp.recvfrom(512)
+            except BlockingIOError:
+                return news
+            if len(data)!=REPORT.size+KEPT*SLOT+82 or host!=self.peer:
+                continue
+            magic,token,number,count=REPORT.unpack_from(data)
+            if magic!=b'PGU1' or token!=self.token or number<=self.number:
+                continue
+            self.number=number
+            slots=[data[REPORT.size+i*SLOT:][:SLOT] for i in range(KEPT)]
+            news.append((count,slots,data[-82:]))
+
+    def close(self):
+        self.udp.close()
+
+
+def fast_answers(sock):
+    if os.environ.get('PORTALL_UDP','').strip()=='0' or sock.family!=socket.AF_INET:
+        return None
+    try:
+        return Fast(sock)
+    except OSError as err:
+        print('PG2 • réponses par UDP impossibles',repr(err),flush=True)
+        return None
+
+
+class Pauses:
+    """One line in the log for each pause of a running game, with what tells its cause."""
+    def __init__(self,sock):
+        self.sock=sock if sock.family==socket.AF_INET else None
+        self.resent=self.link()[1]
+        self.picture=None
+        self.same=0
+        self.begin()
+
+    def link(self):
+        """Packets the board has not confirmed yet, packets sent again since the session began."""
+        if not self.sock:
+            return 0,0
+        info=struct.unpack('8B24I',self.sock.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,104))
+        return info[8+4],info[8+23]
+
+    def begin(self):
+        self.delivered=None
+        self.messages=0
+        self.silence=0
+        self.last=None
+
+    def message(self,now):
+        """Pads or an answer from the board."""
+        self.messages+=1
+        if self.last is not None:
+            self.silence=max(self.silence,now-self.last)
+        self.last=now
+
+    def watch(self,now,start):
+        """A picture has been out since start: note when the board's network confirmed it."""
+        if self.delivered is None and now-start>.03 and self.link()[0]==0:
+            self.delivered=now-start
+
+    def answered(self,now,start,udp):
+        wait=now-start
+        waiting,resent=self.link()
+        if wait>PAUSE:
+            silence=max(self.silence,now-(self.last or start))
+            got='non confirmée' if self.delivered is None else 'confirmée après %d ms'%(self.delivered*1000)
+            late=self.delivered is None or self.delivered>wait/2
+            cause=('Wi-Fi, image en retard' if late else
+                   'le P4 répond sans afficher' if silence<=wait/2 else
+                   'application du P4 muette' if udp else 'réponses du P4 perdues ou application muette')
+            print(f'Pause • {wait*1000:.0f} ms • {cause} • image {got} • {self.messages} messages du P4, '
+                  f'silence {silence*1000:.0f} ms • renvois Tower {resent-self.resent}',flush=True)
+        self.resent=resent
+        self.begin()
+        self.last=now
+
+    def drawn(self,now,captured,encoded,packet):
+        """A picture left: was Tower slow, or the game itself standing still?"""
+        if encoded-now>PAUSE:
+            print(f'Pause • {(encoded-now)*1000:.0f} ms • Tower : capture {(captured-now)*1000:.0f} ms, '
+                  f'JPEG {(encoded-captured)*1000:.0f} ms',flush=True)
+        if packet[16:]!=self.picture:
+            if self.picture and .5<now-self.same<6:
+                print(f'Jeu immobile • {(now-self.same)*1000:.0f} ms, images identiques',flush=True)
+            self.same=now
+            self.picture=packet[16:]
+
+
 def pump(sock,session):
+    fast=fast_answers(sock)
+    try:
+        exchange(sock,session,fast)
+    finally:
+        if fast:
+            fast.close()
+
+
+def exchange(sock,session,fast):
     sock.sendall(OFFER)
     sock.sendall(WINDOW)
     sock.sendall(PANEL)
     sock.sendall(TURNED)
+    if fast:
+        sock.sendall(fast.offer())
+    waits=[sock,fast.udp] if fast else [sock]
+    # Answers counted since the session began: all of them, and those that came by TCP. Until HEARD
+    # reaches the app they come both ways, and the second to arrive is dropped.
+    done=by_tcp=0
+    pauses=Pauses(sock)
     window=1
     turn=None
     flight=deque()
@@ -156,9 +296,35 @@ def pump(sock,session):
     last_pad=last_ack=CLOCK()
     pace=None
     fps=app.rate()
+
+    def answered(details):
+        nonlocal last_ack
+        serial,begin,captured,encoded,length,measure,launch=flight.popleft()
+        times=None
+        if details[:1]==b'M':
+            ref,*times=DETAIL.unpack(details[1:])
+            if ref!=serial:
+                raise ValueError('Confirmation P4 décalée')
+        if launch and session.pending:
+            session.launch()
+        stamp=CLOCK()
+        # With two in flight, a picture also waits for the one before it:
+        # measure from the later of its sending and the previous answer.
+        start=max(begin,last_ack) if window>1 else begin
+        if measure is not None and measure is pace:
+            shift=start-begin
+            pace.record(stamp,start,captured+shift,encoded+shift,length,times)
+        if measure is not None:
+            pauses.answered(stamp,max(start,encoded),fast and fast.heard)
+        else:
+            pauses.begin()
+        last_ack=stamp
+
     while True:
         session.tick()
         now=CLOCK()
+        if flight:
+            pauses.watch(now,max(flight[0][3],last_ack))
         if now-last_pad>10 or (flight and now-flight[0][1]>6):
             raise TimeoutError('P4 sans réponse')
         live=session.game and not session.retro.paused
@@ -177,6 +343,7 @@ def pump(sock,session):
             encoded=CLOCK()
             if live:
                 pace.fit(len(packet)-16,budget(im.size))
+                pauses.drawn(now,captured,encoded,packet)
             sock.sendall(packet)
             # Start the game once only, after the first picture that shows it starting.
             launch=session.pending is not None and not any(f[6] for f in flight)
@@ -195,37 +362,45 @@ def pump(sock,session):
             if packet:
                 sock.sendall(packet)
             delay=min(delay,.009)
-        if not select.select([sock],[],[],delay)[0]:
+        ready=select.select(waits,[],[],delay)[0]
+        if fast and fast.udp in ready:
+            for count,slots,pads in fast.read():
+                if not fast.heard:
+                    fast.heard=True
+                    sock.sendall(HEARD)
+                    print('PG2 • réponses du P4 par UDP',flush=True)
+                last_pad=CLOCK()
+                pauses.message(last_pad)
+                if pads[:1]==b'K':
+                    session.multiplayer(pads[1:])
+                else:
+                    session.pad(pads[1:17])
+                while done<count:
+                    if not flight:
+                        raise ValueError('Réponse PG2 inattendue')
+                    answered(slots[done%KEPT] if count-done<=KEPT else b'')
+                    done+=1
+        if sock not in ready:
             continue
         key=app.read(sock,1)
-        if key==b'J':
-            session.pad(app.read(sock,16))
+        if key in (b'J',b'K'):
+            pads=app.read(sock,16 if key==b'J' else 81)
+            if fast and fast.heard:
+                continue
+            (session.pad if key==b'J' else session.multiplayer)(pads)
             last_pad=CLOCK()
-        elif key==b'K':
-            session.multiplayer(app.read(sock,81))
-            last_pad=CLOCK()
+            pauses.message(last_pad)
         elif key==b'T':
             n=app.read(sock,1)[0]
             if n>5:
                 raise ValueError('Trop de contacts')
             session.fingers(app.read(sock,5*n))
-        elif key in (b'R',b'M') and flight:
-            serial,begin,captured,encoded,length,measure,launch=flight.popleft()
-            details=None
-            if key==b'M':
-                ref,*details=DETAIL.unpack(app.read(sock,DETAIL.size))
-                if ref!=serial:
-                    raise ValueError('Confirmation P4 décalée')
-            if launch and session.pending:
-                session.launch()
-            stamp=CLOCK()
-            if measure is not None and measure is pace:
-                # With two in flight, a picture also waits for the one before it:
-                # measure from the later of its sending and the previous answer.
-                start=max(begin,last_ack) if window>1 else begin
-                shift=start-begin
-                pace.record(stamp,start,captured+shift,encoded+shift,length,details)
-            last_ack=stamp
+        elif key in (b'R',b'M') and (flight or by_tcp<done):
+            details=key+(app.read(sock,DETAIL.size) if key==b'M' else b'')
+            by_tcp+=1
+            if by_tcp>done:
+                answered(details)
+                done=by_tcp
         elif key==b'W':
             window=IN_FLIGHT
             print('PG2 •',{2:'deux',3:'trois'}[window],'images en vol',flush=True)

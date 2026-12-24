@@ -33,10 +33,11 @@ class Fake:
         d.rectangle((0, 0, 40, 40), 'red'); d.rectangle((W-41, H-41, W-1, H-1), 'lime'); d.rectangle((self.k*7 % W, H//2, self.k*7 % W+60, H//2+40), 'yellow'); return im
 salon.SoundRetro = Fake
 salon.select_core = lambda game, *a: (game, '')
-app.Session.launch = lambda self: (self.retro.start(self.pending), setattr(self, 'game', self.pending), setattr(self, 'pending', None), setattr(self, 'shortcuts', time.monotonic()+4), setattr(self, 'tracked', False), setattr(self, 'show_pad', False))
+app.Session.launch = lambda self: (self.retro.start(self.pending), setattr(self, 'game', self.pending), setattr(self, 'pending', None), setattr(self, 'shortcuts', time.monotonic()+4), setattr(self, 'tracked', True), setattr(self, 'show_pad', False))
 proc = subprocess.Popen([binary, str(w), str(h), str(caps), name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def ask(c): proc.stdin.write(c+'\n'); proc.stdin.flush(); return proc.stdout.readline().strip()
-problems, fps, out = [], [], io.StringIO()
+problems, fps, gaps, out = [], [], [], io.StringIO()
+loss = int(os.getenv('PG_LOSS') or 0)
 def expect(ok, what):
     if not ok: problems.append(what)
 time.sleep(1.2); ask('waiting'); port = int(ask('port'))
@@ -50,16 +51,15 @@ def session(small, last):
     t = threading.Thread(target=run, daemon=True)
     with contextlib.redirect_stdout(out):
         t.start(); time.sleep(1.5); tag = 'smooth' if small else 'native'
-        ask('menu-'+tag); ask('a'); time.sleep(2.5); a = ask('count').split(); t0 = time.monotonic(); time.sleep(3); b = ask('count').split()
+        ask('menu-'+tag); ask('a'); time.sleep(2.5); ask('gap'); a = ask('count').split(); t0 = time.monotonic(); time.sleep(5 if loss else 3); b = ask('count').split(); gaps.append(int(ask('gap')))
         fps.append((int(b[0])-int(a[0]))/(time.monotonic()-t0)); ask('game-'+tag)
         im = Image.open(f'{name}game-{tag}.ppm').convert('RGB'); red, lime = im.getpixel((9, 9)), im.getpixel((im.width-10, im.height-10))
         expect(red[0] > 180 > red[1]+90 and lime[1] > 180 > lime[0]+90, f'{tag} the wrong way round: {red} {lime}')
         want = transport.render_size((w, h), small)
         expect(b[2] == '%dx%d' % want, f'size {b[2]} instead of {want}'); expect(not end, end); expect(fps[-1] > 15, f'{fps[-1]:.0f} pictures/s')
         if caps and last: expect(int(b[3]) == caps & 255, f'turn {b[3]}')
-        if last and os.getenv('PG_LOSS'):
-            lost, longest = map(int, ask('loss').split()); print(f'{lost} answers lost, the longest wait {longest} ms', file=sys.stderr)
-            expect(lost > 1 and longest < 300, f'a lost answer held the picture for {longest} ms')
+        if loss and not os.getenv('PG_NO_UDP'):
+            expect(gaps[-1] < loss+150, f'{loss} ms without answers stopped the picture for {gaps[-1]} ms')
         if last: got = ask('home'); expect(got.startswith('home') and int(got.split()[1]) < 1500, got)
         else: sock.shutdown(2)
         t.join(8); expect(not t.is_alive(), 'server stuck')
@@ -70,5 +70,8 @@ proc.stdin.close(); proc.wait(15); expect(proc.returncode == 0, f'code {proc.ret
 direct = 'images directes' in out.getvalue()
 if caps: expect(direct, 'panel pictures not taken')
 if not caps: expect(not direct, 'panel pictures on a stock launcher')
-print(('FAIL ' if problems else 'OK   ')+f'{w}x{h} {"panel" if caps else "stock"} smooth {fps[0]:.0f}/s native {fps[1]:.0f}/s', *problems, flush=True)
+if os.getenv('PG_SAY'): print(out.getvalue(), file=sys.stderr)
+udp = 'par UDP' in out.getvalue()
+expect(udp != bool(os.getenv('PG_NO_UDP') or os.getenv('PORTALL_UDP') == '0'), 'answers by UDP: %s' % udp)
+print(('FAIL ' if problems else 'OK   ')+f'{w}x{h} {"panel" if caps else "stock"} smooth {fps[0]:.0f}/s native {fps[1]:.0f}/s, longest wait {max(gaps)} ms', *problems, flush=True)
 sys.exit(bool(problems))
