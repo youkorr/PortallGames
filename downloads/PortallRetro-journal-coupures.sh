@@ -7,10 +7,13 @@ ip=${1:-}; duree=${2:-600}
 P=$(docker inspect -f '{{.State.Pid}}' PortallRetro) && image=$(docker inspect -f '{{.Image}}' PortallRetro) || exit 1
 [[ $P -gt 0 ]] || { echo 'Conteneur PortallRetro arrêté.'; exit 1; }
 W=$(mktemp -d /tmp/pg-journal.XXXXXX) || exit 1
-curl -fsSL -o "$W/papp_dev.py" https://raw.githubusercontent.com/youkorr/ESP32_P4_Launcher/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py &&
-  echo "ccca24a811b59e77df4f67c5db6fb2e1176c323970373a2ad9399e8727fc87eb  $W/papp_dev.py" | sha256sum -c --status || { echo "Outil DevLink introuvable ou différent : rien n'est lancé."; exit 1; }
+# seul ce sous-dossier est montré au conteneur, dont l'utilisateur n'est pas root : il doit pouvoir le lire
+mkdir "$W/outil" || exit 1
+curl -fsSL -o "$W/outil/papp_dev.py" https://raw.githubusercontent.com/youkorr/ESP32_P4_Launcher/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py &&
+  echo "ccca24a811b59e77df4f67c5db6fb2e1176c323970373a2ad9399e8727fc87eb  $W/outil/papp_dev.py" | sha256sum -c --status || { echo "Outil DevLink introuvable ou différent : rien n'est lancé."; exit 1; }
+chmod 755 "$W/outil"; chmod 644 "$W/outil/papp_dev.py"
 read -rsp 'PIN DevLink du P4 (rien ne s affiche) : ' PAPP_DEVLINK_TOKEN; echo; export PAPP_DEVLINK_TOKEN
-D(){ docker run --rm --network host -e PAPP_DEVLINK_TOKEN -v "$W:/w:ro" --entrypoint python3 "$image" -u /w/papp_dev.py --host "$ip" "$@" 2>&1; }
+D(){ docker run --rm --network host -e PAPP_DEVLINK_TOKEN -v "$W/outil:/w:ro" --entrypoint python3 "$image" -u /w/papp_dev.py --host "$ip" "$@" 2>&1; }
 etat(){ tr -cd '[:print:]\n' | grep -E '"(launcher|reset_reason|uptime_ms)"' | tr -d ' "' | tr '\n' ' '; }
 avant=$(D info)
 grep -q '"launcher"' <<<"$avant" || { echo "Le P4 ne répond pas à DevLink : $(tail -n 1 <<<"$avant" | tr -cd '[:print:]' | cut -c1-160)"; exit 1; }
