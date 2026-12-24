@@ -75,19 +75,20 @@ class Shelves(unittest.TestCase):
             self.s.render()
 
     def test_shelves_by_console(self):
-        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'demo'])
+        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga'])
+        self.assertEqual([g.uid for g in self.s.view.shelves(self.lib)[0][3]][-1], '@demo')
         self.lib.favorites.add('snes/Bravo.sfc')
         self.lib.recent = ['amiga/Zeta.adf']
-        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'favs', 'demo'])
+        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'favs'])
         self.lib.recent = ['amiga/Zeta.adf', 'gone/Old.adf', 'nes/Orbit.nes']
-        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'favs', 'recent', 'demo'])
+        self.assertEqual(self.keys(), ['nes', 'snes', 'amiga', 'favs', 'recent'])
 
     def test_home(self):
         self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
         self.go('right', 'right')
         self.assertEqual(self.place(), ('home', 'snes', 'Alpha'))
         self.go('right', 'right', 'right', 'right')
-        self.assertEqual(self.place()[:2], ('home', 'demo'))
+        self.assertEqual(self.place()[:2], ('home', 'amiga'))
         self.go('back')
         self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
         self.go('left', 'down')
@@ -105,7 +106,7 @@ class Shelves(unittest.TestCase):
         self.go('down', 'next')
         self.assertEqual(self.place(), ('shelf', 'snes', 'Delta'))
         self.go('down', 'down', 'down')
-        self.assertEqual(self.place()[:2], ('shelf', 'demo'))
+        self.assertEqual(self.place()[:2], ('shelf', 'amiga'))
         self.go('back')
         self.assertEqual(self.place(), ('home', 'hero', 'Nova'))
         self.go('right', 'right', 'play')
@@ -337,6 +338,20 @@ class Shelves(unittest.TestCase):
         self.s.render()
         self.assertFalse(self.s.view.moving())
         self.assertEqual(self.s.view.quality, menu.CALM)
+
+    def test_demo_in_its_console(self):
+        """Comète is a NES game with a cover of its own; it never takes the large card from the player's games."""
+        for rom in (self.lib.root / 'nes').iterdir():
+            rom.unlink()
+        self.go('refresh', 'back')
+        self.assertEqual(self.keys()[0], 'nes')
+        self.assertNotEqual(self.lib.current.uid, '@demo')
+        demo = next(g for g in self.lib.all if g.uid == '@demo')
+        self.assertEqual(self.s.view.art(demo).size, (480, 672))
+        self.go('right', 'play')
+        self.assertEqual(self.place()[:2], ('shelf', 'nes'))
+        self.go('play')
+        self.assertEqual(self.s.pending.uid, '@demo')
 
     def test_welcome(self):
         tmp = tempfile.TemporaryDirectory()

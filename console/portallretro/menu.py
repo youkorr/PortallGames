@@ -123,6 +123,51 @@ def mix(a, b, k):
     return '#' + bytes(round(x + (y - x) * k) for x, y in zip(a, b)).hex()
 
 
+@lru_cache(maxsize=1)
+def comet():
+    """The cover of Comète, our own demo game: flat colours, drawn here. Its middle suits a wide tile too."""
+    k, w, h = 2, 480, 672
+    im = Image.new('RGB', (w * k, h * k), '#141a3c')
+    d = ImageDraw.Draw(im)
+
+    def disc(x, y, r, fill):
+        d.ellipse([v * k for v in (x - r, y - r, x + r, y + r)], fill)
+
+    def shape(points, fill):
+        d.polygon([(x * k, y * k) for x, y in points], fill)
+
+    def crystal(x, y, r):
+        shape([(x, y - r), (x + r * .62, y), (x, y + r), (x - r * .62, y)], '#5fe0c8')
+        shape([(x, y - r), (x + r * .62, y), (x, y)], '#b9fff0')
+        shape([(x, y + r), (x - r * .62, y), (x, y)], '#2f9c94')
+
+    hx, hy = 176, 252
+    for r, fill in ((330, '#1b2350'), (240, '#242d64'), (160, '#2f3a7a')):
+        disc(hx, hy, r, fill)
+    stars = random.Random(7)
+    for _ in range(70):
+        disc(stars.uniform(8, w - 8), stars.uniform(8, h - 150), stars.choice((1, 1.4, 2.2)), '#cfd6ff')
+    # The tail, from the head to the upper right corner, in three tones.
+    for wide, far, fill in ((66, 1, '#ff7a45'), (46, .84, '#ffb14a'), (25, .64, '#ffe9a8')):
+        ex, ey = hx + 330 * far, hy - 262 * far
+        shape([(hx - wide * .62, hy - wide * .78), (ex, ey), (hx + wide * .62, hy + wide * .78)], fill)
+        disc(hx, hy, wide, fill)
+    disc(hx, hy, 15, '#ffffff')
+    for x, y, r in ((372, 262, 26), (424, 176, 15), (66, 128, 17), (300, 508, 18), (112, 494, 24)):
+        crystal(x, y, r)
+    pt = 104 * k
+    while plex(pt, 'Bold').getlength('COMÈTE') > (w - 120) * k:
+        pt -= k
+    write(d, (w * k // 2 + 3 * k, 433 * k), 'COMÈTE', pt, '#0b0f26', 'Bold', 'ms')
+    write(d, (w * k // 2, 428 * k), 'COMÈTE', pt, TEXT, 'Bold', 'ms')
+    # The ship that catches the crystals.
+    shape([(150, 640), (240, 556), (330, 640), (240, 616)], '#e9e4da')
+    shape([(240, 556), (330, 640), (240, 616)], '#b8b2a6')
+    shape([(222, 604), (240, 580), (258, 604), (240, 612)], '#4d7ddb')
+    shape([(224, 622), (240, 660), (256, 622), (240, 617)], '#ff7a45')
+    return im.resize((w, h), Image.Resampling.LANCZOS)
+
+
 class Tween:
     def __init__(self, value=0.0):
         self.a = self.b = float(value)
@@ -258,7 +303,7 @@ class Deck(Base):
 
     # Shelves ---------------------------------------------------------------
     def shelves(self, lib):
-        """(key, name, colour, games): the consoles, then favourites, last games and the demo."""
+        """(key, name, colour, games): the consoles, then favourites and last games. The demo is a NES game."""
         consoles = {}
         demo = None
         for g in lib.all:
@@ -266,6 +311,8 @@ class Deck(Base):
                 demo = g
             else:
                 consoles.setdefault(g.platform, []).append(g)
+        if demo:
+            consoles.setdefault('nes', []).append(demo)
         by_uid = {g.uid: g for g in lib.all}
         keys = [k for k in ORDER if k in consoles] + [k for k in SYSTEMS if k in consoles and k not in ORDER]
         rows = [(k, SYSTEMS[k][0], TINTS.get(k, '#8a8f98'), consoles[k]) for k in keys]
@@ -275,12 +322,10 @@ class Deck(Base):
         recent = [by_uid[u] for u in lib.recent if u in by_uid][:12]
         if len(recent) > 1:
             rows.append(('recent', t('recent'), '#d9d4c9', recent))
-        if demo:
-            rows.append(('demo', t('demo').capitalize(), '#d9d4c9', [demo]))
         return rows
 
     def cards(self, rows):
-        """Keys of the home screen, from left to right. Alone, the demo needs no tile of its own."""
+        """Keys of the home screen, from left to right. Alone, a console needs no tile of its own."""
         return ['hero'] + ([row[0] for row in rows] if len(rows) > 1 else [])
 
     def resume(self, lib, rows):
@@ -289,7 +334,7 @@ class Deck(Base):
             for g in lib.all:
                 if g.uid == uid:
                     return g
-        return rows[0][3][0]
+        return next((g for row in rows for g in row[3] if g.uid != '@demo'), rows[0][3][0])
 
     def column(self, row):
         uid = self.memory.get(row[0])
@@ -583,6 +628,9 @@ class Deck(Base):
                 any(m.busy(now) for m in (self.scroll, self.spot, self.h, self.enter)))
 
     # Pictures --------------------------------------------------------------
+    def art(self, game):
+        return comet() if game.uid == '@demo' else super().art(game)
+
     def keep(self, key, make):
         """A finished picture, made once: covers are read only when a card is first drawn at this size."""
         key += (self.covers.generation, language.active)
