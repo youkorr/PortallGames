@@ -7,7 +7,7 @@ set -euo pipefail
 # Messages: French, then English.
 say(){ printf '%s\n' "$@"; }
 fail(){ say "$@" >&2; exit 1; }
-image=portallretro:1.2
+image=portallretro:1.3
 owner=portallretro-1
 app=PortallRetro
 node=/dev/dri/renderD128

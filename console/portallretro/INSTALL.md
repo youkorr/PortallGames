@@ -20,7 +20,7 @@ sends the gamepad and touch.
 |---|---|---|
 | 1024×600 | Waveshare 7B, Guition 7", Elecrow | played on a Waveshare 7B |
 | 800×480 | Guition 4.3" | app and server tested together on a PC, not yet on the board |
-| 1280×720 | M5Stack Tab5 | app and server tested together on a PC, not yet on the board |
+| 1280×720 | M5Stack Tab5 | played on a Tab5 |
 | 480×320 | Waveshare 3.5" | app and server tested together on a PC, not yet on the board |
 
 If you own one of these boards, please say how it runs in an
@@ -111,6 +111,7 @@ Sound is experimental and off by default. With Bluetooth headphones on the board
 | The app stays on its ID screen | The ID in the server must be the one on the screen. Board and server must be on the same network (no guest Wi-Fi, no VLAN between them). A firewall on the server must let UDP 15062 in, for example `sudo ufw allow 15062/udp`. |
 | `docker logs PortallRetro` repeats `Annonce introuvable` | Same causes: the server does not hear the board. |
 | The picture is slow | Choose **Smooth**. Put the board nearer the access point. Bluetooth shares the radio. |
+| The picture stops for a second or more | Use the server 1.3 and the app 1.1.5 or later: a weak Wi-Fi then no longer holds the game. If the Store still has an older app, copy [this one](../../downloads/PortallRetro-115-SD.zip) to the SD card. `docker logs PortallRetro` names the cause of each pause that is left (lines `Pause`). |
 | A game does not start | Its folder and file type, then its BIOS if it needs one: `sudo bash PortallRetro.sh diagnostic`. |
 | The installer says a core is not published, or a test failed | Nothing was changed. The emulators come straight from Libretro, which updates them every day: try again the next day. |
 | PortallGames is installed too | Both use the same ports: run one at a time. |

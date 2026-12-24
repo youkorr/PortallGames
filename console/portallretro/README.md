@@ -21,7 +21,7 @@ fichiers, obtenus légalement. Lire les [mentions légales](MENTIONS-LEGALES.md)
   de remplacement (compatibilité moindre). Avec votre BIOS, Beetle Saturn reste utilisé. La variable Docker
   `PG_SATURN=beetle` ou `PG_SATURN=yabause` force l’un des deux.
 - L’image est toujours construite à partir de Debian, sans reprendre une ancienne image PortallGames.
-- Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.2`, `PortallRetro`,
+- Nom, image, conteneur, modèle et dossiers séparés : `portallretro:1.3`, `PortallRetro`,
   `/mnt/user/appdata/portallretro` et partage `PortallRetro` sur Unraid, `/opt/portallretro` ailleurs.
 - L’image est construite sur la machine de chaque joueur : les émulateurs viennent directement de Libretro et
   PortallRetro n’en redistribue aucun binaire.
@@ -47,7 +47,7 @@ Prérequis : Unraid x86-64 avec Docker, accès Internet pendant la construction,
 5. Copier ses propres jeux dans `PortallRetro/roms/<console>`, par exemple `roms/snes`. Les BIOS personnels vont
    dans `roms/bios/<console>` (voir [LICENCES.md](LICENCES.md) pour savoir lesquels sont nécessaires).
 
-Mise à jour : `bash PortallRetro.sh preparer`, puis dans Unraid **Modifier → Référentiel** : `portallretro:1.2` →
+Mise à jour : `bash PortallRetro.sh preparer`, puis dans Unraid **Modifier → Référentiel** : `portallretro:1.3` →
 **Appliquer**. L’ancienne image reste disponible : le script affiche son nom pour revenir en arrière. Diagnostic en lecture
 seule : `bash PortallRetro.sh diagnostic`. Essai isolé d’un jeu par console : `bash PortallRetro.sh jeux snes`.
 
