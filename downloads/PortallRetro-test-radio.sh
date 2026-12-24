@@ -1,5 +1,5 @@
 #!/bin/bash
-# PortallRetro • test radio : quel réglage Bluetooth rend le débit Wi-Fi à un P4 (launcher bt1 ou bt2), pendant une partie avec
+# PortallRetro • test radio : quel réglage Bluetooth rend le débit Wi-Fi à un P4 (launcher bt1 à bt3), pendant une partie avec
 # le son sur l'enceinte Bluetooth. Chaque réglage est essayé puis remis comme avant ; rien n'est enregistré dans le P4.
 # bash PortallRetro-test-radio.sh ADRESSE_IP_DU_P4
 ip=${1:-}
@@ -35,7 +35,7 @@ def bt(commande): return dl.request(BT, commande.encode(), timeout=15).decode('u
 def radio():
     r = bt('radio')
     if r.startswith('{'): return json.loads(r)
-    sys.exit(f"L'écran {ip} est un {info.get('board_name') or info.get('board', '?')} avec le launcher {info.get('launcher', '?')} : ce firmware n'a pas le test radio, installe la version bt2." if r.startswith('commands') else
+    sys.exit(f"L'écran {ip} est un {info.get('board_name') or info.get('board', '?')} avec le launcher {info.get('launcher', '?')} : ce firmware n'a pas le test radio, installe la version bt3." if r.startswith('commands') else
              "Le launcher n'utilise pas la clé Bluetooth : branche-la et connecte l'enceinte." if r.startswith('no Bluetooth') else r)
 
 def attendre(n, limite):

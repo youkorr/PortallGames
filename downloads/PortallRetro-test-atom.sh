@@ -14,18 +14,20 @@ from papp_dev import DevLink, DevLinkError, BT, INFO
 
 ip, DUREE = sys.argv[1], float(os.getenv('PG_DUREE', '45'))
 def dire(texte): print(time.strftime('%H:%M:%S'), '', texte, flush=True)
-vus, lignes, reconnu, refuse, erreur = [], [], '', '', ''
+vus, reconnu, refuse, erreur, octets = [], '', '', '', None
 def sur_log(app, texte):
-    global reconnu, refuse, erreur
+    global reconnu, refuse, erreur, octets
     for t in re.sub(r'\x1b\[[0-9;]*m', '', texte).splitlines():
         t = re.sub(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', '**', t.strip())
         if not re.search(r'lx_bt_usb|USB device|ENUM|USBH|HUB|HCD', t): continue
         t = re.sub(r'^([VDIWE]) \(\d+\) ', r'\1 ', t)[:150]
-        lignes.append(t); dire(t)
+        dire(t)
         m = re.search(r'USB device \d+: ([0-9A-F]{4}:[0-9A-F]{4}) class (\w\w)', t)
         if m and m[2] != '09': vus.append(m[1])
         if 'Bluetooth controller' in t: reconnu = t
         if 'not the ESP32 Bluetooth dongle' in t: refuse = t
+        m = re.search(r'\((\d+) bytes while it started, (\d+) after', t)
+        if m: octets = int(m[1]), int(m[2])
         if re.match('E ', t): erreur = t
 
 try: dl = DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'), on_log=sur_log)
@@ -34,8 +36,8 @@ info = dl.json(INFO); version = info.get('launcher', '?')
 dire(f"{info.get('board_name') or info.get('board', '?')} • launcher {version}")
 cle = dl.json(BT)['dongle']
 dire('Clé Bluetooth reconnue en ce moment : ' + (cle or 'aucune'))
-if 'bt2' not in version:
-    sys.exit("CONCLUSION : cet écran n'a pas le launcher bt2, qui est le seul à connaître l'Atom Lite. Flashe-le d'abord.")
+if int((re.search(r'\bbt(\d+)', version) or [0, 0])[1]) < 3:
+    sys.exit("CONCLUSION : il faut le launcher bt3 (le bt2 n'attendait pas assez l'Atom Lite, les autres ne le connaissent pas). Flashe-le d'abord.")
 print(f'>>> DÉBRANCHE l\'Atom, attends 3 secondes, REBRANCHE-le. J\'écoute pendant {DUREE:.0f} secondes.', flush=True)
 fin = time.time() + DUREE; fini = None
 while time.time() < (min(fin, fini) if fini else fin):
@@ -52,7 +54,9 @@ print('--- Résultat (à copier en entier)')
 print(f"{info.get('board_name', '?')} • {version} • appareils USB vus : {', '.join(vus) or 'aucun'} • clé : {cle or 'aucune'}")
 if reconnu and cle: c = "l'Atom est reconnu, tu peux appairer l'enceinte"
 elif not vus: c = "le P4 n'a rien vu se brancher : câble qui ne fait que la charge, mauvaise prise USB, ou Atom non alimenté" + (f' ({erreur})' if erreur else '')
-elif der in FTDI: c = "le convertisseur USB est le bon, mais l'Atom ne répond pas : son programme n'est pas celui à 750000, ou le flash n'a pas réussi"
+elif der in FTDI and octets and not any(octets): c = "le convertisseur USB est le bon, mais l'Atom n'envoie rien du tout : flash non réussi, ou l'Atom ne redémarre pas"
+elif der in FTDI and octets: c = f"l'Atom démarre et parle, mais pas comme prévu ({octets[0]} puis {octets[1]} octets) : ce n'est pas le programme à 750000"
+elif der in FTDI: c = "le convertisseur USB est le bon, mais l'Atom ne répond pas"
 elif der in AUTRES: c = f"cet Atom a un autre convertisseur ({der}) : il lui faut le programme de Gil à 921600, pas celui à 750000"
 else: c = f"convertisseur USB inconnu du launcher ({der}) : il faut l'ajouter"
 print('CONCLUSION :', c)
