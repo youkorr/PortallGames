@@ -403,7 +403,7 @@ def comparaison():
     time.sleep(1.2)
     c.photo('etape1')
     silences, debut = 0, time.monotonic()
-    while 'essai du son' not in (etat := c.dit('page /etat')) and time.monotonic() - debut < 100:      # 1 s each
+    while 'essai du son : avec' not in (etat := c.dit('page /etat')) and time.monotonic() - debut < 100:      # 1 s each
         silences += list(map(int, c.dit('son').split()))[3] == 0
         if silences == 3:
             c.photo('etape2')

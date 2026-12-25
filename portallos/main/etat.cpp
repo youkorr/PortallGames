@@ -162,7 +162,8 @@ static esp_err_t page_etat(httpd_req_t *r) {
   for (int i = 0; i < b.nb_enceintes; i++) dit("  enceinte %d : %s%s\n", i + 1, b.enceintes[i].la ? "connectee" : "absente", b.enceintes[i].choisi ? ", choisie" : "");
   for (int i = 0; i < b.nb_manettes; i++) dit("  manette %d : %s, batterie %d\n", i + 1, b.manettes[i].la ? "connectee" : "absente", b.manettes[i].batterie);
   dit("jeu : %s, %.1f Mbit/s, %.1f images/s, ecran en %s\n", retro::tourne() ? "ouvert" : "ferme", (double)mb, (double)im, carte_yuv() ? "YUV 4:2:2" : "RGB565");
-  if (m->essai.fait) {
+  if (m->essai.etape) dit("essai du son : en cours, etape %d sur %d\n", m->essai.etape, m->essai.etapes);
+  else if (m->essai.fait) {
     const Mesure &a = m->essai.avec, &z = m->essai.sans;
     dit("essai du son : avec %.1f Mbit/s, %.1f images/s, coeurs %d et %d %%\n", (double)a.mbits, (double)a.images, a.coeur[0], a.coeur[1]);
     dit("               sans %.1f Mbit/s, %.1f images/s, coeurs %d et %d %%\n", (double)z.mbits, (double)z.images, z.coeur[0], z.coeur[1]);

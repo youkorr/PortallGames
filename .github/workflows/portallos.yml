@@ -58,6 +58,9 @@ jobs:
           mkdir dist
           cp build/launcher_waveshare_p4_7b.bin "dist/PortallOS-$(head -1 version.txt)-waveshare7b.bin"
           cp build/launcher_waveshare_p4_7b.elf sdkconfig dependencies.lock dist/
+          # The functions' addresses: enough to read a crash report.
+          riscv32-esp-elf-nm -nC --defined-only build/launcher_waveshare_p4_7b.elf | grep -i ' t ' | cut -c1-160 |
+            gzip -9n >"dist/PortallOS-$(head -1 version.txt)-waveshare7b.fonctions.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: portallos
@@ -76,11 +79,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: portallos, path: /tmp/portallos}
       - run: |
-          cp /tmp/portallos/PortallOS-*.bin downloads/
+          cp /tmp/portallos/PortallOS-*.bin /tmp/portallos/PortallOS-*.fonctions.gz downloads/
           cp /tmp/portallos/dependencies.lock portallos/
           cd downloads
           f=$(basename /tmp/portallos/PortallOS-*.bin)
           sha256sum "$f" >"$f.sha256"
-          git add "$f" "$f.sha256" ../portallos/dependencies.lock
+          git add "$f" "$f.sha256" "${f%.bin}.fonctions.gz" ../portallos/dependencies.lock
           git -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "$f, built by GitHub [skip ci]"
           git push origin "HEAD:${{ github.ref }}"
