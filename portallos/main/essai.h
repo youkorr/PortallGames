@@ -23,7 +23,7 @@ class Comparaison {
   // What the pages show of it.
   void dit(Essai *e) const;
 
-  static constexpr int ETAPES = 4, MESURE = 15, MISE = 3, PATIENCE = 25;   // seconds
+  static constexpr int ETAPES = 4, MESURE = 15, MISE = 3, PATIENCE = 25, MAX = 300;   // seconds
 
  private:
   struct Somme {
@@ -32,7 +32,7 @@ class Comparaison {
     Mesure moyenne() const;
   };
   void etape(int e);
-  int etape_ = 0, depuis_ = 0, stable_ = 0, mesure_ = 0;
+  int etape_ = 0, depuis_ = 0, stable_ = 0, mesure_ = 0, total_ = 0;
   Releve avant_ = {};
   Somme somme_[2] = {};      // with, without
   bool fait_ = false;

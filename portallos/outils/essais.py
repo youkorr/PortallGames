@@ -12,7 +12,7 @@ la = Path(sys.argv[1])
 (la / "faux" / "esp_log.h").write_text(
     "#pragma once\n#include <cstdio>\n" + "".join(
         f"#define ESP_LOG{n}(tag, ...) ((void) (tag), (void) sizeof(printf(__VA_ARGS__)))\n" for n in "EWIDV"))
-sources = ["outils/essais.cpp", "main/image.cpp", "main/pad.cpp", "main/ui/pages.cpp", "main/ui/toile.cpp",
+sources = ["outils/essais.cpp", "main/image.cpp", "main/pad.cpp", "main/essai.cpp", "main/ui/pages.cpp", "main/ui/toile.cpp",
            "main/ui/polices.cpp", "components/usb_bluetooth/hid_descriptor.cpp"]
 drapeaux = ["-std=gnu++17", "-O2", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fsanitize=address,undefined",
             "-fno-sanitize-recover=undefined", f"-I{ICI}/main", f"-I{ICI}/components/esphome/include",

@@ -6,7 +6,6 @@
 #include <string.h>
 #include "esp_event.h"
 #include "esp_hosted.h"
-#include "esp_hosted_transport_config.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
@@ -15,6 +14,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+extern "C" {                         // its header does not say so
+#include "esp_hosted_transport_config.h"
+}
 
 namespace reseau {
 static const char *TAG = "reseau";

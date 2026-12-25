@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string>
 #include <vector>
+#include "essai.h"
 #include "../main/image.h"
 #include "../main/pad.h"
 #include "../main/rythme.h"
@@ -358,7 +359,80 @@ static void essai_pages() {
     VERIFIE(du_jeu >> (unsigned)a & 1, "barre : action %u jamais obtenue", (unsigned)a);
 }
 
+// ── With and without the sound ────────────────────────────────────────────
+static void essai_comparaison() {
+  // The speaker as the engine has it: silent 10 s after the last sound, back 2 s after the first.
+  struct Jeu {
+    Comparaison c;
+    Releve r = {1000000000u, 5, {0, 0}, true};             // the counters wrap on the way
+    int silence = 0, son = 9, secondes = 0;
+    bool enceinte = true;
+    bool seconde() {
+      const bool coupe = c.coupe();
+      silence = coupe ? silence + 1 : 0;
+      son = coupe ? 0 : son + 1;
+      r.joue = enceinte && (coupe ? r.joue && silence < 10 : r.joue || son > 2);
+      r.octets += r.joue ? 1500000 : 3750000;              // 12 and 30 Mbit/s
+      r.images += r.joue ? 22 : 30;
+      r.coeur[0] = r.joue ? 71 : 52;
+      r.coeur[1] = r.joue ? 40 : 38;
+      secondes++;
+      return c.passe(r);
+    }
+  };
+  {
+    Jeu j;
+    j.r.octets = 0xfff00000u;
+    j.c.commence();
+    int etapes = 0, derniere = 0;
+    bool bon = true;
+    while (j.c.court() && j.secondes < 400) {
+      Essai e;
+      j.c.dit(&e);
+      if (e.etape != derniere) etapes++;
+      derniere = e.etape;
+      VERIFIE(e.etapes == 4 && e.reste <= 15 && e.son_coupe == (e.etape % 2 == 0), "etape %d, reste %d", e.etape, e.reste);
+      bon &= j.seconde();
+    }
+    Essai e;
+    j.c.dit(&e);
+    VERIFIE(bon && e.fait && !e.etape && etapes == 4, "comparaison : bon %d fait %d etapes %d", bon, e.fait, etapes);
+    VERIFIE(fabsf(e.avec.mbits - 12) < 0.01f && fabsf(e.sans.mbits - 30) < 0.01f, "debits %.2f et %.2f", e.avec.mbits, e.sans.mbits);
+    VERIFIE(fabsf(e.avec.images - 22) < 0.01f && fabsf(e.sans.images - 30) < 0.01f, "images %.2f et %.2f", e.avec.images, e.sans.images);
+    VERIFIE(e.avec.coeur[0] == 71 && e.avec.coeur[1] == 40 && e.sans.coeur[0] == 52 && e.sans.coeur[1] == 38, "coeurs");
+    VERIFIE(j.secondes < 110, "%d secondes", j.secondes);
+    VERIFIE(!j.c.coupe(), "le son revient");
+  }
+  {                                                        // no speaker: it says so, soon
+    Jeu j;
+    j.enceinte = j.r.joue = false;
+    j.c.commence();
+    while (j.seconde() && j.secondes < 400) {}
+    Essai e;
+    j.c.dit(&e);
+    VERIFIE(!j.c.court() && !e.fait && j.secondes < 30, "sans enceinte : %d s", j.secondes);
+  }
+  {                                                        // one that comes and goes: it ends too
+    Jeu j;
+    j.c.commence();
+    bool suite = true;
+    while (suite && j.c.court() && j.secondes < 1000) {
+      j.enceinte = j.secondes % 12 < 8;
+      suite = j.seconde();
+    }
+    VERIFIE(!j.c.court() && j.secondes < 400, "enceinte instable : %d s", j.secondes);
+  }
+  {                                                        // stopped by the user in a quiet step
+    Jeu j;
+    j.c.commence();
+    while (!j.c.coupe() && j.secondes < 400) j.seconde();
+    j.c.arrete();
+    VERIFIE(!j.c.coupe() && !j.c.court(), "arret");
+  }
+}
+
 int main() {
+  essai_comparaison();
   essai_image();
   essai_son();
   essai_pads();

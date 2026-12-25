@@ -13,6 +13,7 @@ void Comparaison::etape(int e) {
 }
 void Comparaison::commence() {
   somme_[0] = somme_[1] = {};
+  total_ = 0;
   etape(1);
 }
 
@@ -20,6 +21,10 @@ bool Comparaison::passe(const Releve &r) {
   if (!court()) return true;
   const Releve a = avant_;
   avant_ = r;
+  if (++total_ > MAX) {                          // a speaker that comes and goes
+    arrete();
+    return false;
+  }
   if (!mesure_) {
     // The speaker keeps its link a while after the last sound, and takes a while to have it back.
     stable_ = r.joue != coupe() ? stable_ + 1 : 0;
