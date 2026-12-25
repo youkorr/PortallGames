@@ -90,6 +90,9 @@ REGLAGES = [('Tel quel', None), ('Enceinte liée, son coupé', 'mute 1'), ('Son 
 try:
     info = dl.json(INFO); e = json.loads(bt('status'), strict=False)
     dire(f"{info.get('board_name', '?')} • launcher {info.get('launcher', '?')} • allumé depuis {info.get('uptime_ms', 0) // 1000} s • {e['dongle'] or 'aucune clé'} • enceinte {e['speaker']['name'] or 'aucune'} ({e['speaker']['state']}) {e['speaker']['error']}")
+    if not e['dongle']: sys.exit("Aucune clé Bluetooth reconnue : branche-la, puis recommence.")
+    if e['speaker']['state'] != 'playing':
+        sys.exit("Le son ne sort pas encore sur l'enceinte (elle doit être « playing ») : connecte-la, lance un jeu avec le son, puis recommence.")
     r = radio()
 except DevLinkError as e: enquete(e); sys.exit(1)
 dire(f"Launcher {info.get('launcher', '?')} • clé {r['dongle']} • Wi-Fi canal {r['wifi_channel']}")
