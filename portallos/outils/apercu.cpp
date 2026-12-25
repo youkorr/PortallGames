@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 youkorr
+// Draws the launcher's pages on a PC, as the board does: see apercu.py.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include <vector>
+#include "../main/ui/pages.h"
+
+static std::vector<uint32_t> image(LARGEUR * HAUTEUR), heros(HEROS_W * HEROS_H);
+
+static void ecrit(const std::string &nom, const Toile &t) {
+  FILE *f = fopen(nom.c_str(), "wb");
+  if (!f) exit(1);
+  fprintf(f, "P6\n%d %d\n255\n", t.w, t.h);
+  for (int i = 0; i < t.w * t.h; ++i) {
+    const uint8_t p[3] = {(uint8_t)(t.px[i] >> 16), (uint8_t)(t.px[i] >> 8), (uint8_t)t.px[i]};
+    fwrite(p, 1, 3, f);
+  }
+  fclose(f);
+}
+
+int main(int argc, char **argv) {
+  if (argc < 3) return 2;
+  const std::string ou = argv[1];
+  FILE *f = fopen(argv[2], "rb");                     // the card's picture, 3 bytes a pixel
+  for (auto &p : heros) {
+    uint8_t c[3];
+    if (!f || fread(c, 1, 3, f) != 3) return 3;
+    p = c[0] << 16 | c[1] << 8 | c[2];
+  }
+  fclose(f);
+
+  Toile t;
+  t.ouvre(image.data(), LARGEUR, HAUTEUR);
+  Modele m{};
+  m.reseau = Reseau::CONNECTE;
+  strcpy(m.ssid, "Livebox");
+  strcpy(m.ip, "192.168.1.18");
+  m.rssi = -52;
+  m.dongle = true;
+  m.nb_enceintes = 2;
+  strcpy(m.enceintes[0].nom, "JBL Flip 6");
+  m.enceintes[0] = {"JBL Flip 6", true, true, -1};
+  m.enceintes[1] = {"Salon", false, false, -1};
+  m.nb_manettes = 2;
+  m.manettes[0] = {"8BitDo Pro 2", true, true, 80};
+  m.manettes[1] = {"Manette Xbox", false, false, -1};
+  m.luminosite = 80;
+  m.volume = 65;
+  m.mesures = true;
+  m.heure = 21;
+  m.minute = 47;
+  strcpy(m.version, "0.1.0");
+
+  {
+    Pages p;
+    p.heros(heros.data());
+    p.dessine(t, m);
+    ecrit(ou + "/1-accueil.ppm", t);
+    p.touche(Touche::DROITE, m);
+    p.touche(Touche::DROITE, m);
+    p.dessine(t, m);
+    ecrit(ou + "/2-manette.ppm", t);
+    p.touche(Touche::VALIDE, m);
+    p.dessine(t, m);
+    ecrit(ou + "/3-bluetooth.ppm", t);
+    p.touche(Touche::RETOUR, m);
+    p.touche(Touche::BAS, m);
+    p.touche(Touche::BAS, m);
+    p.touche(Touche::VALIDE, m);
+    p.dessine(t, m);
+    ecrit(ou + "/4-reglages.ppm", t);
+  }
+  {
+    Pages p;
+    p.heros(heros.data());
+    Modele v = m;
+    v.nb_enceintes = v.nb_manettes = 0;
+    p.doigt(800, 150, true, v);
+    p.doigt(800, 150, false, v);
+    p.dessine(t, v);
+    ecrit(ou + "/5-bluetooth-vide.ppm", t);
+    v = m;
+    v.essai = {true, 0, 0, 0, false, {12.4f, 24, {71, 58}}, {41, 38, {55, 49}}};
+    Pages q;
+    q.heros(heros.data());
+    q.doigt(800, 420, true, v);
+    q.doigt(800, 420, false, v);
+    q.doigt(700, 330, true, v);
+    q.doigt(700, 330, false, v);
+    q.dessine(t, v);
+    ecrit(ou + "/6-resultat.ppm", t);
+  }
+  {
+    Pages p;
+    p.heros(heros.data());
+    Modele v = m;
+    v.provisoire = true;
+    p.dessine(t, v);
+    ecrit(ou + "/7-bienvenue.ppm", t);
+    std::vector<uint32_t> bande(LARGEUR * BARRE_H), ligne(LARGEUR * LIGNE_H);
+    Toile b;
+    b.ouvre(bande.data(), LARGEUR, BARRE_H);
+    Barre barre;
+    barre.ouvre();
+    barre.dessine(b, m);
+    ecrit(ou + "/8-barre.ppm", b);
+    b.ouvre(ligne.data(), LARGEUR, LIGNE_H);
+    v.essai = {false, 2, 6, 14, true, {}, {}};
+    dessine_ligne(b, "38 images/s     41 Mbit/s     décodage 11 ms     cœurs 55 % et 49 %     enceinte connectée", v);
+    ecrit(ou + "/9-ligne.ppm", b);
+  }
+  return 0;
+}
