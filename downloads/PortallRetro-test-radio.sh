@@ -1,9 +1,9 @@
 #!/bin/bash
 # PortallRetro • test radio : quel réglage Bluetooth rend le débit Wi-Fi à un P4 (launcher bt1 à bt3), pendant une partie avec
 # le son sur l'enceinte Bluetooth. Chaque réglage est essayé puis remis comme avant ; rien n'est enregistré dans le P4.
-# bash PortallRetro-test-radio.sh ADRESSE_IP_DU_P4
+# bash PortallRetro-test-radio.sh ADRESSE_IP_DU_P4 [court]      court : seulement avec et sans le son, 2 minutes
 ip=${1:-}
-[[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "bash $0 ADRESSE_IP_DU_P4"; exit 1; }
+[[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] && [[ ${2:-} =~ ^(court)?$ ]] || { echo "bash $0 ADRESSE_IP_DU_P4 [court]"; exit 1; }
 image=$(docker inspect -f '{{.Image}}' PortallRetro) || exit 1
 W=$(mktemp -d /tmp/pg-radio.XXXXXX) || exit 1
 curl -fsSL -o "$W/papp_dev.py" https://raw.githubusercontent.com/youkorr/ESP32_P4_Launcher/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py &&
@@ -87,8 +87,9 @@ def attendre(n, limite):
 REGLAGES = [('Tel quel', None), ('Enceinte liée, son coupé', 'mute 1'), ('Son 212 kbit/s', 'bitpool 32'),
             ('Son 146 kbit/s', 'bitpool 20'), ('Canal Wi-Fi non évité', 'span 0'), ('Écart de 20 MHz au Wi-Fi', 'span 20'),
             ('Paquets radio rapides', 'mbit 3'), ('Paquets radio moyens', 'mbit 2'), ('Wi-Fi du P4 à 8 dBm', 'wifi 8')]
+if sys.argv[2:] == ['court']: REGLAGES = REGLAGES[:2]
 try:
-    info = dl.json(INFO); e = json.loads(bt('status'), strict=False)
+    info = dl.json(INFO); e = e0 = json.loads(bt('status'), strict=False)
     dire(f"{info.get('board_name', '?')} • launcher {info.get('launcher', '?')} • allumé depuis {info.get('uptime_ms', 0) // 1000} s • {e['dongle'] or 'aucune clé'} • enceinte {e['speaker']['name'] or 'aucune'} ({e['speaker']['state']}) {e['speaker']['error']}")
     if e.get('losses'): dire(f"la clé a déjà décroché {e['losses']} fois depuis l'allumage ({e['last_loss']})")
     if not e['dongle']: sys.exit("Aucune clé Bluetooth reconnue : branche-la, puis recommence.")
@@ -134,8 +135,11 @@ except (DevLinkError, RuntimeError, OSError, ValueError, KeyError) as e:
 except KeyboardInterrupt:
     print('ARRÊT demandé'); code = 1
 finally:
-    try: print('Réglages remis comme avant :', bt('tune off'))
-    except (DevLinkError, OSError): print("Réglages non remis : redémarre le P4, ils ne sont pas enregistrés.")
+    try:
+        print('Réglages remis comme avant :', bt('tune off'))
+        x = json.loads(bt('status'), strict=False)
+        if 'losses' in x: print(f"Décrochages de la clé pendant le test : {x['losses'] - e0['losses']}" + (f" ({x['last_loss']})" if x['losses'] > e0['losses'] else ''))
+    except (DevLinkError, OSError, ValueError, KeyError): print("Réglages non remis : redémarre le P4, ils ne sont pas enregistrés.")
 
 if resultats:
     print('--- Résultat (à copier en entier)')
@@ -158,7 +162,7 @@ read -rsp 'PIN DevLink du P4 (rien ne s affiche) : ' PAPP_DEVLINK_TOKEN; echo; e
 # Ctrl+C : le test s'arrête et remet les réglages, ce script attend qu'il ait fini
 trap : INT
 exec 3< <(exec docker logs -f --since 1s PortallRetro 2>&1); suivi=$!
-docker run --rm -i --network host -e PAPP_DEVLINK_TOKEN -e PYTHONUTF8=1 -v "$W:/w:ro" --entrypoint python3 "$image" -B -u /w/essai.py "$ip" <&3 2>&1
+docker run --rm -i --network host -e PAPP_DEVLINK_TOKEN -e PYTHONUTF8=1 -v "$W:/w:ro" --entrypoint python3 "$image" -B -u /w/essai.py "$ip" ${2:+"$2"} <&3 2>&1
 code=$?
 unset PAPP_DEVLINK_TOKEN
 kill "$suivi" 2>/dev/null
