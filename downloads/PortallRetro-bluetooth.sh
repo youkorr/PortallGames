@@ -1,6 +1,6 @@
 #!/bin/bash
 # PortallRetro • Bluetooth du P4 avec l'Atom Lite, étape par étape.
-# bash PortallRetro-bluetooth.sh ADRESSE_IP_DU_P4         met le launcher à jour s'il le faut (réglages et Wi-Fi gardés), connecte l'enceinte et la manette, mesure un jeu
+# bash PortallRetro-bluetooth.sh ADRESSE_IP_DU_P4         met le launcher à jour s'il le faut (réglages et Wi-Fi gardés), vérifie l'Atom, connecte l'enceinte et la manette, mesure un jeu
 # bash PortallRetro-bluetooth.sh ADRESSE_IP_DU_P4 suivi   1 minute de surveillance seulement
 ip=${1:-} mode=${2:-guide}
 [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] && [[ $mode =~ ^(guide|suivi)$ ]] || { echo "bash $0 ADRESSE_IP_DU_P4 [suivi]"; exit 1; }
@@ -21,11 +21,11 @@ ip, mode = sys.argv[1:3]
 ICI = os.path.dirname(os.path.abspath(__file__))
 def reglage(nom, defaut): return float(os.getenv(nom, defaut))
 DUREE, PAUSE, ATTENTE, TENIR = reglage('PG_DUREE', 60), reglage('PG_PAUSE', 5), reglage('PG_ATTENTE', 300), reglage('PG_TENIR', 8)
-VIE, LIMITE = reglage('PG_VIE', 5), reglage('PG_LIMITE', 50)
+VIE, LIMITE, TENUE, COURTE = reglage('PG_VIE', 5), reglage('PG_LIMITE', 50), reglage('PG_TENUE', 5), reglage('PG_COURTE', 8)
 class Arret(Exception): pass
 def dire(texte): print(time.strftime('%H:%M:%S'), '', texte, flush=True)
 
-journal, raisons, etapes = collections.deque(maxlen=60), [], []
+journal, raisons, etapes, bloque = collections.deque(maxlen=60), [], [], ''
 def sur_log(app, texte):
     for l in re.sub(r'\x1b\[[0-9;]*m', '', texte).splitlines():
         l = re.sub(r'(?:[0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}\b', '**', l.strip())
@@ -40,10 +40,10 @@ def lier():
     if dl: dl.close()
     dl = DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'), on_log=sur_log)
     info = dl.json(INFO)
-def bt(commande):
+def bt(commande, delai=15):
     cause = ''
     for essai in (1, 2, 3):
-        try: return dl.request(BT, commande.encode(), timeout=15).decode('utf-8', 'replace')
+        try: return dl.request(BT, commande.encode(), timeout=delai).decode('utf-8', 'replace')
         except (DevLinkError, OSError) as e:
             cause = cause or f'le P4 a cessé de répondre à « {commande.split()[0]} » ({e})'
             if essai == 3: raise Arret(cause)
@@ -109,6 +109,87 @@ def maj():
           "Touche « Install », puis relance la même commande.")
     return False
 
+# ── L'Atom tient-il ? ──
+CAUSES = (('supply dropped', "son alimentation a chuté"), ('power was cut', "son alimentation a été coupée un instant"), ('program crashed', "son programme a planté"),
+          ('by its button', "son bouton a été appuyé"), ('unplugged', "il s'est débranché, ou la prise USB l'a coupé"), ('too much', "trop d'octets perdus d'un coup"),
+          ('silent for', "sa ligne est devenue muette"), ('fetched again', "des octets perdus n'ont pas pu être redemandés"), ('no answer', "il n'a pas répondu à une commande"),
+          ('junk', "des octets se sont perdus sur sa ligne"), ('restarted', "il a redémarré"))
+def raison(e):
+    c = e.get('last_loss') or ''
+    return next((f'{fr} [{c}]' for en, fr in CAUSES if en in c), c or 'cause inconnue')
+def garder():
+    """Le Bluetooth reste allumé pendant tout l'essai, au lieu de redémarrer à chaque recherche. Rend '' ou ce qui ne va pas."""
+    r = ''
+    for essai in range(3):
+        for _ in range(20):                 # après un décrochage, la clé revient en 2 secondes
+            if etat()['dongle']: break
+            time.sleep(min(PAUSE, .5))
+        else: return 'aucune clé Bluetooth reconnue'
+        r = bt('hold on', 40)
+        if r == 'ok': return ''
+        time.sleep(min(PAUSE, 2))
+    return r
+def lacher():
+    try: dl.request(BT, b'hold off', timeout=20)
+    except (DevLinkError, OSError): pass
+def controle():
+    """None si tout va bien, sinon ce qui se passe : ('absente' | 'perdue' | 'refus', la phrase)."""
+    avant, r, e = etat()['losses'], garder(), etat()
+    if r:
+        if not e['dongle']: return 'absente', "le launcher ne voit pas l'Atom"
+        if e['losses'] > avant: return 'perdue', f"l'Atom décroche quand le Bluetooth démarre : {raison(e)}"
+        return 'refus', f'le Bluetooth ne démarre pas : {r}'
+    avant, t0 = e['losses'], time.time()
+    while time.time() - t0 < TENUE:
+        time.sleep(.5); e = etat()
+        if e['losses'] > avant: return 'perdue', f"l'Atom décroche {time.time() - t0:.0f} s après le démarrage du Bluetooth, avant toute recherche : {raison(e)}"
+    dire("✔ Bluetooth allumé, l'Atom tient. Recherche d'essai, 15 à 30 secondes…")
+    bt('scan'); t0 = time.time(); e = etat()
+    while e['scanning'] and time.time() - t0 < 60: time.sleep(.3); e = etat()
+    duree = time.time() - t0
+    if e['losses'] > avant: return 'perdue', f"l'Atom décroche {duree:.0f} s après le début de la recherche : {raison(e)}"
+    if duree < COURTE: return 'refus', f"la recherche s'arrête après {duree:.0f} s, sans décrochage : {e['speaker']['error'] or 'aucun message'}"
+    try: n = len(json.loads(bt('results'), strict=False))
+    except ValueError: n = 0
+    dire(f"✔ Recherche complète : {duree:.0f} secondes, {n} appareil{'s' * (n > 1)} en vue")
+    r, e = bt('link 60', 40), etat()
+    if e['losses'] > avant:                 # à pleine vitesse, bien plus que pour le son : noté, sans bloquer la suite
+        dire(f"✘ L'Atom décroche quand sa ligne est poussée à fond : {raison(e)}"); etapes.append(f'ligne à fond : décrochage ({raison(e)})'); garder(); return None
+    try: l = json.loads(r); juste, texte = not l['bad'], f"{l['echoes'] - l['bad']} échanges justes sur {l['echoes']}, en {l['ms'] / 1000:.1f} s"
+    except (ValueError, KeyError): juste, texte = False, r[:80]
+    dire(f"{'✔' if juste else '✘'} Ligne entre le P4 et l'Atom : {texte}")
+    if not juste: etapes.append(f'ligne à fond : {texte}')
+# la lumière de l'Atom dit sa puissance : bleu, vert, jaune, violet, du plus faible au plus fort ; chaque appui passe à la suivante
+APPUIS = (('viol', 1), ('mauv', 1), ('ros', 1), ('jaun', 2), ('orang', 2), ('vert', 3))
+atom = {'lumière': '', 'rebranché': False}
+def remede(quoi):
+    """L'Atom a décroché : moins de puissance, puis un autre câble. False quand il n'y a plus rien à essayer ici."""
+    if 'planté' in quoi or 'octets' in quoi: return False           # un programme à corriger, pas un branchement
+    if not atom['lumière'] and 'ne voit pas' not in quoi:
+        d = demander("De quelle couleur est la lumière de l'Atom, et fait-elle des éclairs rouges ou blancs ? Écris-le, puis Entrée (N pour arrêter) : ")
+        if d in ('n', 'non'): return False
+        atom['lumière'] = d or '?'; etapes.append(f'lumière de l’Atom : {d or "?"}')
+        n = next((n for mot, n in APPUIS if mot in d), 0)
+        if n:
+            demander(f"Le dessus de l'Atom est un bouton. Appuie dessus {n} fois{' de suite' * (n > 1)} : sa lumière doit devenir bleue. Attends 5 secondes, puis Entrée : ")
+            atom['lumière'] = 'bleue'; etapes.append('Atom passé au bleu'); return True
+    if atom['rebranché']: return False
+    atom['rebranché'] = True
+    if demander("Débranche l'Atom, puis rebranche-le avec le câble le plus court que tu as, sans rallonge. Attends 10 secondes, puis Entrée (N pour arrêter) : ") in ('n', 'non'): return False
+    etapes.append('Atom rebranché'); return True
+def verifier():
+    global bloque
+    print("\n=== Vérification de l'Atom : moins d'une minute, ne touche à rien ===")
+    e, refait = etat(), False
+    if e['losses']: dire(f"Depuis son allumage, le P4 a perdu l'Atom {e['losses']} fois. La dernière fois : {raison(e)}")
+    while True:
+        r = controle()
+        if not r: bloque = ''; etapes.append("l'Atom tient"); return True
+        genre, quoi = r; bloque = quoi + '.'
+        dire('✘ ' + quoi[0].upper() + quoi[1:]); etapes.append(quoi)
+        if genre == 'refus' and not refait: refait = True; dire('Je recommence une fois.')
+        elif genre == 'refus' or not remede(quoi): return False
+
 # ── Enceinte et manette ──
 ENCEINTE = {'off': 'éteinte dans le launcher', 'no dongle': 'attend la clé', 'connecting': 'connexion…', 'connected': 'connectée, sans son',
             'playing': 'connectée, le son passe', 'retry': 'pas connectée'}
@@ -123,26 +204,28 @@ def connue(e, manette):
     if manette: return next((p['name'] or 'manette' for p in e['pads'] if p['connected']), '')
     return e['speaker']['name'] if e['speaker']['state'] in ('connected', 'playing') else ''
 def chercher(manette):
+    avant = etat()['losses']
     for _ in range(10):                 # juste après un démarrage, la clé met quelques secondes à être vue
         r = bt('scan')
         if r == 'scanning': break
         time.sleep(min(PAUSE, 2))
     if r != 'scanning': print(f"Le launcher ne voit pas la clé Bluetooth ({r}) : débranche l'Atom, rebranche-le, attends 10 secondes."); return []
     dire('Je cherche, 15 à 30 secondes…')
-    fin = time.time() + 60
+    debut = time.time(); fin = debut + 60
     while r == 'scanning' and time.time() < fin:
         time.sleep(1); r = bt('results')
     try: tous = json.loads(r, strict=False)
     except ValueError: tous = []
     l = sorted((a for a in tous if a['hid' if manette else 'audio']), key=lambda a: -a['rssi'])
     dire(f"{len(tous)} appareil{'s' * (len(tous) > 1)} en vue, dont {len(l)} {'manette' if manette else 'enceinte'}{'s' * (len(l) > 1)}.")
-    if not l:
-        e = etat()['speaker']['error']
-        if e: print(' ', sens(e))
+    e = etat()
+    if e['losses'] > avant: dire(f"✘ L'Atom a décroché pendant la recherche : {raison(e)}"); etapes.append(f'décrochage pendant une recherche ({raison(e)})'); remede(raison(e)); garder()
+    elif not l and e['speaker']['error']: print(' ', sens(e['speaker']['error']))
+    elif not l and time.time() - debut < COURTE: dire("✘ La recherche s'est arrêtée toute seule, sans décrochage."); etapes.append('recherche arrêtée toute seule')
     return l
 def nom(a): return a['name'] or 'sans nom ' + a['addr'][-5:]
 def connecter(a, manette):
-    t0 = time.time(); r = bt('pair ' + a['addr'])
+    avant, t0 = etat()['losses'], time.time(); r = bt('pair ' + a['addr'])
     if 'picked' not in r and 'pairing' not in r: dire(f'✘ Le launcher a refusé : {r}'); return False
     dire(f'Appairage de {nom(a)}…')
     vu, tenu, cause, quand = '', 0, '', 0
@@ -165,8 +248,10 @@ def connecter(a, manette):
             if tenu: dire("  elle s'est coupée"); tenu = 0; cause = cause or "coupée juste après la connexion"
             # le launcher rappelle seul une enceinte muette ; ce qui est refusé doit être choisi de nouveau
             if not attend and time.time() - t0 > 3 and (manette or (erreur and 'not found' not in erreur)): break
+    if e['losses'] > avant: cause = f"l'Atom a décroché, {raison(e)}"
     dire(f"✘ {nom(a)} ne s'est pas connectée : {sens(cause) or 'pas de réponse'}")
     etapes.append(f"échec {nom(a)} ({cause or 'pas de réponse'})")
+    if e['losses'] > avant: remede(cause); garder()
     return False
 def etape(titre, manette):
     print(f'\n=== {titre} ===')
@@ -174,7 +259,7 @@ def etape(titre, manette):
     if deja: dire(f'✔ {deja} est déjà connectée.'); etapes.append(f'{deja} déjà connectée'); return
     quoi, essais = 'la manette' if manette else "l'enceinte", 0
     while True:
-        if demander(f"{'Mets' if not essais else 'Remets'} {quoi} en appairage (son voyant clignote vite), puis appuie sur Entrée. N puis Entrée pour passer : ").startswith('n'):
+        if demander(f"{'Mets' if not essais else 'Remets'} {quoi} en appairage (son voyant clignote vite), tout près de l'Atom, puis appuie sur Entrée. N puis Entrée pour passer : ").startswith('n'):
             etapes.append(f'{quoi} : {"abandon" if essais else "passée"}'); return
         essais += 1
         l = chercher(manette)
@@ -232,7 +317,7 @@ def suivi(duree):
     print('--- Résultat (à copier en entier)')
     if etapes: print('étapes :', ' • '.join(etapes))
     print(f"{info.get('launcher', '?')} • clé {dernier['dongle'] or 'aucune'} • ligne numérotée {'oui' if dernier.get('serial_numbered') else 'non'} • octets reçus {dernier.get('serial_rx', '?')}"
-          f" • pertes rattrapées {trous}, trames abîmées {dernier.get('serial_damaged', '?')} • décrochages {n}, {dernier.get('losses', 0)} depuis l'allumage ({dernier.get('last_loss') or 'aucun'})")
+          f" • pertes rattrapées {trous} pendant la mesure, {dernier.get('serial_gaps', '?')} en tout, trames abîmées {dernier.get('serial_damaged', '?')} • décrochages {n}, {dernier.get('losses', 0)} depuis l'allumage ({dernier.get('last_loss') or 'aucun'})")
     print(f"enceinte {s['name'] or 'aucune'} : {temps['playing']:.0f} s avec le son, {temps['connected']:.0f} s sans, sur {time.time() - debut:.0f} • coupures {len(coupures)}, dont {radio} sans que la clé décroche"
           f" • raisons radio {' '.join(f'{r:#04x}' for r in raisons) or 'aucune'} • {s['error'] or 'pas d’erreur'}")
     print(f"manettes : {manettes(dernier)} • appairages {essais} • {'; '.join(erreurs) or 'pas d’erreur'}")
@@ -244,9 +329,10 @@ def suivi(duree):
         i, k, m = (sum(x) / len(releves[1:]) for x in zip(*releves[1:]))
         print(f'jeu : {i:.1f} images/s • {k:.0f} Kio par image • réception {m:.1f} ms • {k * 8.192 / max(m, .1):.1f} Mbit/s ({len(releves) - 1} relevés)')
     else: print('jeu : aucune image mesurée')
-    if n or coupures or erreurs or arret or not bon or any('échec' in x for x in etapes): print('Journal :', *(journal or ['vide']), sep='\n  ')
+    if n or coupures or erreurs or arret or bloque or not bon or any('échec' in x for x in etapes): print('Journal :', *(journal or ['vide']), sep='\n  ')
     cause = dernier.get('last_loss', '')
     if arret: c = arret + '.'
+    elif bloque: c = bloque
     elif 'serial_numbered' not in dernier and 'ESP32' in dernier['dongle']: c = "ce launcher est trop ancien : relance la même commande sans « suivi » à la fin."
     elif not dernier['dongle'] and not n: c = "aucune clé Bluetooth reconnue. Débranche l'Atom, rebranche-le, puis recommence."
     elif 'ESP32' in dernier['dongle'] and not dernier.get('serial_numbered') and dernier['running']: c = "l'Atom n'a pas encore le programme 1.1.0 : flashe-le, puis recommence."
@@ -262,7 +348,10 @@ def suivi(duree):
     print('CONCLUSION :', c)
 
 def guide():
+    global bloque
     if not maj(): return 1
+    if not verifier(): suivi(min(DUREE, 3)); return 1
+    bloque = ''
     etape('1. Enceinte', False)
     etape('2. Manette', True)
     print('\n=== 3. Mesure ===')
@@ -280,6 +369,7 @@ try: code = guide() if mode == 'guide' else suivi(DUREE)
 except Arret as x:
     print(f"\nCONCLUSION : {x}.", *(['étapes : ' + ' • '.join(etapes)] if etapes else []), 'Journal :', *(journal or ['vide']), sep='\n  '); code = 1
 except KeyboardInterrupt: print('\nArrêt demandé.', ' • '.join(etapes)); code = 1
+if mode == 'guide': lacher()
 dl.close()
 sys.exit(code or 0)
 PY
