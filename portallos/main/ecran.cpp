@@ -28,6 +28,7 @@ static Zone retard[CARTE_TAMPONS];   // what each buffer lacks of the page
 static bool en_jeu, image_du_jeu;
 static int au_jeu = -1;              // the buffer the game draws in
 static int64_t vue_a;                // when its last picture came
+static uint32_t derniere;            // the app's own screen on the glass (its fingerprint), 0: something else
 static ppa_client_handle_t ppa;
 
 struct UneBande {
@@ -77,7 +78,9 @@ esp_err_t ouvre() {
 
 static void format(bool yuv) {       // under the lock
   if (yuv == carte_yuv()) return;
-  carte_format(yuv);
+  carte_format(yuv);                                       // black, all of them: the game keeps the one it draws in
+  if (carte_visible() == au_jeu) carte_montre(carte_libre(au_jeu));
+  carte_attend(50);
   for (Zone &z : retard) z = {0, 0, LARGEUR, HAUTEUR};
   image_du_jeu = false;
   for (UneBande &b : bandes) {
@@ -142,6 +145,7 @@ void montre(uint8_t *t) {
   const int i = carte_ou(t);
   if (i < 0) return;
   Prise p;
+  derniere = 0;
   pose_bandes(i);
   carte_montre(i);
   au_jeu = -1;
@@ -163,7 +167,6 @@ static uint32_t empreinte(const uint16_t *px, int w, int h, int pas) {
 
 void montre_image(const uint16_t *px, int w, int h, int pas, bool video) {
   // The app draws its waiting screen again twenty times a second: once is enough.
-  static uint32_t derniere;
   const bool entiere = w == CARTE_W && h == CARTE_H;
   const uint32_t e = video ? 0 : empreinte(px, w, h, pas);
   Prise p;

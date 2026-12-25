@@ -286,9 +286,14 @@ esp_err_t carte_toucher(void) {
 }
 
 int carte_doigts(carte_doigt_t *d) {
-  if (!gt) return -1;
+  static int muet;                   // after five tries in a row, one in fifty: each one waits and fills the log
+  if (!gt || (muet > 5 && muet++ % 50)) return -1;
   uint8_t etat;
-  if (gt_lit(0x814E, &etat, 1) != ESP_OK) return -1;
+  if (gt_lit(0x814E, &etat, 1) != ESP_OK) {
+    muet++;
+    return -1;
+  }
+  muet = 0;
   if (etat & 0x80) {                 // something new since the last time
     int n = etat & 0x0f;
     if (n > CARTE_DOIGTS) n = CARTE_DOIGTS;

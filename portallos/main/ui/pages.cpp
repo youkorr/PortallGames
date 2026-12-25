@@ -703,8 +703,8 @@ Demande Barre::touche(Touche k, const Modele &m) {
   if (k == Touche::RETOUR) return {Action::REPRENDRE, 0};
   if (k == Touche::VALIDE) return presse(vise_, m, 0);
   if (vise_ == 1 && (k == Touche::HAUT || k == Touche::BAS)) return presse(1, m, k == Touche::HAUT ? 1 : -1);
-  if (k == Touche::GAUCHE && vise_ > 0) --vise_;
-  if (k == Touche::DROITE && vise_ < NOMBRE - 1) ++vise_;
+  if (k == Touche::GAUCHE) vise_ = (vise_ + NOMBRE - 1) % NOMBRE;        // left of "Reprendre": "Quitter"
+  if (k == Touche::DROITE) vise_ = (vise_ + 1) % NOMBRE;
   return {Action::RIEN, 0};
 }
 Demande Barre::doigt(int x, int y, bool pose, const Modele &m) {

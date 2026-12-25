@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "image.h"
 
 namespace jpeg {
 static const char *TAG = "jpeg";
@@ -57,13 +58,26 @@ static bool passe(const void *jpg, size_t n, void *out, size_t place, jpeg_dec_o
   return err == ESP_OK;
 }
 static uint8_t *reserve(size_t n) { return (uint8_t *)heap_caps_aligned_alloc(LIGNE, n, MALLOC_CAP_SPIRAM); }
+static size_t octets(const Taille &t) { return ((size_t)t.pw * t.ph * 2 + LIGNE - 1) / LIGNE * LIGNE; }
+// Where the picture cannot go straight to its place: RGB565, rows of t.pw pixels. For the game's thread only.
+static const uint16_t *a_part(const void *jpg, size_t n, const Taille &t) {
+  static uint8_t *px;
+  static size_t place;
+  const size_t faut = octets(t);
+  if (place < faut) {
+    heap_caps_free(px);
+    px = reserve(faut);
+    place = px ? faut : 0;
+  }
+  return px && passe(jpg, n, px, faut, JPEG_DECODE_OUT_FORMAT_RGB565) ? (const uint16_t *)px : nullptr;
+}
 
 bool decode(const void *jpg, size_t n, uint16_t *out, int pas, size_t place, int *w, int *h) {
   Taille t;
   if (!pret() || !taille(jpg, n, &t) || t.w > pas || ((size_t)(t.h - 1) * pas + t.w) * 2 > place) return false;
   *w = t.w;
   *h = t.h;
-  const size_t faut = ((size_t)t.pw * t.ph * 2 + LIGNE - 1) / LIGNE * LIGNE;
+  const size_t faut = octets(t);
   const bool droit = t.pw == pas && (uintptr_t)out % LIGNE == 0 && faut <= place;
   bool yuv = carte_ou(out) >= 0 && carte_yuv();
   if (yuv && !(droit && t.j422)) {               // the panel must then read RGB565
@@ -71,16 +85,19 @@ bool decode(const void *jpg, size_t n, uint16_t *out, int pas, size_t place, int
     yuv = false;
   }
   if (droit) return passe(jpg, n, out, faut, yuv ? JPEG_DECODE_OUT_FORMAT_YUV422 : JPEG_DECODE_OUT_FORMAT_RGB565);
-
-  static uint8_t *a_cote;
-  static size_t a_cote_n;
-  if (a_cote_n < faut) {
-    heap_caps_free(a_cote);
-    a_cote = reserve(faut);
-    a_cote_n = a_cote ? faut : 0;
-  }
-  if (!a_cote || !passe(jpg, n, a_cote, faut, JPEG_DECODE_OUT_FORMAT_RGB565)) return false;
-  for (int y = 0; y < t.h; y++) memcpy(out + (size_t)y * pas, a_cote + (size_t)y * t.pw * 2, (size_t)t.w * 2);
+  const uint16_t *px = a_part(jpg, n, t);
+  if (!px) return false;
+  for (int y = 0; y < t.h; y++) memcpy(out + (size_t)y * pas, px + (size_t)y * t.pw, (size_t)t.w * 2);
+  return true;
+}
+bool decode_tourne(const void *jpg, size_t n, uint16_t *out, int *w, int *h) {
+  Taille t;
+  if (!pret() || !taille(jpg, n, &t) || t.j422 || t.w != CARTE_W || t.h != CARTE_H) return false;
+  const uint16_t *px = a_part(jpg, n, t);
+  if (!px) return false;
+  image::depuis_rgb565(px, t.pw, 0, 0, t.w, t.h, (uint8_t *)out, 0, carte_yuv());
+  *w = t.w;
+  *h = t.h;
   return true;
 }
 

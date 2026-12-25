@@ -160,7 +160,9 @@ static int decode(const void *jpg, size_t n, uint16_t *out, int pas, size_t plac
   // The surface has spare rows under it, for the blocks of the last ones.
   if (!s.panneau && s.tient >= 0 && out == s.px[s.tient] && pas == s.w) place = (size_t)s.w * s.hauteur * 2 + 128;
   int lw = 0, lh = 0;
-  if (!jpeg::decode(jpg, n, out, pas, place, &lw, &lh)) return PAPP_E_IO;
+  // Tower's first picture leaves before the app tells it how the panel hangs.
+  const bool avant = s.panneau && !s.jpegs && jpeg::decode_tourne(jpg, n, out, &lw, &lh);
+  if (!avant && !jpeg::decode(jpg, n, out, pas, place, &lw, &lh)) return PAPP_E_IO;
   s.jpegs++;
   *w = (uint16_t)lw;
   *h = (uint16_t)lh;
@@ -382,7 +384,7 @@ static void tache(void *) {
 void prepare() {
   a_montrer = xQueueCreate(2, sizeof(int));
   montree = xSemaphoreCreateBinary();
-  xTaskCreate(tache_montre, "montre", 4096, nullptr, 7, nullptr);
+  xTaskCreate(tache_montre, "montre", 6144, nullptr, 7, nullptr);
 }
 bool lance() {
   if (tourne_.exchange(true)) return false;

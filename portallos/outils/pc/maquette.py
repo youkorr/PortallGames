@@ -1,0 +1,592 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 youkorr
+"""PortallOS on this PC: main/ unchanged on maquette.cpp, with PortallRetro's real server code and a moving picture
+in place of RetroArch.
+  maquette.py <work folder>              builds everything, then runs every scenario at once
+  maquette.py <work folder> <scenario>   one of them, already built
+Needs g++, libjpeg's header and Pillow."""
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ICI = Path(__file__).resolve().parent
+OS = ICI.parent.parent
+DEPOT = OS.parent
+la = Path(sys.argv[1]).resolve()
+
+
+# ── Build ─────────────────────────────────────────────────────────────────
+def fabrique():
+    faux = la / 'faux'
+    main = [OS / 'main' / n for n in ('app_main.cpp', 'ecran.cpp', 'essai.cpp', 'etat.cpp', 'image.cpp', 'jpeg.cpp',
+                                      'manettes.cpp', 'pad.cpp', 'reglages.cpp', 'retro.cpp', 'son.cpp', 'ui/pages.cpp',
+                                      'ui/polices.cpp', 'ui/toile.cpp')]
+    dossiers = [OS / 'main', OS / 'components/usb_bluetooth', OS / 'components/esphome/include', DEPOT / 'client']
+    # Every other header main/ asks for is ESP-IDF's: here, all of them are faux.h.
+    for f in [*main, *(OS / 'main').glob('*.h'), *(OS / 'components/usb_bluetooth').glob('*.h'),
+              *(OS / 'components/esphome/include').rglob('*.h')]:
+        for nom in re.findall(r'^#include "([^"]+)"', f.read_text(), re.M):
+            if not any((d / nom).is_file() for d in [f.parent, *dossiers]):
+                (faux / nom).parent.mkdir(parents=True, exist_ok=True)
+                (faux / nom).write_text('#pragma once\n#include "%s"\n' % (ICI / 'faux.h'))
+    version = (OS / 'version.txt').read_text().split()[0]
+    retro = (DEPOT / 'client/retro/version.txt').read_text().split()[0]
+    # PILES=1: the stacks as they are, for the "piles" order; the sanitizers make them several times bigger.
+    garde = [] if os.getenv('PILES') else ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
+    commun = ['g++', '-std=gnu++17', '-O2', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter',
+              '-Wno-missing-field-initializers', *garde,
+              *[f'-I{d}' for d in dossiers], f'-I{faux}', f'-I{ICI}', f'-DPAPP_APP_VERSION="{retro}"']
+    app = ['-Dmain=retro_main', '-DPG_RETRO', '-DPG_ONE', '-DPG_AUTO', '-DPG_PAD']
+    a_faire = [([*commun, '-c', f], f.stem) for f in main]
+    a_faire += [([*commun, '-c', OS / 'components/usb_bluetooth/hid_descriptor.cpp'], 'hid_descriptor'),
+                ([*commun, *app, '-c', DEPOT / 'client/main.cpp'], 'client'),
+                ([*commun, '-DMAQUETTE', f'-DVERSION="{version}"', '-c', ICI / 'maquette.cpp'], 'maquette')]
+    objets, en_cours, rate = [la / f'{nom}.o' for _, nom in a_faire], [], False
+    for commande, nom in a_faire:
+        while len(en_cours) >= (os.cpu_count() or 2):
+            rate |= en_cours.pop(0).wait() != 0
+        en_cours.append(subprocess.Popen([*map(str, commande), '-o', str(la / f'{nom}.o')]))
+    rate |= any([p.wait() for p in en_cours])
+    if rate:
+        sys.exit('compilation ratée')
+    subprocess.run(['ld', '-r', '-b', 'binary', '-z', 'noexecstack', '-o', str(la / 'heros.o'), 'heros.jpg'], cwd=OS / 'main/ui', check=True)
+    subprocess.run(['g++', *garde, *map(str, objets), str(la / 'heros.o'), '-ljpeg', '-lpthread', '-o', str(la / 'portallos')],
+                   check=True)
+    subprocess.run([sys.executable, '-B', str(DEPOT / 'console/portallretro/package.py'), '--stage', str(la / 'serveur')],
+                   check=True, stdout=subprocess.DEVNULL)
+
+
+if len(sys.argv) == 2:
+    la.mkdir(parents=True, exist_ok=True)
+    fabrique()
+    noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt']
+    t = time.monotonic()
+    courent = [(n, subprocess.Popen([sys.executable, '-B', __file__, str(la), n])) for n in noms]
+    rates = [n for n, p in courent if p.wait()]
+    print('maquette :', 'tout est bon' if not rates else 'raté : ' + ', '.join(rates), f'({time.monotonic() - t:.0f} s)')
+    sys.exit(bool(rates))
+
+# ── The server, as on Tower, without RetroArch ────────────────────────────
+sys.path.insert(0, str(la / 'serveur'))
+from PIL import Image, ImageChops, ImageDraw  # noqa: E402
+import app  # noqa: E402
+import salon  # noqa: E402
+import transport  # noqa: E402
+from covers import Covers  # noqa: E402
+from shelf import Shelf  # noqa: E402
+from sound import PCM  # noqa: E402
+
+
+class Son(PCM):
+    """The server's own, fed on time in place of RetroArch."""
+    def __init__(self):
+        super().__init__()
+        self.next = 0
+        threading.Thread(target=self.nourrit, daemon=True).start()
+
+    def nourrit(self):
+        t = time.monotonic()
+        while True:
+            t += .02
+            time.sleep(max(0, t - time.monotonic()))
+            self.packets.append(b'\x40\x10' * 1920)
+
+
+class Jeu:
+    """A picture that moves in place of RetroArch, with sound: red at the top left, green at the bottom right."""
+    vues = []
+
+    class process:
+        pid = 1
+        poll = staticmethod(lambda: None)
+
+    def __init__(self, data, size):
+        self.size, self.paused, self.audio, self.k, self.sound_enabled = size, False, Son(), 0, True
+        self.bruit = Image.effect_noise(size, 40).convert('RGB')
+
+    def start(self, game):
+        self.started = time.monotonic()
+
+    def stop(self):
+        pass
+    close = stop
+
+    def pause(self, on):
+        self.paused = on
+
+    def keys(self, *a):
+        Jeu.vues.append((time.monotonic(), str(a)))
+
+    def frame(self):
+        self.k += 1
+        im = self.bruit.copy()
+        d = ImageDraw.Draw(im)
+        w, h = self.size
+        d.rectangle((0, 0, 60, 60), 'red')
+        d.rectangle((w - 61, h - 61, w - 1, h - 1), 'lime')
+        d.rectangle((self.k * 7 % w, h // 2, self.k * 7 % w + 60, h // 2 + 40), 'yellow')
+        return im
+
+
+salon.SoundRetro = Jeu
+salon.select_core = lambda game, *a: (game, '')
+
+
+def commence(s):
+    s.retro.start(s.pending)
+    s.game, s.pending, s.shortcuts, s.tracked, s.show_pad = s.pending, None, time.monotonic() + 4, True, False
+
+
+app.Session.launch = commence
+app.DATA = la / f'donnees-{sys.argv[2]}'
+app.DATA.mkdir(exist_ok=True)
+
+
+class Serveur:
+    def __init__(self, port, petit):
+        livres = Shelf(app.DATA / 'jeux', app.DATA)
+        livres.cfg.update(small=petit, audio=True)
+        self.fin = []
+        self.prise = socket.create_connection(('127.0.0.1', port), 3)
+
+        def court():
+            try:
+                salon.serve(self.prise, livres, Covers(app.DATA))
+            except Exception as e:  # noqa: BLE001
+                self.fin.append(repr(e))
+        self.fil = threading.Thread(target=court, daemon=True)
+        self.fil.start()
+
+    def coupe(self):
+        try:
+            self.prise.shutdown(2)
+        except OSError:
+            pass
+        self.fil.join(8)
+        self.prise.close()
+
+
+# ── The board ─────────────────────────────────────────────────────────────
+ratees = []
+
+
+def verifie(oui, quoi):
+    if not oui:
+        ratees.append(quoi)
+        print(f'  RATE {sys.argv[2]} : {quoi}', flush=True)
+
+
+class Carte:
+    def __init__(self, *mots, wifi='ssid=Maison\r\npassword=un secret \r\n', garde=False):
+        self.d = la / f'carte-{sys.argv[2]}'
+        (self.d / 'sd/config').mkdir(parents=True, exist_ok=True)
+        if not garde:
+            for f in self.d.glob('nvs.*'):
+                f.unlink()
+        (self.d / 'sd/config/wifi.txt').write_bytes(wifi.encode())
+        self.journal = open(la / f'{sys.argv[2]}.log', 'a' if garde else 'w')
+        self.p = subprocess.Popen([str(la / 'portallos'), str(self.d), *mots], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=self.journal, text=True)
+
+    def dit(self, ordre):
+        self.p.stdin.write(ordre + '\n')
+        self.p.stdin.flush()
+        return self.p.stdout.readline().strip()
+
+    def photo(self, nom):
+        self.dernier = self.dit(f'photo {nom}').split()
+        im = Image.open(self.d / f'{nom}.ppm').convert('RGB')
+        im.save(la / f'{sys.argv[2]}-{nom}.png')
+        return im
+
+    def bouton(self, *noms, tenu=.08):
+        for n in noms:
+            self.dit('bouton ' + n)
+            time.sleep(tenu)
+            self.dit('bouton rien')
+            time.sleep(.08)
+
+    def touche(self, x, y, tenu=.08):
+        self.dit(f'doigts {x} {y}')
+        time.sleep(tenu)
+        self.dit('doigts')
+        time.sleep(.08)
+
+    def attend(self, quoi, test, s):
+        fin = time.monotonic() + s
+        while time.monotonic() < fin:
+            if test():
+                return True
+            time.sleep(.1)
+        verifie(False, f'{quoi} : pas en {s} s')
+        return False
+
+    def port(self):
+        self.attend('annonce', lambda: self.dit('port') != 'aucun', 8)
+        mots = self.dit('port').split()
+        verifie(mots[:3] == ['PG1', 'PAD', '12131415'], f'annonce {mots}')
+        return int(mots[3])
+
+    def compte(self):
+        return list(map(int, self.dit('compte').split()))
+
+    def sert(self, petit, jeu=True):
+        s = Serveur(self.port(), petit)
+        time.sleep(1.5)
+        if jeu:
+            self.bouton('a')
+            time.sleep(2)
+        verifie(not s.fin, f'session : {s.fin}')
+        return s
+
+    def cadence(self, secondes=3):
+        a, t = self.compte(), time.monotonic()
+        time.sleep(secondes)
+        b, t = self.compte(), time.monotonic() - t
+        return (b[0] - a[0]) / t, (b[1] - a[1]) / t
+
+    def fautes(self, ordre='fautes'):
+        verifie(self.dit(ordre) == '0', f'fautes, voir {sys.argv[2]}.log')
+
+    def redemarre(self):
+        """The line it says when it restarts, or what it said instead."""
+        mot = self.p.stdout.readline().strip()
+        code = self.p.wait(10)
+        verifie(code == 42, f'code {code} au redemarrage')
+        return mot
+
+    def ferme(self):
+        if os.getenv('PILES'):
+            print('  piles', sys.argv[2], self.dit('piles'), flush=True)
+        self.fautes()
+        self.p.stdin.close()
+        verifie(self.p.wait(10) == 0, f'code {self.p.returncode}')
+
+
+def pareil(a, b, zone, quoi, seuil=8):
+    d = ImageChops.difference(a.crop(zone), b.crop(zone)).convert('L').point(lambda v: 255 if v > seuil else 0)
+    verifie(d.getbbox() is None, f'{quoi} : differe en {d.getbbox()}')
+
+
+def a_l_endroit(im, quoi):
+    rouge, vert = im.getpixel((5, 50)), im.getpixel((1015, 560))
+    if quoi == 'barre':
+        vert = (0, 255, 0)
+    verifie(rouge[0] > 170 and rouge[1] < 90 and vert[1] > 170 and vert[0] < 90, f'{quoi} : {rouge} et {vert}')
+
+
+def accueil(c):
+    c.attend('Wi-Fi', lambda: 'connecte' in c.dit('page /etat') and 'pas connecte' not in c.dit('page /etat'), 6)
+    time.sleep(.4)
+    return c.photo('accueil')
+
+
+# ── The scenarios ─────────────────────────────────────────────────────────
+def partie():
+    """Home, a game at panel size, the bar, the line, the server gone, a smaller picture, home again; twice."""
+    c = Carte()
+    time.sleep(.7)
+    c.photo('demarrage')
+    verifie(c.dernier == ['YUV', 'lumiere', '80'], f'au demarrage {c.dernier}')
+    un = accueil(c)
+    avant = c.compte()
+    c.bouton('a')
+    c.port()
+    time.sleep(1)
+    attente = c.photo('attente')
+    verifie(c.cadence(1.5)[0] < 2, 'l’attente se redessine sans cesse')
+    s = c.sert(False)
+    im = c.photo('jeu')
+    a_l_endroit(im, 'jeu')
+    verifie(c.dernier[0] == 'YUV', 'jeu pas en YUV')
+    images, _ = c.cadence()
+    verifie(images > 20, f'{images:.1f} images/s')
+    # The bar, by the pad: the game must not see what is pressed there.
+    c.bouton('home')
+    time.sleep(.5)
+    barre = c.photo('barre')
+    a_l_endroit(barre, 'barre')
+    verifie(ImageChops.difference(barre.crop((0, 488, 1024, 600)), im.crop((0, 488, 1024, 600))).getbbox() is not None, 'pas de barre')
+    Jeu.vues.clear()
+    c.bouton('droite', 'droite', 'a')
+    time.sleep(1.3)
+    vues = {v for _, v in Jeu.vues}
+    verifie(len(vues) == 1, f'le jeu voit les touches de la barre : {vues}')
+    c.photo('ligne')
+    c.bouton('b')
+    time.sleep(.3)
+    pareil(c.photo('ligne2'), im, (970, 545, 1020, 595), 'le jeu sous la barre', 40)
+    Jeu.vues.clear()
+    c.bouton('b')
+    time.sleep(.2)
+    verifie(len({v for _, v in Jeu.vues}) > 1, 'le jeu ne voit plus la manette')
+    c.dit('son')
+    time.sleep(3)
+    son = list(map(int, c.dit('son').split()))
+    verifie(son[0] > 500000 and son[1:3] == [0, 0] and 6000 < son[3] < 17000, f'son {son}')
+    # Tower goes away: the app waits again, and the next session is a small one.
+    s.coupe()
+    time.sleep(1.2)
+    encore = c.photo('attente2')
+    pareil(encore, attente, (0, 60, 1024, 600), 'attente')
+    s = c.sert(True)
+    im = c.photo('fluide')
+    a_l_endroit(im, 'fluide')
+    verifie(c.dernier[0] == 'RGB', 'fluide pas en RGB')
+    c.dit('son')
+    petites, _ = c.cadence()
+    verifie(petites > 20, f'{petites:.1f} images/s en fluide')
+    son = list(map(int, c.dit('son').split()))
+    verifie(son[1:3] == [0, 0], f'son en fluide {son}')
+    # The end, from the bar, by its last button.
+    c.bouton('home')
+    time.sleep(.3)
+    c.photo('barre2')
+    c.bouton('droite', 'droite', 'droite', 'droite', 'a')
+    c.attend('fin de partie', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    s.coupe()
+    time.sleep(1)
+    deux = c.photo('retour')
+    verifie(c.dernier[0] == 'YUV', 'pages pas en YUV')
+    pareil(deux, un, (660, 88, 1024, 500), 'accueil au retour')
+    verifie(c.compte()[2] == 3, f'changements de format : {c.compte()[2]}')      # the start, the small game, home
+    apres = c.compte()
+    verifie(apres[4:] == avant[4:], f'files et taches : {avant} puis {apres}')
+    verifie(apres[3] <= avant[3] + 1, f'memoire : {avant} puis {apres}')
+    # Again: the app starts from what the first run left. Out of its waiting screen, by fingers.
+    c.bouton('a')
+    time.sleep(1)
+    c.port()
+    c.dit('doigts 200 200 400 200 600 200 800 200')
+    time.sleep(.2)
+    c.dit('doigts')
+    time.sleep(.3)
+    c.photo('barre3')
+    c.touche(500, 300)                           # beside the bar: closed
+    s = c.sert(False)
+    a_l_endroit(c.photo('jeu2'), 'jeu2')
+    c.dit('doigts 200 200 400 200 600 200 800 200')
+    time.sleep(.2)
+    c.dit('doigts')
+    time.sleep(.3)
+    a_l_endroit(c.photo('barre4'), 'barre')
+    c.touche(930, 545)
+    c.attend('fin de la deuxieme partie', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    s.coupe()
+    time.sleep(.5)
+    fin = c.compte()
+    verifie(fin[3:] == apres[3:], f'restes : {apres} puis {fin}')
+    # Nothing secret in what the house can read.
+    journal, etat = c.dit('page /journal'), c.dit('page /etat')
+    for mot in ('Maison', 'un secret', '12131415', '12:13:14:15'):
+        verifie(mot.lower() not in (journal + etat).lower(), f'« {mot} » se lit')
+    verifie(len(journal) > 500, 'journal vide')
+    (la / 'etat.txt').write_text(etat.replace('\\n', '\n'))
+    c.ferme()
+    print(f'  partie : {images:.0f} images/s, {petites:.0f} en fluide, son {son}', flush=True)
+
+
+def comparaison():
+    c = Carte()
+    accueil(c)
+    c.bouton('a')
+    s = c.sert(False)
+    c.bouton('home')
+    time.sleep(.2)
+    c.bouton('droite', 'droite', 'droite', 'a')
+    time.sleep(1.2)
+    c.photo('etape1')
+    silences, debut = 0, time.monotonic()
+    while 'essai du son' not in (etat := c.dit('page /etat')) and time.monotonic() - debut < 100:      # 1 s each
+        silences += list(map(int, c.dit('son').split()))[3] == 0
+        if silences == 3:
+            c.photo('etape2')
+    duree = time.monotonic() - debut
+    c.photo('fini')
+    verifie('essai du son : avec' in etat, 'pas de resultat')
+    verifie(30 < silences < 42 and duree < 85, f'{silences} s sans son en {duree:.0f} s')
+    trouve = re.findall(r'(?:avec|sans) ([\d.]+) Mbit/s, ([\d.]+) images/s', etat)
+    verifie(len(trouve) == 2 and all(float(m) > 1 and float(i) > 15 for m, i in trouve), f'mesures {trouve}')
+    c.dit('son')
+    time.sleep(1)
+    verifie(int(c.dit('son').split()[3]) > 0, 'le son ne revient pas')
+    # Without the speaker, it says so.
+    c.dit('enceinte 0')
+    c.bouton('home')
+    time.sleep(.2)
+    c.bouton('droite', 'droite', 'droite', 'a')
+    time.sleep(31)
+    c.photo('sans_enceinte')
+    c.bouton('home')
+    time.sleep(.2)
+    c.bouton('gauche', 'a')
+    c.attend('fin de partie', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    s.coupe()
+    c.ferme()
+    print('  comparaison :', trouve, flush=True)
+
+
+def premier():
+    """Just installed: keep it, then ask for the other launcher."""
+    c = Carte('essai')
+    accueil(c)
+    c.photo('question')
+    verifie('pas encore garde' in c.dit('page /etat'), 'provisoire')
+    c.touche(366, 427)
+    time.sleep(1.2)
+    c.photo('garde')
+    verifie('pas encore garde' not in c.dit('page /etat'), 'garde')
+    # The settings by finger: light by the slider, then the other launcher, asked twice.
+    c.touche(826, 430)
+    time.sleep(.3)
+    c.photo('reglages')
+    c.dit('doigts 250 160')
+    time.sleep(.1)
+    c.dit('doigts 400 160')
+    time.sleep(.1)
+    c.dit('doigts')
+    time.sleep(.3)
+    c.photo('lumiere')
+    verifie(c.dernier[2] != '80', f'lumiere {c.dernier}')
+    lumiere = c.dernier[2]
+    time.sleep(2.5)
+    verifie((c.d / 'nvs.pos.lumiere').read_text() == lumiere, 'lumiere pas gardee')
+    c.touche(760, 465)
+    time.sleep(.3)
+    c.photo('sur')
+    c.fautes()
+    c.dit('doigts 760 465')
+    time.sleep(.08)
+    c.p.stdin.write('doigts\n')
+    c.p.stdin.flush()
+    mot = c.p.stdout.readline().strip()
+    if mot == 'ok':
+        mot = c.p.stdout.readline().strip()
+    verifie(mot == 'REDEMARRE autre', mot)
+    verifie(c.p.wait(10) == 42, 'code')
+    # The next start finds the light it left.
+    c = Carte(garde=True)
+    time.sleep(.8)
+    c.photo('ensuite')
+    verifie(c.dernier[2] == lumiere, f'lumiere {c.dernier} au lieu de {lumiere}')
+    c.ferme()
+
+
+def seul():
+    """No other launcher in the flash: it says so and stays. Opens PortallRetro by itself."""
+    c = Carte('seul')
+    accueil(c)
+    c.touche(826, 430)
+    c.touche(300, 348)                           # PortallRetro at the start
+    time.sleep(.3)
+    c.photo('auto')
+    c.touche(760, 465)
+    time.sleep(.3)
+    c.touche(760, 465)
+    time.sleep(.5)
+    c.photo('message')
+    time.sleep(2.5)
+    verifie((c.d / 'nvs.pos.auto').read_text() == '1', 'auto pas garde')
+    c.touche(760, 398)
+    c.fautes()
+    c.dit('doigts 760 398')
+    time.sleep(.08)
+    c.p.stdin.write('doigts\n')
+    c.p.stdin.flush()
+    mot = c.p.stdout.readline().strip()
+    if mot == 'ok':
+        mot = c.p.stdout.readline().strip()
+    verifie(mot == 'REDEMARRE aucune', mot)
+    c = Carte(garde=True)
+    c.port()                                     # by itself
+    time.sleep(.5)
+    c.photo('ouvert')
+    c.ferme()
+
+
+def sans_reseau():
+    c = Carte('sanscarte')
+    time.sleep(1.5)
+    c.photo('accueil')
+    c.bouton('a')
+    time.sleep(2)
+    c.photo('wifi')
+    time.sleep(20)                               # what the app gives the Wi-Fi to come
+    c.photo('retour')
+    c.ferme()
+
+
+def coupures():
+    """The Wi-Fi, then the pad and the dongle go away in the middle of a game."""
+    c = Carte()
+    accueil(c)
+    c.bouton('a')
+    s = c.sert(False)
+    c.dit('wifi 0')
+    s.coupe()
+    time.sleep(1.5)
+    c.photo('sans_wifi')
+    c.dit('wifi 1')
+    s = c.sert(False)
+    a_l_endroit(c.photo('jeu'), 'jeu')
+    c.dit('manette 0')
+    time.sleep(1)
+    a_l_endroit(c.photo('sans_manette'), 'jeu')
+    c.dit('manette 1')
+    c.dit('cle 0')
+    time.sleep(1)
+    a_l_endroit(c.photo('sans_cle'), 'jeu')
+    c.dit('cle 1')
+    time.sleep(.6)
+    c.bouton('home')
+    time.sleep(.3)
+    c.bouton('gauche', 'a')
+    c.attend('fin de partie', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    s.coupe()
+    verifie('1 coupure' in c.dit('page /etat'), 'coupures')
+    c.ferme()
+
+
+def doigt():
+    """Fingers reach the game, three of them held leave it, and many quick openings leave nothing behind."""
+    c = Carte()
+    accueil(c)
+    avant = c.compte()
+    for tour in range(4):
+        c.touche(300, 400)
+        time.sleep(.15 + .25 * tour)
+        c.dit('doigts 200 200 400 200 600 200 800 200')
+        time.sleep(.1)
+        c.dit('doigts')
+        time.sleep(.15)
+        c.touche(930, 545)
+        c.attend(f'fin {tour}', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+        time.sleep(.3)
+    apres = c.compte()
+    verifie(apres[3:] == avant[3:], f'restes : {avant} puis {apres}')
+    c.touche(300, 400)
+    s = c.sert(False, jeu=False)
+    c.photo('menu')
+    c.dit('doigts 512 300')
+    time.sleep(.1)
+    c.dit('doigts')
+    time.sleep(1.5)
+    c.photo('touche')
+    c.dit('doigts 200 300 400 300 600 300')
+    c.attend('trois doigts', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    c.dit('doigts')
+    s.coupe()
+    time.sleep(.5)
+    c.photo('fin')
+    c.ferme()
+
+
+globals()[sys.argv[2]]()
+print(('RATE ' if ratees else 'OK   ') + sys.argv[2], flush=True)
+sys.exit(bool(ratees))
