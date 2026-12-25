@@ -1,7 +1,8 @@
 #!/bin/bash
 # PortallRetro • test radio (Waveshare 7B) : qu'est-ce qui fait baisser le Wi-Fi quand le son part sur l'enceinte Bluetooth, et quel
-# réglage le rend. Met d'abord le launcher de test bt8 par la carte SD s'il n'y est pas (à accepter sur l'écran ; Wi-Fi et réglages
-# gardés), attend une partie avec le son, puis mesure : 4 minutes, et 7 de plus si le son freine encore. Rien n'est enregistré dans le
+# réglage le rend. Met d'abord le launcher de test bt9 par la carte SD s'il n'y est pas (à accepter sur l'écran ; Wi-Fi et réglages
+# gardés), attend une partie avec le son, puis mesure : 4 minutes, et 7 de plus si le son freine encore. Le launcher bt9 fait tourner son
+# programme en PSRAM au lieu de la flash, et donne la charge de ses deux cœurs. Rien n'est enregistré dans le
 # P4 : le meilleur réglage reste en place jusqu'à son prochain redémarrage. Les outils restent dans /tmp/pg-radio-outils, que le
 # prochain lancement réutilise et que le redémarrage de Tower vide.
 # bash PortallRetro-test-radio.sh ADRESSE_IP_DU_P4 [court]      court : 4 minutes seulement
@@ -15,17 +16,18 @@ prendre() {     # fichier, adresse, empreinte
   curl -fsSL -o "$W/$1" "$2" && echo "$3  $W/$1" | sha256sum -c --status || { echo "$1 : introuvable ou différent, rien n'est lancé."; exit 1; }
 }
 prendre papp_dev.py "$depot/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py" ccca24a811b59e77df4f67c5db6fb2e1176c323970373a2ad9399e8727fc87eb
-prendre launcher.bin "$depot/cfbb19c8b2bfde3a5b64a7fd8181a944fe12b39c/USB32/launcher_waveshare_p4_7b_052_rx6_yuv5_bt8_sd.bin" fe4042783b471b5d0e2a14f0ec6ae9cc04300da96074eefcde2aaefe3644b251
+prendre launcher.bin "$depot/74e0e32a8785ad05be323bcc83df8c484b2831f7/USB33/launcher_waveshare_p4_7b_052_rx6_yuv5_bt9_sd.bin" c8483ab5dac2f761f8468fed086b29af7c95d6b6c45b5721cb3eab953bbaa4bf
 cat > "$W/essai.py" <<'PY'
 # Lancé par PortallRetro-test-radio.sh dans l'image de PortallRetro. Entrée : le journal de PortallRetro.
 # Met au besoin le launcher de test, attend une partie avec le son Bluetooth, puis change un réglage du P4 à la fois et mesure.
-import collections, json, os, re, struct, sys, threading, time
+import collections, json, os, re, socket, struct, sys, threading, time
 from papp_dev import DevLink, DevLinkError, BT, CRASH, GET, INFO, PING, REBOOT
 
 ip, court = sys.argv[1], sys.argv[2:] == ['court']
 ICI = os.path.dirname(os.path.abspath(__file__))
 VITE = float(os.getenv('PG_VITE', '1'))     # essais à blanc seulement
 MESURES = 3                     # relevés de 5 secondes gardés à chaque passage, après un relevé jeté
+IMAGES = [int(x) for x in os.getenv('PG_PORTS', '5010-5019').split('-')]       # ports de l'application sur le P4
 PANNES = DevLinkError, OSError, ValueError
 class Arret(RuntimeError): pass
 def dire(texte): print(time.strftime('%H:%M:%S'), '', texte, flush=True)
@@ -67,6 +69,35 @@ def radio():
     raise Arret(f"Le launcher {info.get('launcher', '?')} n'a pas le test radio." if r.startswith('commands') else
                 "Le launcher n'utilise plus la clé Bluetooth : elle s'est débranchée, ou l'enceinte n'est pas connectée." if r.startswith('no Bluetooth') else r)
 
+def lien():
+    """Ce que le noyau de Tower sait de la connexion des images : (ports, paquets renvoyés, aller-retour en ms). None si illisible."""
+    try:
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 4) as s:         # inet_diag, sans droits particuliers
+            s.settimeout(1)
+            corps = struct.pack('=BBBBI', socket.AF_INET, socket.IPPROTO_TCP, 2, 0, 2) + bytes(48)
+            s.send(struct.pack('=IHHII', 16 + len(corps), 20, 0x301, 1, 0) + corps)
+            but, trouve = socket.inet_aton(ip), None
+            while True:
+                d = s.recv(65536); o = 0
+                while o + 16 <= len(d):
+                    n, t = struct.unpack_from('=IH', d, o)
+                    if t in (2, 3) or n < 16: return trouve
+                    m = d[o + 16:o + n]; ports = struct.unpack('>HH', m[4:8]); a = 72
+                    while m[24:28] == but and IMAGES[0] <= ports[1] <= IMAGES[1] and a + 4 <= len(m):
+                        l, k = struct.unpack_from('=HH', m, a)
+                        if l < 4: break
+                        if k == 2 and l >= 108: trouve = ports, struct.unpack_from('=I', m, a + 104)[0], struct.unpack_from('=I', m, a + 72)[0] / 1000
+                        a += l + 3 & ~3
+                    o += n + 3 & ~3
+    except (OSError, struct.error): return None
+def charge(a, b):
+    """Part du temps où chaque cœur du P4 travaille, puis où chaque tâche tourne, en % d'un cœur"""
+    if 'idle' not in a or 'idle' not in b: return None
+    d = max(1, b['cpu_us'] - a['cpu_us'] & 0xffffffff)
+    def part(x, y): return 100 * (y - x & 0xffffffff) / d
+    taches = {n: part(a['tasks'][n], v) for n, v in b['tasks'].items() if n in a['tasks']}
+    return [min(100., max(0., 100 - part(x, y))) for x, y in zip(a['idle'], b['idle'])], {n: v for n, v in taches.items() if v < 105}
+
 CAUSES = {1: 'mise sous tension', 3: 'redémarrage demandé', 4: 'plantage', 5: 'blocage', 6: 'blocage', 7: 'blocage', 9: 'tension trop basse'}
 def enquete(e):
     """Le P4 ne répond plus : redémarré, bloqué, ou seule la liaison est coupée ?"""
@@ -85,7 +116,7 @@ def enquete(e):
             print('État :', bt('status').replace('\n', ' ')[:1000])
             d = json.loads(dl.request(CRASH, timeout=10), strict=False).get('coredump')
             if d: print(f"Dernier plantage enregistré : tâche {d['task']}, " + ', '.join(f'{k} {d[k]:#x}' for k in ('pc', 'ra', 'mcause', 'mtval')) + '\n  pile :',
-                        ' '.join(f'{x:x}' for x in d['stack'] if 0x40000000 <= x < 0x41000000 or 0x4ff00000 <= x < 0x4ffc0000)[:900])
+                        ' '.join(f'{x:x}' for x in d['stack'] if 0x40000000 <= x < 0x41000000 or 0x48000000 <= x < 0x48240000 or 0x4ff00000 <= x < 0x4ffc0000)[:900])
         except (*PANNES, KeyError, TypeError) as x: print('Suite illisible :', x)
     print('Journal :', *(journal or ['vide']), sep='\n  ')
     print(f'launcher {info.get("launcher", "?")} • relevés du jeu depuis : {images}\nCONCLUSION : {c}.')
@@ -184,7 +215,7 @@ def decrire(r):
     else: carte = f"carte des canaux illisible ({r.get('afh_error')})"
     return f"{carte} • {role} • puissance {r.get('tx_dbm', '?')} dBm (max {r.get('tx_max_dbm', '?')}) • signal {r.get('rssi', '?')} • carte acceptée : {'oui' if r['map_status'] == 0 else r['map_status']}"
 
-resultats, etats, refuses = {}, {}, set()
+resultats, etats, refuses, charges, liens = {}, {}, set(), {}, {}
 def regler(commandes):
     bt('tune off')
     return all([bt('tune ' + c) == 'ok' for c in commandes])
@@ -194,7 +225,7 @@ def passage(nom):
     fin = time.time() + 15 * VITE
     while nom != COUPE and not radio()['playing'] and time.time() < fin: time.sleep(.5 * VITE)     # le son reprend
     time.sleep(1.5 * VITE)
-    a = radio(); t = attendre(MESURES, 5 * (MESURES + 3)); b = radio()
+    a, la = radio(), lien(); t = attendre(MESURES, 5 * (MESURES + 3)); b, lb = radio(), lien()
     if len(t) < MESURES: raise Arret("Les images se sont arrêtées : le jeu a été quitté ou la liaison s'est coupée.")
     if nom != COUPE and not (a['playing'] and b['playing']): raise Arret(f"Le son s'est arrêté sur l'enceinte pendant « {nom} ».")
     s = max(1, b['ms'] - a['ms'])
@@ -202,6 +233,8 @@ def passage(nom):
     i, k, lent, rec = [sum(x) / len(t) for x in zip(*t)]
     resultats.setdefault(nom, []).append((i, k, rec, k * 8.192 / max(rec, .1), lent, son, jetees))
     etats[nom] = b
+    if charge(a, b): charges.setdefault(nom, []).append(charge(a, b))
+    if la and lb and la[0] == lb[0]: liens.setdefault(nom, []).append(((lb[1] - la[1]) * 60000 / s, (la[2] + lb[2]) / 2))
     dire(f'{nom} : {i:.1f} images/s, {resultats[nom][-1][3]:.1f} Mbit/s')
 
 def debits(nom): return [p[3] for p in resultats.get(nom, ())]
@@ -215,6 +248,13 @@ def calme(a, b):
     """a donne nettement moins d'à-coups que b, à chaque passage"""
     x, y = lents(a), lents(b)
     return min(len(x), len(y)) > 1 and min(x) > 0 and sum(y) / len(y) > 1.25 * sum(x) / len(x) and max(x) < min(y)
+def coeurs(nom): return [sum(x) / len(x) for x in zip(*(c for c, _ in charges.get(nom, ())))]
+def taches(nom):
+    """Les tâches qui prennent le plus, en % d'un cœur"""
+    l = charges.get(nom, ())
+    t = {n: sum(x.get(n, 0) for _, x in l) / len(l) for n in {n for _, x in l for n in x}}
+    return ', '.join(f'{n} {v:.0f}' for n, v in sorted(t.items(), key=lambda x: -x[1])[:8] if v >= 1)
+def renvois(nom): return sum(x for x, _ in liens[nom]) / len(liens[nom])
 def effet(a, b):
     """Ce que change a par rapport à b"""
     d = f'{moyen(b):.0f} → {moyen(a):.0f} Mbit/s'
@@ -233,6 +273,14 @@ def conclure():
     if not mieux(COUPE, TEL):
         return c + [f"Le son Bluetooth ne freine pas le Wi-Fi : {avec:.0f} Mbit/s avec, {sans:.0f} sans." + (' Mais le débit est faible même son coupé : la cause est ailleurs.' if sans < 20 else '')]
     debut = f"Le son Bluetooth fait passer le débit de {sans:.0f} à {avec:.0f} Mbit/s"
+    x, y = coeurs(TEL), coeurs(COUPE)
+    if x and y:
+        c.append(f"Avec le son, les deux cœurs du P4 travaillent à {x[0]:.0f} et {x[1]:.0f} % ({y[0]:.0f} et {y[1]:.0f} % sans) : " +
+                 ("il reste de la marge, le P4 n'est pas saturé." if max(x) < 93 else "un cœur est saturé, avec ou sans le son." if max(y) >= 93 else
+                  "le son SATURE un cœur, le launcher en fait trop."))
+    if TEL in liens and COUPE in liens:
+        v, w = renvois(TEL), renvois(COUPE)
+        c.append(f"Paquets que Tower a dû renvoyer : {v:.0f} par minute avec le son, {w:.0f} sans" + (" : des paquets se PERDENT à cause du son." if v > 2 * w + 20 else '.'))
     if code or not AUTRES: return c + [debut + '.']
     if any(mieux(a, b) or mieux(b, a) for a, b in ((RAPIDES, MOYENS), (SPAN24, SPAN0), (TOUT, SON212), (TEL, SPAN0))):
         return c + [debut + ". À son égal, changer seulement la façon d'émettre change le débit : c'est la RADIO du Bluetooth qui gêne le Wi-Fi."]
@@ -273,6 +321,15 @@ if resultats:
         i, k, rec, d, lent, son, jetees = (sum(x) / len(x) for x in zip(*resultats[nom]))
         print(f"{nom:<26}{i:>6.1f}{k:>6.0f}{rec:>8.1f}{d:>8.1f}{' / '.join(f'{x:.1f}' for x in debits(nom)):>21}{lent:>8.0f}{son:>6.0f}{jetees:>8.0f}")
     print("récep. = ms pour recevoir une image • lentes = ms entre deux images pour les 5 % les plus lentes • son = kbit/s • jetées = trames jetées par l'écran, par minute")
+    if charges or liens:
+        print(f"{'P4 et liaison':<26}{'cœur 0':>8}{'cœur 1':>8}{'renvois':>9}{'A/R':>7}")
+        for nom in REGLAGES:
+            if nom not in charges and nom not in liens: continue
+            x = coeurs(nom) or [None] * 2; y = [renvois(nom), sum(m for _, m in liens[nom]) / len(liens[nom])] if nom in liens else [None] * 2
+            print(f"{nom:<26}" + ''.join('-'.rjust(l) if v is None else f'{v:.0f}{u}'.rjust(l) for v, l, u in zip((*x, *y), (8, 8, 9, 7), (' %', ' %', '', ''))))
+        print("cœur = temps où il travaille • renvois = paquets renvoyés par Tower, par minute • A/R = aller-retour en ms")
+        for nom in (TEL, COUPE):
+            if nom in charges: print(f"Tâches, {nom.lower()} (% d'un cœur) : {taches(nom)}")
     for nom in (TEL, SPAN0, SPAN24):
         if nom in etats: print(f'{nom} : {decrire(etats[nom])}')
     z = etats.get(TEL, {})
