@@ -15,6 +15,8 @@ Notre propre launcher pour l'écran **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (1
 
 Le launcher de Gil l'installe comme une mise à jour. Le Wi-Fi, les réglages et les jeux de la carte SD restent.
 
+Depuis Tower, `bash PortallOS-essai.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-essai.sh)) envoie l'image, puis dit quoi faire à chaque étape de l'essai. À la main :
+
 1. Copier `PortallOS-0.1.0-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
 2. Redémarrer l'écran, puis toucher « Install » à la question du launcher.
 3. PortallOS démarre et demande s'il faut le garder.
