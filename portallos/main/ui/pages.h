@@ -88,6 +88,7 @@ class Pages {
     bool danger;         // asks for a second press
   };
   static constexpr int MAX_BOUTONS = 20;
+  static Zone autour(const Bouton &b);     // all that shows its state
   int boutons(const Modele &m, Bouton *b) const;
   Demande presse(const Bouton &b, const Modele &m, int x);
   void va(Page p);

@@ -505,15 +505,26 @@ void Pages::va(Page p) {
   arme_ = -1;
   tout();
 }
+Zone Pages::autour(const Bouton &b) {
+  Zone z = b.z;
+  if (b.action == Action::CHOISIR_ENCEINTE) z.w = COL_W;       // the whole row lights up
+  return z.plus(20);
+}
 void Pages::vise(int i, const Modele &m) {
   Bouton b[MAX_BOUTONS];
   const int n = boutons(m, b);
   if (i < 0 || i >= n) return;
   if (arme_ >= 0) tout();
   arme_ = -1;
-  if (vise_ >= 0 && vise_ < n) sale_ = sale_.avec(b[vise_].z.plus(20));
+  if (vise_ >= 0 && vise_ < n) sale_ = sale_.avec(autour(b[vise_]));
   vise_ = i;
-  sale_ = sale_.avec(b[i].z.plus(20));
+  sale_ = sale_.avec(autour(b[i]));
+}
+
+// A page nobody can see could not be put right.
+static int borne(Action a, int v) {
+  const int min = a == Action::LUMINOSITE ? 10 : 0;
+  return v < min ? min : v > 100 ? 100 : v;
 }
 
 Demande Pages::presse(const Bouton &b, const Modele &m, int x) {
@@ -521,12 +532,11 @@ Demande Pages::presse(const Bouton &b, const Modele &m, int x) {
     va((Page)b.vers);
     return {Action::RIEN, 0};
   }
-  sale_ = sale_.avec(b.z.plus(20));
+  sale_ = sale_.avec(autour(b));
   if (b.curseur) {
     const int x0 = b.z.x + 30, l = b.z.w - 60;
     int v = (int)lroundf((x - x0) * 20.f / l) * 5;
-    v = v < 0 ? 0 : v > 100 ? 100 : v;
-    return {b.action, v};
+    return {b.action, borne(b.action, v)};
   }
   Bouton tous[MAX_BOUTONS];
   const int n = boutons(m, tous);
@@ -570,9 +580,8 @@ Demande Pages::touche(Touche k, const Modele &m) {
   if (k == Touche::VALIDE) return ici.curseur ? Demande{Action::RIEN, 0} : presse(ici, m, 0);
   if (ici.curseur && (k == Touche::GAUCHE || k == Touche::DROITE)) {
     int v = (ici.action == Action::VOLUME ? m.volume : m.luminosite) + (k == Touche::DROITE ? 5 : -5);
-    v = v < 0 ? 0 : v > 100 ? 100 : v;
-    sale_ = sale_.avec(ici.z.plus(20));
-    return {ici.action, v};
+    sale_ = sale_.avec(autour(ici));
+    return {ici.action, borne(ici.action, v)};
   }
   // The nearest button in that direction, straight ahead first.
   const int cx = ici.z.x + ici.z.w / 2, cy = ici.z.y + ici.z.h / 2;
@@ -613,7 +622,7 @@ Demande Pages::doigt(int x, int y, bool pose, const Modele &m) {
   if (pose) {
     if (tenu_ == -1) {                                     // it just came down
       tenu_ = dessus < 0 ? -2 : dessus;
-      if (dessus >= 0) sale_ = sale_.avec(b[dessus].z.plus(20));
+      if (dessus >= 0) sale_ = sale_.avec(autour(b[dessus]));
       if (arme_ >= 0 && dessus != arme_) {
         arme_ = -1;
         tout();
@@ -625,14 +634,14 @@ Demande Pages::doigt(int x, int y, bool pose, const Modele &m) {
   const int avant = tenu_;
   tenu_ = -1;
   if (avant < 0 || avant >= n) return {Action::RIEN, 0};
-  sale_ = sale_.avec(b[avant].z.plus(20));
+  sale_ = sale_.avec(autour(b[avant]));
   if (avant != dessus || b[avant].curseur) return {Action::RIEN, 0};
   vise_ = avant;
   return presse(b[avant], m, x);
 }
 
 void Pages::suit(const Modele &a, const Modele &m) {
-  const Zone haut = {0, 0, LARGEUR, 88}, bas = {0, 500, LARGEUR, 100}, milieu = {0, 88, LARGEUR, 412};
+  const Zone haut = {0, 0, LARGEUR, 88}, bas = {0, 500, LARGEUR, 100}, milieu = {0, 88, LARGEUR, 432};
   auto wifi = [](const Modele &x) { return x.reseau == Reseau::CONNECTE ? niveau_wifi(x.rssi) : -1; };
   const bool bt = a.dongle != m.dongle || a.nb_enceintes != m.nb_enceintes || a.nb_manettes != m.nb_manettes ||
                   memcmp(a.enceintes, m.enceintes, sizeof m.enceintes) || memcmp(a.manettes, m.manettes, sizeof m.manettes);

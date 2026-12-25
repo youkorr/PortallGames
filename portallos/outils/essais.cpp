@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 youkorr
+// What can be checked without the board: `python3 outils/essais.py`.
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string>
+#include <vector>
+#include "../main/image.h"
+#include "../main/pad.h"
+#include "../main/rythme.h"
+#include "../main/ui/pages.h"
+#include "usb_bluetooth.h"
+
+static int faits, rates;
+#define VERIFIE(c, ...)                                  \
+  do {                                                   \
+    faits++;                                             \
+    if (!(c)) {                                          \
+      rates++;                                           \
+      printf("  RATE %s:%d %s : ", __FILE__, __LINE__, #c); \
+      printf(__VA_ARGS__);                               \
+      printf("\n");                                      \
+    }                                                    \
+  } while (0)
+
+// ── The panel's pixels ────────────────────────────────────────────────────
+static int clip(double v) { return v < 0 ? 0 : v > 255 ? 255 : (int)lround(v); }
+static uint32_t du_panneau(const std::vector<uint8_t> &fb, int px, int py, bool yuv) {
+  const uint8_t *p = &fb[(size_t)(py * 1024 + (px & ~1)) * 2];
+  if (!yuv) {
+    const unsigned v = fb[(size_t)(py * 1024 + px) * 2] | fb[(size_t)(py * 1024 + px) * 2 + 1] << 8;
+    return (v >> 11 << 3) << 16 | (v >> 5 & 63) << 2 << 8 | (v & 31) << 3;
+  }
+  const double y = p[1 + 2 * (px & 1)], u = p[0] - 128., v = p[2] - 128.;
+  return (uint32_t)clip(y + 1.402 * v) << 16 | (uint32_t)clip(y - 0.344136 * u - 0.714136 * v) << 8 |
+         (uint32_t)clip(y + 1.772 * u);
+}
+static int ecart(uint32_t a, uint32_t b) {
+  int m = 0;
+  for (int s = 0; s < 24; s += 8) {
+    const int d = abs((int)(a >> s & 255) - (int)(b >> s & 255));
+    if (d > m) m = d;
+  }
+  return m;
+}
+static void essai_image() {
+  std::vector<uint32_t> src(1024 * 600);
+  std::vector<uint16_t> src5(1024 * 600);
+  for (int y = 0; y < 600; y++)
+    for (int x = 0; x < 1024; x += 2) {          // the same colour for two neighbours: what 4:2:2 keeps whole
+      const uint32_t c = (uint32_t)rand() * 2654435761u >> 8;
+      src[y * 1024 + x] = src[y * 1024 + x + 1] = c;
+      src5[y * 1024 + x] = src5[y * 1024 + x + 1] = (uint16_t)c;
+    }
+  for (int yuv = 0; yuv < 2; yuv++) {
+    std::vector<uint8_t> fb(1024 * 600 * 2, 0x55);
+    image::depuis_rgb888(src.data(), 1024, 0, 0, 1024, 600, fb.data(), 0, yuv);
+    int pire = 0;
+    for (int y = 0; y < 600; y += 7)
+      for (int x = 0; x < 1024; x += 3) {
+        const int e = ecart(du_panneau(fb, 1023 - x, 599 - y, yuv), src[y * 1024 + x]);
+        if (e > pire) pire = e;
+      }
+    VERIFIE(pire <= (yuv ? 4 : 7), "ecart %d (yuv %d)", pire, yuv);
+
+    std::vector<uint8_t> f2(1024 * 600 * 2, 0x55);
+    image::depuis_rgb565(src5.data(), 1024, 0, 0, 1024, 600, f2.data(), 0, yuv);
+    pire = 0;
+    for (int y = 0; y < 600; y += 7)
+      for (int x = 0; x < 1024; x += 3) {
+        const unsigned v = src5[y * 1024 + x];
+        const uint32_t c = (v >> 11 << 3 | v >> 13) << 16 | ((v >> 5 & 63) << 2 | (v >> 9 & 3)) << 8 |
+                           ((v & 31) << 3 | (v >> 2 & 7));
+        const int e = ecart(du_panneau(f2, 1023 - x, 599 - y, yuv), c);
+        if (e > pire) pire = e;
+      }
+    VERIFIE(pire <= 7, "ecart 565 %d (yuv %d)", pire, yuv);
+
+    // A zone alone touches nothing else, and gives what the whole picture gave.
+    std::vector<uint8_t> f3(1024 * 600 * 2, 0x55);
+    image::depuis_rgb888(src.data(), 1024, 100, 50, 300, 77, f3.data(), 0, yuv);
+    int faux = 0;
+    for (int y = 0; y < 600; y++)
+      for (int x = 0; x < 1024; x++) {
+        const size_t o = (size_t)((599 - y) * 1024 + 1023 - x) * 2;
+        const bool dedans = x >= 100 && x < 400 && y >= 50 && y < 127;
+        faux += dedans ? f3[o] != fb[o] || f3[o + 1] != fb[o + 1] : f3[o] != 0x55 || f3[o + 1] != 0x55;
+      }
+    VERIFIE(!faux, "%d pixels de zone faux (yuv %d)", faux, yuv);
+
+    // The bar over a game: a buffer of its own, from panel row 0.
+    std::vector<uint8_t> f4(1024 * 112 * 2, 0x55);
+    image::depuis_rgb888(&src[488 * 1024] - 488 * 1024, 1024, 0, 488, 1024, 112, f4.data(), 0, yuv);
+    VERIFIE(!memcmp(f4.data(), fb.data(), f4.size()), "la barre differe (yuv %d)", yuv);
+    std::vector<uint8_t> f5(1024 * 40 * 2, 0x55);
+    image::depuis_rgb888(src.data(), 1024, 0, 0, 1024, 40, f5.data(), 560, yuv);
+    VERIFIE(!memcmp(f5.data(), &fb[560 * 2048], f5.size()), "la ligne differe (yuv %d)", yuv);
+  }
+}
+
+// ── The sound ─────────────────────────────────────────────────────────────
+static void essai_son() {
+  // One second of 1 kHz (left) and 5 kHz (right), in blocks of odd sizes as they come from the network.
+  std::vector<int16_t> in(48000 * 2), out;
+  for (int i = 0; i < 48000; i++) {
+    in[2 * i] = (int16_t)lround(20000 * sin(2 * M_PI * 1000 * i / 48000.));
+    in[2 * i + 1] = (int16_t)lround(12000 * sin(2 * M_PI * 5000 * i / 48000.));
+  }
+  Rythme r;
+  const float pas = Rythme::pas(48000, 12000, 12000);
+  int16_t bloc[2 * 700];
+  for (int i = 0; i < 48000;) {
+    int n = 1 + rand() % 512;
+    if (n > 48000 - i) n = 48000 - i;
+    const size_t o = r.passe(&in[2 * i], n, bloc, pas, 1.0f);
+    VERIFIE(o <= (size_t)(n / pas) + 2, "%zu images pour %d", o, n);
+    out.insert(out.end(), bloc, bloc + 2 * o);
+    i += n;
+  }
+  const int m = (int)out.size() / 2;
+  VERIFIE(abs(m - 44100) <= 2, "%d images", m);
+  // Against the pure tones: the same frequency, almost nothing added.
+  for (int c = 0; c < 2; c++) {
+    const double f = c ? 5000 : 1000, amp = c ? 12000 : 20000;
+    double s = 0, k = 0, e = 0;
+    for (int i = 100; i < m - 100; i++) {
+      s += out[2 * i + c] * sin(2 * M_PI * f * i / 44100.);
+      k += out[2 * i + c] * cos(2 * M_PI * f * i / 44100.);
+    }
+    const int n = m - 200;
+    s *= 2. / n;
+    k *= 2. / n;
+    for (int i = 100; i < m - 100; i++) {
+      const double d = out[2 * i + c] - s * sin(2 * M_PI * f * i / 44100.) - k * cos(2 * M_PI * f * i / 44100.);
+      e += d * d;
+    }
+    const double a = hypot(s, k), bruit = 10 * log10(e / n / (amp * amp / 2));
+    VERIFIE(fabs(a / amp - 1) < 0.02, "voie %d : amplitude %.0f", c, a);
+    VERIFIE(bruit < (c ? -30 : -55), "voie %d : bruit %.0f dB", c, bruit);
+    printf("  son %.0f Hz : amplitude %.3f, reste %.0f dB\n", f, a / amp, bruit);
+  }
+  VERIFIE(Rythme::pas(48000, 24000, 12000) > pas && Rythme::pas(48000, 0, 12000) < pas, "sens de la correction");
+  // The gain, and no wrap at full scale.
+  Rythme g;
+  int16_t fort[] = {32767, -32768, 32767, -32768, 32767, -32768, 32767, -32768, 32767, -32768, 32767, -32768}, o2[40];
+  const size_t n = g.passe(fort, 6, o2, 1.0f, 1.0f);
+  VERIFIE(n == 6 && o2[10] == 32767 && o2[11] == -32768, "pleine echelle %d %d", o2[10], o2[11]);
+  g.passe(fort, 6, o2, 1.0f, 0.25f);
+  VERIFIE(abs(o2[10] - 8192) <= 1, "gain %d", o2[10]);
+}
+
+// ── The pads, from their own descriptors ──────────────────────────────────
+using esphome::usb_bluetooth::HidField;
+using esphome::usb_bluetooth::HidReportMap;
+static void rapport(HidReportMap &m, Pad &p, std::vector<uint8_t> r) {
+  m.decode(r.data(), (uint16_t)r.size(), [&](const HidField &f, int32_t v) {
+    if (!f.array) p.champ(f.usage_page, f.usage, v, f.logical_min, f.logical_max);
+  });
+  p.fin();
+}
+static void essai_pads() {
+  // An Android pad: hat, four 8-bit sticks, brake and accelerator, fifteen buttons, Home on another report.
+  static const uint8_t android[] = {
+      0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01,
+      0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,      // hat, null outside
+      0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
+      0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02,
+      0x05, 0x02, 0x09, 0xc5, 0x09, 0xc4, 0x95, 0x02, 0x81, 0x02,
+      0x05, 0x09, 0x19, 0x01, 0x29, 0x0f, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0f, 0x81, 0x02,
+      0x95, 0x01, 0x81, 0x03,
+      0x85, 0x02, 0x05, 0x0c, 0x0a, 0x23, 0x02, 0x0a, 0x24, 0x02, 0x95, 0x02, 0x81, 0x02, 0x95, 0x06, 0x81, 0x03,
+      0xc0};
+  auto *m = new HidReportMap();
+  VERIFIE(m->parse(android, sizeof android), "descripteur refuse");
+  Pad p;
+  p.branche(0x0955, 0x7214);
+  rapport(*m, p, {1, 0x0f, 128, 128, 128, 128, 0, 0, 0, 0});
+  VERIFIE(p.boutons() == 0 && abs(p.etat().lx) < 300 && abs(p.etat().ry) < 300, "au repos %08x %d", p.boutons(), p.etat().lx);
+  VERIFIE(p.vrai(), "c'est une manette");
+  rapport(*m, p, {1, 0x01, 0, 255, 255, 0, 0, 255, 0x01 | 0x08, 0x08});
+  VERIFIE(p.boutons() == (PAPP_BTN_UP | PAPP_BTN_RIGHT | PAPP_BTN_A | PAPP_BTN_X | PAPP_BTN_START | PAPP_BTN_R2),
+          "%08x", p.boutons());
+  VERIFIE(p.etat().lx == -32768 && p.etat().ly == 32767 && p.etat().rx == 32767 && p.etat().ry == -32768,
+          "%d %d %d %d", p.etat().lx, p.etat().ly, p.etat().rx, p.etat().ry);
+  VERIFIE(p.etat().lt == 0 && p.etat().rt == 65535, "%u %u", p.etat().lt, p.etat().rt);
+  rapport(*m, p, {2, 0x01});
+  VERIFIE(p.boutons() & PAPP_BTN_HOME && p.boutons() & PAPP_BTN_A, "Home seul : %08x", p.boutons());
+  rapport(*m, p, {2, 0x02});
+  VERIFIE(!(p.boutons() & PAPP_BTN_HOME) && p.boutons() & PAPP_BTN_SELECT, "Retour : %08x", p.boutons());
+  rapport(*m, p, {2, 0x00});
+  rapport(*m, p, {1, 0x0f, 128, 128, 128, 128, 0, 0, 0, 0});
+  VERIFIE(p.boutons() == 0, "tout relache %08x", p.boutons());
+
+  // A DualShock 4 in its simple mode: the triggers are Rx and Ry.
+  static const uint8_t ds4[] = {
+      0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01,
+      0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02,
+      0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+      0x05, 0x09, 0x19, 0x01, 0x29, 0x0e, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0e, 0x81, 0x02,
+      0x75, 0x06, 0x95, 0x01, 0x81, 0x01,
+      0x05, 0x01, 0x09, 0x33, 0x09, 0x34, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02, 0xc0};
+  VERIFIE(m->parse(ds4, sizeof ds4), "descripteur DS4 refuse");
+  p.branche(0x054C, 0x09CC);
+  rapport(*m, p, {1, 128, 128, 128, 128, 0x28, 0x00, 0x00, 0, 0});              // cross
+  VERIFIE(p.boutons() == PAPP_BTN_A, "croix : %08x", p.boutons());
+  rapport(*m, p, {1, 128, 128, 255, 128, 0x18, 0x08, 0x01, 0, 200});            // square, R2, PS
+  VERIFIE(p.boutons() == (PAPP_BTN_X | PAPP_BTN_R2 | PAPP_BTN_HOME), "carre, R2, PS : %08x", p.boutons());
+  VERIFIE(p.etat().rx == 32767 && p.etat().rt == 200 * 257 && p.etat().lt == 0, "%d %u", p.etat().rx, p.etat().rt);
+  rapport(*m, p, {1, 128, 128, 128, 128, 0x06, 0x00, 0x00, 0, 0});
+  VERIFIE(p.boutons() == PAPP_BTN_LEFT, "croix gauche : %08x", p.boutons());
+  delete m;
+}
+
+// ── The pages: every button by finger and by pad ──────────────────────────
+static Modele modele() {
+  Modele m{};
+  m.reseau = Reseau::CONNECTE;
+  snprintf(m.ssid, sizeof m.ssid, "Maison");
+  snprintf(m.ip, sizeof m.ip, "192.0.2.18");
+  m.dongle = true;
+  m.nb_enceintes = 2;
+  m.nb_manettes = 1;
+  snprintf(m.enceintes[0].nom, sizeof m.enceintes[0].nom, "Enceinte A");
+  m.enceintes[0].la = m.enceintes[0].choisi = true;
+  snprintf(m.enceintes[1].nom, sizeof m.enceintes[1].nom, "Enceinte B");
+  snprintf(m.manettes[0].nom, sizeof m.manettes[0].nom, "Manette");
+  m.manettes[0].la = true;
+  m.manettes[0].batterie = 80;
+  m.enceintes[0].batterie = m.enceintes[1].batterie = -1;
+  m.luminosite = 70;
+  m.volume = 50;
+  m.heure = 12;
+  m.minute = 34;
+  snprintf(m.version, sizeof m.version, "0.1.0");
+  return m;
+}
+static void essai_pages() {
+  std::vector<uint32_t> px(LARGEUR * HAUTEUR), entier(LARGEUR * HAUTEUR);
+  Toile t;
+  t.ouvre(px.data(), LARGEUR, HAUTEUR);
+  Toile e;
+  e.ouvre(entier.data(), LARGEUR, HAUTEUR);
+  unsigned vues = 0;                             // the actions met
+  Modele m = modele();
+  // A blind user: fingers and keys at random. The part redrawn must give what the whole page would.
+  Pages p;
+  srand(7);
+  int gestes = 0;
+  for (int tour = 0; tour < 6000; tour++) {
+    const Modele avant = m;
+    Demande d{};
+    if (rand() % 3) {
+      const int x = rand() % LARGEUR, y = rand() % HAUTEUR;
+      Demande a = p.doigt(x, y, true, m), b = p.doigt(x, y, false, m);
+      d = a.action != Action::RIEN ? a : b;
+    } else {
+      d = p.touche((Touche)(rand() % 6), m);
+    }
+    if (d.action != Action::RIEN) {
+      gestes++;
+      vues |= 1u << (unsigned)d.action;
+      switch (d.action) {
+        case Action::LUMINOSITE: m.luminosite = (uint8_t)d.valeur; break;
+        case Action::VOLUME: m.volume = (uint8_t)d.valeur; break;
+        case Action::AUTO_RETRO: m.auto_retro = d.valeur; break;
+        case Action::MESURES: m.mesures = d.valeur; break;
+        case Action::ASSOCIER: m.recherche = m.recherche ? 0 : 10; break;
+        case Action::CHOISIR_ENCEINTE:
+          VERIFIE(d.valeur >= 0 && d.valeur < m.nb_enceintes, "enceinte %d", d.valeur);
+          for (int i = 0; i < m.nb_enceintes; i++) m.enceintes[i].choisi = m.enceintes[i].la = i == d.valeur;
+          break;
+        case Action::OUBLIER_ENCEINTE:
+          VERIFIE(d.valeur >= 0 && d.valeur < m.nb_enceintes, "enceinte %d", d.valeur);
+          m.nb_enceintes--;
+          break;
+        case Action::OUBLIER_MANETTE:
+          VERIFIE(d.valeur >= 0 && d.valeur < m.nb_manettes, "manette %d", d.valeur);
+          m.nb_manettes--;
+          break;
+        default: break;
+      }
+      VERIFIE(m.luminosite >= 5 && m.luminosite <= 100 && m.volume <= 100, "%d %d", m.luminosite, m.volume);
+    }
+    if (tour % 50 == 49) m = modele();
+    if (tour % 400 == 399) {
+      m.essai.fait = true;
+      m.essai.avec = {21.5f, 28.2f, {60, 41}};
+      m.essai.sans = {24.f, 30.1f, {52, 38}};
+    }
+    if (tour % 90 == 0) m.dongle = !m.dongle;
+    p.suit(avant, m);
+    const Zone z = p.change();
+    if (!z.vide()) {
+      t.limite(z);
+      p.dessine(t, m);
+    }
+    if (tour % 40 == 0) {                        // is every pixel what a full drawing gives?
+      e.limite({0, 0, LARGEUR, HAUTEUR});
+      p.dessine(e, m);
+      int faux = 0, x0 = 9999, y0 = 9999;
+      for (int i = 0; i < LARGEUR * HAUTEUR; i++)
+        if (px[i] != entier[i]) {
+          faux++;
+          if (i % LARGEUR < x0) x0 = i % LARGEUR;
+          if (i / LARGEUR < y0) y0 = i / LARGEUR;
+        }
+      VERIFIE(!faux, "tour %d : %d pixels en retard, des %d,%d", tour, faux, x0, y0);
+      if (faux) px = entier;
+    }
+  }
+  for (const Action a : {Action::JOUER, Action::ASSOCIER, Action::CHOISIR_ENCEINTE, Action::OUBLIER_ENCEINTE,
+                         Action::OUBLIER_MANETTE, Action::LUMINOSITE, Action::VOLUME, Action::AUTO_RETRO,
+                         Action::MESURES, Action::REDEMARRER, Action::AUTRE_LAUNCHER})
+    VERIFIE(vues >> (unsigned)a & 1, "action %u jamais obtenue", (unsigned)a);
+  VERIFIE(!(vues >> (unsigned)Action::GARDER & 1), "GARDER hors du premier demarrage");
+  printf("  pages : %d demandes, actions vues %05x\n", gestes, vues);
+
+  // The first start: only the two answers of the dialog.
+  Modele premier = modele();
+  premier.provisoire = true;
+  unsigned dites = 0;
+  Pages q;
+  for (int tour = 0; tour < 3000; tour++) {
+    Demande d{};
+    if (rand() & 1) {
+      const int x = rand() % LARGEUR, y = rand() % HAUTEUR;
+      Demande a = q.doigt(x, y, true, premier), b = q.doigt(x, y, false, premier);
+      d = a.action != Action::RIEN ? a : b;
+    } else {
+      d = q.touche((Touche)(rand() % 6), premier);
+    }
+    dites |= 1u << (unsigned)d.action;
+  }
+  VERIFIE((dites & ~1u) == (1u << (unsigned)Action::GARDER | 1u << (unsigned)Action::AUTRE_LAUNCHER),
+          "premier demarrage : %05x", dites);
+
+  // The bar over a game.
+  Barre b;
+  unsigned du_jeu = 0;
+  for (int tour = 0; tour < 3000; tour++) {
+    if (!b.ouverte()) b.ouvre();
+    Demande d{};
+    if (rand() & 1) {
+      const int x = rand() % LARGEUR, y = rand() % HAUTEUR - (HAUTEUR - BARRE_H);
+      Demande a = b.doigt(x, y, true, m), c = b.doigt(x, y, false, m);
+      d = a.action != Action::RIEN ? a : c;
+    } else {
+      d = b.touche((Touche)(rand() % 6), m);
+    }
+    du_jeu |= 1u << (unsigned)d.action;
+    if (d.action == Action::ESSAI) m.essai.etapes = d.valeur ? 4 : 0;
+    if (d.action == Action::REPRENDRE || d.action == Action::QUITTER) b.ferme();
+    t.ouvre(px.data(), LARGEUR, BARRE_H);
+    b.dessine(t, m);
+  }
+  for (const Action a : {Action::REPRENDRE, Action::VOLUME, Action::MESURES, Action::ESSAI, Action::QUITTER})
+    VERIFIE(du_jeu >> (unsigned)a & 1, "barre : action %u jamais obtenue", (unsigned)a);
+}
+
+int main() {
+  essai_image();
+  essai_son();
+  essai_pads();
+  essai_pages();
+  printf("%d verifications, %d ratees\n", faits, rates);
+  return rates != 0;
+}
