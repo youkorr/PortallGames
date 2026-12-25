@@ -210,4 +210,5 @@ docker run --rm -i --network host -e PAPP_DEVLINK_TOKEN -e PG_DISTANCE -e PYTHON
 code=$?
 unset PAPP_DEVLINK_TOKEN
 kill "$suivi" 2>/dev/null
+rm -f "$W/papp_dev.py" "$W/essai.py"; rmdir "$W"
 exit $code
