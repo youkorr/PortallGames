@@ -37,7 +37,7 @@ def sur_log(app, texte):
             journal.append(time.strftime('%H:%M:%S  ') + re.sub(r'^([IWE]) \(\d+\) ', r'\1 ', l)[:150])
 def lier(): return DevLink(host=ip, tcp_port=int(os.getenv('PG_PORT', '3234')), token=os.environ.get('PAPP_DEVLINK_TOKEN'), on_log=sur_log)
 try: dl = lier()
-except (DevLinkError, OSError) as e: sys.exit(f'Le P4 ne répond pas à DevLink : {e}')
+except (DevLinkError, OSError) as e: sys.exit(f"Le P4 ne répond pas à DevLink : {e}\nSi l'écran est allumé et DevLink activé, débranche son alimentation 10 secondes, puis recommence.")
 derniere, info = '', {}
 def bt(commande):
     global derniere
@@ -60,7 +60,7 @@ def enquete(e):
     else: c = "le P4 n'a pas redémarré : seule la liaison de test s'est coupée"
     if i is not None:
         try:
-            print('État :', bt('status').replace('\n', ' ')[:600])
+            print('État :', bt('status').replace('\n', ' ')[:1000])
             d = json.loads(dl.request(CRASH, timeout=10), strict=False).get('coredump')
             if d: print(f"Dernier plantage enregistré : tâche {d['task']}, " + ', '.join(f'{k} {d[k]:#x}' for k in ('pc', 'ra', 'mcause', 'mtval')) + '\n  pile :',
                         ' '.join(f'{x:x}' for x in d['stack'] if 0x40000000 <= x < 0x41000000 or 0x4ff00000 <= x < 0x4ffc0000)[:900])
@@ -70,7 +70,7 @@ def enquete(e):
 def radio():
     r = bt('radio')
     if r.startswith('{'): return json.loads(r)
-    sys.exit(f"L'écran {ip} est un {info.get('board_name') or info.get('board', '?')} avec le launcher {info.get('launcher', '?')} : ce firmware n'a pas le test radio, installe la version bt3." if r.startswith('commands') else
+    sys.exit(f"L'écran {ip} est un {info.get('board_name') or info.get('board', '?')} avec le launcher {info.get('launcher', '?')} : ce firmware n'a pas le test radio, installe la version bt5." if r.startswith('commands') else
              "Le launcher n'utilise pas la clé Bluetooth : branche-la et connecte l'enceinte." if r.startswith('no Bluetooth') else r)
 
 def attendre(n, limite):
@@ -90,6 +90,7 @@ REGLAGES = [('Tel quel', None), ('Enceinte liée, son coupé', 'mute 1'), ('Son 
 try:
     info = dl.json(INFO); e = json.loads(bt('status'), strict=False)
     dire(f"{info.get('board_name', '?')} • launcher {info.get('launcher', '?')} • allumé depuis {info.get('uptime_ms', 0) // 1000} s • {e['dongle'] or 'aucune clé'} • enceinte {e['speaker']['name'] or 'aucune'} ({e['speaker']['state']}) {e['speaker']['error']}")
+    if e.get('losses'): dire(f"la clé a déjà décroché {e['losses']} fois depuis l'allumage ({e['last_loss']})")
     if not e['dongle']: sys.exit("Aucune clé Bluetooth reconnue : branche-la, puis recommence.")
     if e['speaker']['state'] != 'playing':
         sys.exit("Le son ne sort pas encore sur l'enceinte (elle doit être « playing ») : connecte-la, lance un jeu avec le son, puis recommence.")
