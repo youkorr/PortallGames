@@ -25,6 +25,7 @@ static Etat ici;
 static char le_ssid[33], le_secret[65];
 static esp_netif_t *sta;
 static bool levee;
+static volatile bool en_silence;
 
 // Some C6 firmware says twice that the station started; the default handler would then add the interface twice.
 static void au_depart(void *, esp_event_base_t base, int32_t id, void *) {
@@ -125,6 +126,14 @@ static esp_err_t monte() {
   return ESP_OK;
 }
 
+static void force() {              // of the signal
+  wifi_ap_record_t a;
+  if (esp_wifi_sta_get_ap_info(&a) != ESP_OK) return;
+  portENTER_CRITICAL(&tour);
+  ici.rssi = a.rssi;
+  ici.canal = a.primary;
+  portEXIT_CRITICAL(&tour);
+}
 static void tache(void *) {
   if (!puce()) {
     ESP_LOGE(TAG, "the Wi-Fi chip does not answer");
@@ -143,7 +152,9 @@ static void tache(void *) {
     EventBits_t b = xEventGroupWaitBits(signaux, ADRESSE | PERDU, pdFALSE, pdFALSE, pdMS_TO_TICKS(20000));
     if (b & ADRESSE) {
       essai = 0;
-      xEventGroupWaitBits(signaux, PERDU, pdFALSE, pdFALSE, portMAX_DELAY);
+      do {
+        if (!en_silence) force();
+      } while (!(xEventGroupWaitBits(signaux, PERDU, pdFALSE, pdFALSE, pdMS_TO_TICKS(5000)) & PERDU));
     } else if (!(b & PERDU)) {
       esp_wifi_disconnect();
     }
@@ -157,6 +168,7 @@ void lance(const char *ssid, const char *secret) {
   strlcpy(le_secret, secret, sizeof le_secret);
   strlcpy(ici.ssid, ssid, sizeof ici.ssid);
   ici.connu = ssid[0] != 0;
+  ici.lance = true;
   xTaskCreate(tache, "reseau", 6144, nullptr, 7, nullptr);
 }
 void etat(Etat *e) {
@@ -167,12 +179,5 @@ void etat(Etat *e) {
 bool attend(uint32_t ms) {
   return (xEventGroupWaitBits(signaux, ADRESSE, pdFALSE, pdFALSE, pdMS_TO_TICKS(ms)) & ADRESSE) != 0;
 }
-void demande_signal() {
-  wifi_ap_record_t a;
-  if (!ici.connecte || esp_wifi_sta_get_ap_info(&a) != ESP_OK) return;
-  portENTER_CRITICAL(&tour);
-  ici.rssi = a.rssi;
-  ici.canal = a.primary;
-  portEXIT_CRITICAL(&tour);
-}
+void discret(bool oui) { en_silence = oui; }
 }  // namespace reseau

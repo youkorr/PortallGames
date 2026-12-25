@@ -56,6 +56,7 @@ static bool IRAM_ATTR fin_image(esp_lcd_panel_handle_t p, esp_lcd_dpi_panel_even
 }
 
 static void duty(int pct) {
+  if (!image) return;                // before carte_ecran
   ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 1023 - 1023 * pct / 100);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }

@@ -1,0 +1,12 @@
+dependencies:
+  idf: ">=5.5.6,<5.6"
+  # The Wi-Fi is the board's ESP32-C6. esp_hosted: outils/esp_hosted.py puts it there.
+  espressif/esp_wifi_remote: "1.6.5"
+  espressif/esp_hosted:
+    version: "3.1.0"
+    override_path: "../tiers/espressif__esp_hosted"
+  # What these two bring, pinned so every build is the same.
+  espressif/eppp_link: "1.1.6"
+  espressif/esp_serial_slave_link: "1.1.2"
+  espressif/cmake_utilities: "0.5.3"
+  espressif/wifi_remote_over_eppp: "0.3.3"

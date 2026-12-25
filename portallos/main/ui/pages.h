@@ -116,7 +116,7 @@ class Pages {
 static constexpr int BARRE_H = 112;
 class Barre {
  public:
-  void ouvre() { ouverte_ = true; vise_ = 0; }
+  void ouvre() { ouverte_ = true; vise_ = 0; pose_ = false; }
   void ferme() { ouverte_ = false; }
   bool ouverte() const { return ouverte_; }
   // t: LARGEUR x BARRE_H.

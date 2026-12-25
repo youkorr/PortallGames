@@ -1,0 +1,86 @@
+name: PortallOS
+on:
+  push:
+    branches: [claude/eloquent-wright-8rxrli]
+    paths: [portallos/**, client/main.cpp, client/*.h, .github/workflows/portallos.yml]
+permissions:
+  contents: read
+concurrency:
+  group: portallos
+  cancel-in-progress: true
+jobs:
+  essais:
+    # What does not need the board: pictures, pages, pads, sound.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: python3 -B portallos/outils/essais.py /tmp/essais
+  image:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.6
+    timeout-minutes: 45
+    defaults:
+      run: {shell: bash, working-directory: portallos}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Configure
+        run: |
+          . /opt/esp/idf/export.sh >/dev/null
+          # Cards of 64 GB and more are exFAT, which ESP-IDF turns off without an option for it.
+          sed -i 's/^#define FF_FS_EXFAT\s.*/#define FF_FS_EXFAT 1/' $IDF_PATH/components/fatfs/src/ffconf.h
+          grep -q '^#define FF_FS_EXFAT 1$' $IDF_PATH/components/fatfs/src/ffconf.h
+          if ! { idf.py reconfigure && python outils/verifie.py reglages sdkconfig; } >config.log 2>&1; then
+            tail -80 config.log
+            echo "::error title=Configure::$(tail -60 config.log | cut -c1-400 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1
+          fi
+          tail -5 config.log
+      - name: Build
+        run: |
+          . /opt/esp/idf/export.sh >/dev/null
+          if ! ninja -C build -k 0 all >build.log 2>&1; then
+            tail -200 build.log
+            echo "::error title=Build::$(grep -E 'error:|undefined reference|FAILED:|multiple definition|overflow' build.log | sort -u | cut -c1-400 | head -120 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1
+          fi
+          # Of our own files only.
+          grep -E 'portallos/(main|components/(esphome|usb_bluetooth))/.*warning:|client/.*warning:' build.log | sort -u >mots.log || true
+          if [ -s mots.log ]; then
+            echo "::warning title=Warnings::$(cut -c1-300 mots.log | head -60 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          fi
+      - name: Check the image
+        run: |
+          . /opt/esp/idf/export.sh >/dev/null
+          python outils/verifie.py image build/launcher_waveshare_p4_7b.bin | tee image.log
+          python -m esp_idf_size build/launcher_waveshare_p4_7b.map | tee taille.log
+          echo "::notice title=Image::$(cat image.log taille.log | cut -c1-300 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          mkdir dist
+          cp build/launcher_waveshare_p4_7b.bin "dist/PortallOS-$(head -1 version.txt)-waveshare7b.bin"
+          cp build/launcher_waveshare_p4_7b.elf sdkconfig dependencies.lock dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portallos
+          path: portallos/dist/
+          if-no-files-found: error
+  publie:
+    # Only when the commit asks for it: the image goes to downloads/, with its fingerprint.
+    needs: [essais, image]
+    if: contains(github.event.head_commit.message, '[publier]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: portallos, path: /tmp/portallos}
+      - run: |
+          cp /tmp/portallos/PortallOS-*.bin downloads/
+          cp /tmp/portallos/dependencies.lock portallos/
+          cd downloads
+          f=$(basename /tmp/portallos/PortallOS-*.bin)
+          sha256sum "$f" >"$f.sha256"
+          git add "$f" "$f.sha256" ../portallos/dependencies.lock
+          git -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "$f, built by GitHub [skip ci]"
+          git push origin "HEAD:${{ github.ref }}"

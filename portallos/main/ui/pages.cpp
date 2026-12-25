@@ -140,7 +140,7 @@ void Pages::aides(Toile &t, const Modele &m) const {
   }
   char s[80];
   if (m.reseau == Reseau::CONNECTE) snprintf(s, sizeof s, "%s   ·   %s", m.ssid, m.ip);
-  else if (m.reseau == Reseau::RECHERCHE) snprintf(s, sizeof s, "Connexion à %s…", m.ssid);
+  else if (m.reseau == Reseau::RECHERCHE) snprintf(s, sizeof s, "Connexion à %s…", m.ssid[0] ? m.ssid : "ton Wi-Fi");
   else if (m.reseau == Reseau::SANS_CARTE) snprintf(s, sizeof s, "Pas de réseau enregistré sur la carte SD");
   else snprintf(s, sizeof s, "Pas de Wi-Fi");
   if (manette_) {

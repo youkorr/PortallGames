@@ -1,0 +1,5 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+tiers/espressif__esp_hosted/

@@ -111,6 +111,8 @@ void lance() {
 }
 
 void etat(Etat *e) {
+  *e = {};
+  if (!verrou) return;                           // not started yet
   xSemaphoreTake(verrou, portMAX_DELAY);
   *e = ici;
   xSemaphoreGive(verrou);

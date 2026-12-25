@@ -1,0 +1,7 @@
+# The table Gil's launcher is installed with: PortallOS takes one of its two places, and must not move them.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+otadata,  data, ota,     0xF000,   0x2000
+ota_0,    app,  ota_0,   0x20000,  0x680000
+ota_1,    app,  ota_1,   0x6A0000, 0x680000
+coredump, data, coredump,0xD20000, 0x40000

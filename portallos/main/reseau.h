@@ -6,6 +6,7 @@
 
 namespace reseau {
 struct Etat {
+  bool lance;                // lance() was called
   bool puce;                 // the C6 answers
   bool connu;                // there is a network to join
   bool connecte;
@@ -20,5 +21,5 @@ struct Etat {
 void lance(const char *ssid, const char *secret);
 void etat(Etat *e);
 bool attend(uint32_t ms);    // for an address
-void demande_signal();       // asks the C6 for the strength: a few milliseconds, not in a game
+void discret(bool oui);      // a game runs: the strength is not asked for, it is a question to the C6
 }  // namespace reseau
