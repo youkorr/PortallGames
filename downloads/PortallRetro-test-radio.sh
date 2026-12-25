@@ -1,7 +1,7 @@
 #!/bin/bash
 # PortallRetro • test radio : quel réglage Bluetooth rend le débit Wi-Fi à un P4 (launcher de test bt7), pendant une partie avec
-# le son sur l'enceinte Bluetooth. Chaque réglage est essayé deux fois. Rien n'est enregistré dans le P4 : s'il y a un meilleur
-# réglage il reste en place jusqu'au prochain redémarrage du P4, sinon tout est remis comme avant.
+# le son sur l'enceinte Bluetooth. D'abord avec et sans le son (2 minutes) ; s'il reste un écart, les autres réglages. Rien n'est
+# enregistré dans le P4 : s'il y a un meilleur réglage il reste en place jusqu'au prochain redémarrage du P4, sinon tout est remis.
 # bash PortallRetro-test-radio.sh ADRESSE_IP_DU_P4 [court]      court : seulement avec et sans le son, 2 minutes
 ip=${1:-}
 [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] && [[ ${2:-} =~ ^(court)?$ ]] || { echo "bash $0 ADRESSE_IP_DU_P4 [court]"; exit 1; }
@@ -91,7 +91,7 @@ TEL, COUPE, TOUT = 'Tel quel', "Enceinte liée, son coupé", 'Tout ensemble'
 REGLAGES = [(TEL, ()), (COUPE, ('mute 1',)), ('Paquets radio rapides', ('mbit 3',)), ('Paquets radio moyens', ('mbit 2',)),
             ('Canal Wi-Fi non évité', ('span 0',)), ('Écart de 24 MHz au Wi-Fi', ('span 24',)), ('Son 212 kbit/s', ('bitpool 32',)),
             ('Son 146 kbit/s', ('bitpool 20',)), ('Wi-Fi du P4 à 8 dBm', ('wifi 8',)), (TOUT, ('mbit 3', 'span 24', 'bitpool 32'))]
-if sys.argv[2:] == ['court']: REGLAGES = REGLAGES[:2]
+AUTRES = [] if sys.argv[2:] == ['court'] else REGLAGES[2:]
 try:
     info = dl.json(INFO); e = e0 = json.loads(bt('status'), strict=False)
     dire(f"{info.get('board_name', '?')} • launcher {info.get('launcher', '?')} • allumé depuis {info.get('uptime_ms', 0) // 1000} s • {e['dongle'] or 'aucune clé'} • enceinte {e['speaker']['name'] or 'aucune'} ({e['speaker']['state']}) {e['speaker']['error']}")
@@ -104,11 +104,12 @@ except Arret as e: sys.exit(str(e))
 except DevLinkError as e: enquete(e); sys.exit(1)
 distance = os.getenv('PG_DISTANCE', '')
 distance = f'Atom à {distance} cm' if distance else 'distance non donnée'
+distance += f", {r['tx_dbm']} dBm" if 'tx_dbm' in r else ''
 dire(f"Launcher {info.get('launcher', '?')} • clé {r['dongle']} • Wi-Fi canal {r['wifi_channel']} • {distance}")
 if not r['link']: sys.exit("L'enceinte Bluetooth n'est pas connectée : connecte-la, puis recommence.")
 if not r['playing']: sys.exit("Le son ne sort pas sur l'enceinte Bluetooth : relance le son, puis recommence.")
 if not attendre(1, 25): sys.exit("Aucune image envoyée : lance un jeu, reste dans la partie, puis recommence.")
-dire(f'Essai de {len(REGLAGES)} réglages, deux fois : environ {len(REGLAGES) * 2 * (MESURES + 1.4) * 5 // 60 + 1:.0f} minutes. Joue normalement, sans quitter le jeu.')
+dire('Avec et sans le son, deux fois : 2 minutes' + (". S'il reste un écart, les autres réglages suivent : 7 minutes de plus" if AUTRES else '') + '. Joue normalement, sans quitter le jeu.')
 
 def etat(r):
     role = {1: 'P4 maître', 0: 'enceinte maître'}.get(r.get('master'), 'rôle inconnu')
@@ -139,15 +140,16 @@ def passage(nom, commandes):
 def debits(nom): return [p[3] for p in resultats.get(nom, ())]
 def moyen(nom): return sum(debits(nom)) / len(debits(nom))
 def mieux(a, b, seuil=1.2):
-    """a donne nettement plus de débit que b, aux deux passages"""
-    return len(debits(a)) == len(debits(b)) == 2 and moyen(a) > seuil * moyen(b) and min(debits(a)) > max(debits(b))
+    """a donne nettement plus de débit que b, à chaque passage"""
+    x, y = debits(a), debits(b)
+    return min(len(x), len(y)) > 1 and moyen(a) > seuil * moyen(b) and min(x) > max(y)
 def conclure():
-    if len(debits(TEL)) < 2 or len(debits(COUPE)) < 2: return 'test incomplet, pas de conclusion.'
+    if min(len(debits(TEL)), len(debits(COUPE))) < 2: return 'test incomplet, pas de conclusion.'
     avec, sans = moyen(TEL), moyen(COUPE)
     if not mieux(COUPE, TEL):
-        return f"couper le son change peu le débit ({avec:.0f} Mbit/s avec, {sans:.0f} sans) : ici, ce n'est pas l'envoi du son qui freine le Wi-Fi."
+        return f"le son Bluetooth ne freine pas le Wi-Fi : {avec:.0f} Mbit/s avec le son, {sans:.0f} sans." + (' Mais le débit est faible même son coupé : la cause est ailleurs.' if sans < 20 else '')
     debut = f"le son Bluetooth fait passer le débit de {sans:.0f} à {avec:.0f} Mbit/s"
-    if len(REGLAGES) == 2: return debut + '.'
+    if code or not AUTRES: return debut + '.'
     radio_seule = [('Paquets radio rapides', 'Paquets radio moyens'), ('Écart de 24 MHz au Wi-Fi', 'Canal Wi-Fi non évité'), (TOUT, 'Son 212 kbit/s'), (TEL, 'Canal Wi-Fi non évité')]
     if any(mieux(a, b) or mieux(b, a) for a, b in radio_seule):
         return debut + ". À son égal, changer seulement la façon d'émettre change le débit : c'est la RADIO du Bluetooth qui gêne le Wi-Fi."
@@ -157,8 +159,11 @@ def conclure():
 
 code, garde = 0, None
 try:
-    for ordre in (REGLAGES, REGLAGES[::-1]):
-        for nom, commandes in ordre: passage(nom, commandes)
+    tel, coupe = REGLAGES[:2]
+    for nom, commandes in (tel, coupe, coupe, tel): passage(nom, commandes)
+    if AUTRES and mieux(COUPE, TEL):
+        dire("Le son freine le Wi-Fi : essai des autres réglages, environ 7 minutes.")
+        for nom, commandes in (*AUTRES, tel, *AUTRES[::-1]): passage(nom, commandes)
 except (DevLinkError, Arret, OSError, ValueError, KeyError) as e:
     print('ARRÊT :', e); code = 1
     if isinstance(e, DevLinkError): enquete(e)
@@ -179,12 +184,12 @@ finally:
 if resultats:
     print('--- Résultat (à copier en entier)')
     print(f"{info.get('launcher', '?')} • {r0['dongle']} • {distance} • canal {r0['wifi_channel']} • qualité son {r0['bitpool_min']}-{r0['bitpool_max']} • paquet {r0['mtu']} • {r0['rate']} Hz")
-    print(f"{'réglage':<26}{'img/s':>6}{'Kio':>6}{'récep.':>8}{'Mbit/s':>8}{'(passages)':>14}{'son':>6}{'délai':>7}")
+    print(f"{'réglage':<26}{'img/s':>6}{'Kio':>6}{'récep.':>8}{'Mbit/s':>8}{'(passages)':>21}{'son':>6}{'délai':>7}")
     for nom, _ in REGLAGES:
         if nom in refuses: print(f'{nom:<26} refusé')
         if nom not in resultats: continue
         i, k, rec, d, son, delai = (sum(x) / len(x) for x in zip(*resultats[nom]))
-        print(f"{nom:<26}{i:>6.1f}{k:>6.0f}{rec:>8.1f}{d:>8.1f}{' / '.join(f'{x:.1f}' for x in debits(nom)):>14}{son:>6.0f}{delai:>7.1f}")
+        print(f"{nom:<26}{i:>6.1f}{k:>6.0f}{rec:>8.1f}{d:>8.1f}{' / '.join(f'{x:.1f}' for x in debits(nom)):>21}{son:>6.0f}{delai:>7.1f}")
     print('récep. = ms pour recevoir une image, son = kbit/s envoyés, délai = ms par paquet de son')
     for nom in (TEL, 'Canal Wi-Fi non évité', 'Écart de 24 MHz au Wi-Fi'):
         if nom in etats: print(f'{nom} : {etats[nom]}')
