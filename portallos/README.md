@@ -2,12 +2,12 @@
 
 Notre propre launcher pour l'écran **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (1024×600). Écrit de zéro : ce n'est pas une copie modifiée du [launcher de Gil](https://github.com/giltal/ESP32_P4_Launcher). Il s'installe à côté de lui et sait lui rendre l'écran.
 
-**Version 0.1.0, un essai.** Elle a tourné sur PC, avec le vrai serveur PortallRetro. Elle n'a pas encore été essayée sur un vrai écran.
+**Version 0.1.1, un essai.** Sur un vrai écran, la 0.1.0 affiche, se connecte au Wi-Fi et marche avec une clé TP-Link UB500. La 0.1.1 ajoute les vieilles clés CSR et l'Atom Lite : celles-là n'ont encore été essayées que sur PC, avec des clés simulées.
 
 ## Ce qu'il fait
 
 - **PortallRetro 1.1.5** est dans le launcher : une touche, et le jeu arrive.
-- **Enceinte et manettes Bluetooth** par une clé USB, avec le moteur de [Portall](https://github.com/youkorr/esphome_esp-video). Les clés Realtek RTL8761BU (TP-Link UB500) reçoivent leur programme au branchement.
+- **Enceinte et manettes Bluetooth** par une clé dans la prise USB, avec le moteur de [Portall](https://github.com/youkorr/esphome_esp-video). Voir [Les clés Bluetooth](#les-clés-bluetooth).
 - **Une barre par-dessus le jeu** : reprendre, volume, mesures, essai du son, quitter.
 - **L'essai du son** mesure le débit du même jeu avec et sans le son Bluetooth, deux fois chacun, en une minute et demie environ. Il dit si le son freine le Wi-Fi, et si c'est le processeur.
 
@@ -17,13 +17,27 @@ Le launcher de Gil l'installe comme une mise à jour. Le Wi-Fi, les réglages et
 
 Depuis Tower, `bash PortallOS-essai.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-essai.sh)) envoie l'image, puis dit quoi faire à chaque étape de l'essai. À la main :
 
-1. Copier `PortallOS-0.1.0-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
+1. Copier `PortallOS-0.1.1-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
 2. Redémarrer l'écran, puis toucher « Install » à la question du launcher.
 3. PortallOS démarre et demande s'il faut le garder.
 
-**Par un câble USB** : `PortallOS-0.1.0-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
+**Par un câble USB** : `PortallOS-0.1.1-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
+
+Si PortallOS est déjà là par ce chemin, flasher seulement `PortallOS-0.1.1-waveshare7b.bin` à l'adresse `0x20000` garde les réglages.
 
 Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte SD (`ssid=…` et `password=…`), et à défaut celui déjà enregistré par l'autre launcher.
+
+## Les clés Bluetooth
+
+| Clé | Ce que PortallOS fait pour elle |
+|---|---|
+| Realtek RTL8761BU, comme la TP-Link UB500 | lui envoie son programme au branchement |
+| Vieille CSR `0A12:0001`, Bluetooth 1.1 à 3.0, et ses copies « CSR8510 » | répond à sa place aux questions sur le Bluetooth LE, qu'elle ne comprend pas |
+| M5Stack Atom Lite avec un programme de clé Bluetooth 2.0.0 ou plus récent | lui parle par sa ligne série, et lui redemande ce qui s'est perdu en route |
+
+- **Chaque clé a sa propre liste d'appareils.** L'enceinte et la manette s'associent une fois par clé. En remettant une clé, on retrouve sa liste.
+- **Changer de clé** redémarre l'écran tout seul, quelques secondes après un message. Pendant un jeu, il attend la fin de la partie.
+- La page « Enceinte et manettes » donne le nom de la clé. Si elle ne marche pas, elle dit pourquoi et quoi faire.
 
 ## Revenir au launcher de Gil
 
@@ -50,10 +64,12 @@ L'écran donne deux pages à lire, sans rien pouvoir y changer. Le nom du Wi-Fi,
 - `http://ADRESSE_DE_L_ECRAN/etat` : mémoire, processeur, Wi-Fi, Bluetooth, dernier plantage, résultat de l'essai du son.
 - `http://ADRESSE_DE_L_ECRAN/journal` : les dernières lignes du journal.
 
+S'il plante trois fois de suite sans autre launcher à qui rendre l'écran, PortallOS démarre sans Bluetooth et le dit. « Redémarrer l'écran » réessaie avec.
+
 ## Pas dans cette version
 
 - Le haut-parleur de l'écran : le son sort seulement sur une enceinte Bluetooth.
-- Les manettes branchées en USB : la prise sert à la clé Bluetooth. L'Atom Lite n'est pas reconnu non plus.
+- Les manettes branchées en USB : la prise sert à la clé Bluetooth.
 - Un clavier pour entrer le Wi-Fi, les mises à jour depuis l'écran, les autres applications, les autres écrans.
 
 ## Le fabriquer
@@ -67,9 +83,10 @@ Le nom du projet reste `launcher_waveshare_p4_7b` : c'est ce que le launcher de 
 ## L'essayer sans l'écran
 
 ```bash
-python3 -B portallos/outils/essais.py /tmp/essais       # images, pages, manettes, son : quelques secondes
+python3 -B portallos/outils/essais.py /tmp/essais         # images, pages, manettes, son, clés : 30 secondes
+python3 -B portallos/outils/pc/cles.py /tmp/cles          # le moteur Bluetooth avec des clés simulées : une minute
 python3 -B portallos/outils/pc/maquette.py /tmp/maquette  # le launcher entier avec le vrai serveur : 3 minutes
-python3 -B portallos/outils/apercu.py /tmp/apercu       # les pages en images
+python3 -B portallos/outils/apercu.py /tmp/apercu         # les pages en images
 ```
 
 ## Ce qu'il y a dedans

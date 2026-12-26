@@ -50,19 +50,21 @@ static bool autre_launcher() {
   carte_lumiere(0);
   esp_restart();
 }
-// Kept, but it crashes as soon as it starts: after three times in a row the other one takes over. Nobody would
-// have the time to touch the button.
-static RTC_NOINIT_ATTR uint32_t chutes, chutes_marque;
-static constexpr uint32_t MARQUE = 0x50a110ca;
+// Kept, but it crashes as soon as it starts: after three times in a row the other one takes over, and without one
+// the next thing to do without is Bluetooth. Nobody would have the time to touch a button.
+static RTC_NOINIT_ATTR uint32_t marque;            // the three below say something: no power cut since
+static RTC_NOINIT_ATTR uint32_t chutes, sans_bluetooth, relance_cle;
+static constexpr uint32_t MARQUE = 0x50a110cb;
 static void surveille_chutes() {
+  if (marque != MARQUE) chutes = sans_bluetooth = relance_cle = 0;
+  marque = MARQUE;
   const esp_reset_reason_t q = esp_reset_reason();
   const bool chute = q == ESP_RST_PANIC || q == ESP_RST_INT_WDT || q == ESP_RST_TASK_WDT || q == ESP_RST_WDT;
-  chutes = chute && chutes_marque == MARQUE ? chutes + 1 : chute;
-  chutes_marque = MARQUE;
+  chutes = chute ? chutes + 1 : 0;
   if (chutes < 3) return;
   chutes = 0;
   ESP_LOGE(TAG, "three crashes in a row");
-  autre_launcher();
+  if (!autre_launcher()) sans_bluetooth = 1;
 }
 
 // ── What the user reads ───────────────────────────────────────────────────
@@ -104,7 +106,8 @@ static void regarde() {              // everything the pages show
   m.rssi = w.rssi;
   bluetooth::Etat b;
   bluetooth::etat(&b);
-  m.dongle = b.dongle;
+  m.cle = b.cle;
+  memcpy(m.cle_dite, b.cle_dite, sizeof m.cle_dite);
   m.recherche = b.recherche;
   memcpy(m.enceintes, b.enceintes, sizeof m.enceintes);
   memcpy(m.manettes, b.manettes, sizeof m.manettes);
@@ -209,6 +212,11 @@ static void compte() {               // once a second
 }
 
 // ── What the user asks ────────────────────────────────────────────────────
+[[noreturn]] static void redemarre() {
+  range();
+  carte_lumiere(0);
+  esp_restart();
+}
 static void joue() {
   if (!r.deja_joue) {
     r.deja_joue = true;
@@ -230,7 +238,7 @@ static void fais(const Demande &d) {
       dit("PortallOS démarrera tout seul la prochaine fois.");
       return;
     case Action::ASSOCIER:
-      if (m.dongle && !m.recherche) bluetooth::associe();
+      if (m.cle == Cle::PRETE && !m.recherche) bluetooth::associe();
       return;
     case Action::CHOISIR_ENCEINTE: return bluetooth::enceinte(d.valeur);
     case Action::OUBLIER_ENCEINTE: return bluetooth::oublie_enceinte(d.valeur);
@@ -250,9 +258,8 @@ static void fais(const Demande &d) {
       r.mesures = d.valeur;
       return reglage_change();
     case Action::REDEMARRER:
-      range();
-      carte_lumiere(0);
-      esp_restart();
+      sans_bluetooth = 0;
+      redemarre();
     case Action::AUTRE_LAUNCHER:
       range();
       if (!autre_launcher()) dit("L’autre launcher n’est plus dans la mémoire de l’écran.");
@@ -323,6 +330,40 @@ static void touches() {
   fais(pages.touche(k, m));
 }
 
+// Bluetooth belongs to the dongle it was started on: another one in its place needs a restart, and nobody should have
+// to know that. Once, until a dongle works: if it does not help, the page says so and the button is there.
+static void suit_la_cle(bool jeu) {
+  static uint32_t depuis;                        // it needs one since then, 0 if not
+  static bool dit_au_jeu, annonce;
+  if (m.cle == Cle::PRETE) relance_cle = 0;
+  if (m.cle != Cle::AUTRE && m.cle != Cle::BLOQUEE) {
+    depuis = 0;
+    dit_au_jeu = annonce = false;
+    return;
+  }
+  if (relance_cle || m.provisoire) return;       // an app that is not kept yet would not come back
+  if (jeu) {
+    if (!dit_au_jeu)
+      dit_ligne(m.cle == Cle::AUTRE ? "Nouvelle clé Bluetooth : elle servira quand tu quitteras le jeu" :
+                "Bluetooth arrêté : l’écran redémarrera quand tu quitteras le jeu");
+    dit_au_jeu = true;
+    depuis = 0;
+    annonce = false;
+    return;
+  }
+  if (!depuis) depuis = ms() | 1;
+  const int32_t t = (int32_t)(ms() - depuis);
+  if (t > 1000 && !annonce) {
+    annonce = true;
+    frais = false;
+    dit(m.cle == Cle::AUTRE ? "Nouvelle clé Bluetooth : l’écran redémarre pour s’en servir…" :
+        "Le Bluetooth s’est arrêté en démarrant : l’écran redémarre…");
+  }
+  if (t < 5000) return;
+  relance_cle = 1;
+  redemarre();
+}
+
 static void tache(void *) {
   bool jouait = false, serveur = false;
   uint32_t vu = 0, compte_a = 0;
@@ -350,7 +391,8 @@ static void tache(void *) {
       regarde();
     }
     if (a_ecrire && passe(ecrit_a)) range();
-    if (chutes && ms() > 60000) chutes = 0;
+    if (ms() > 60000) chutes = 0;
+    suit_la_cle(jeu);
     if (!serveur && m.reseau == Reseau::CONNECTE) {
       serveur = true;
       etat::lance();
@@ -411,12 +453,13 @@ extern "C" void app_main(void) {
   auto_fait = !r.auto_retro || m.provisoire;
   if (carte_toucher() != ESP_OK) ESP_LOGE(TAG, "the glass does not answer");
   retro::prepare();
-  bluetooth::lance();
+  bluetooth::lance(sans_bluetooth);
 
   reglages::lit_reseau(&r);
   etat::cache(r.ssid);
   etat::cache(r.secret);
   reseau::lance(r.ssid, r.secret);
   memset(r.secret, 0, sizeof r.secret);
+  if (sans_bluetooth) dit("L’écran s’est arrêté trois fois de suite : il a démarré sans Bluetooth.");
   xTaskCreate(tache, "pages", 10240, nullptr, 4, nullptr);
 }

@@ -18,6 +18,17 @@ struct Appareil {
 
 enum class Reseau : uint8_t { ABSENT, RECHERCHE, CONNECTE, SANS_CARTE };
 
+// The Bluetooth dongle.
+enum class Cle : uint8_t {
+  ABSENTE, DEMARRE, PRETE,
+  AUTRE,                 // not the one Bluetooth started on: it needs a restart
+  BLOQUEE,               // Bluetooth will never finish starting on it: the same
+  MUETTE,                // it does not answer
+  PROGRAMME,             // an ESP32 board without the dongle's program
+  COUPEE,                // three crashes in a row: started without Bluetooth
+};
+inline bool redemarrer_aide(Cle c) { return c == Cle::AUTRE || c == Cle::BLOQUEE || c == Cle::COUPEE; }
+
 // One comparison: the same game with and without the Bluetooth sound.
 struct Mesure {
   float mbits, images;   // per second
@@ -35,7 +46,8 @@ struct Modele {
   Reseau reseau;
   char ssid[33], ip[16];
   int8_t rssi;
-  bool dongle;           // the Bluetooth dongle answers
+  Cle cle;
+  char cle_dite[64];     // what it is: "Realtek, Bluetooth 5.1", or nothing
   uint8_t recherche;     // seconds left of a pairing scan, 0 none
   Appareil enceintes[MAX_ENCEINTES], manettes[MAX_MANETTES];
   uint8_t nb_enceintes, nb_manettes;

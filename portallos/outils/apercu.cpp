@@ -39,7 +39,8 @@ int main(int argc, char **argv) {
   strcpy(m.ssid, "Livebox");
   strcpy(m.ip, "192.168.1.18");
   m.rssi = -52;
-  m.dongle = true;
+  m.cle = Cle::PRETE;
+  strcpy(m.cle_dite, "TP-Link UB5A Adapter, Bluetooth 5.1");
   m.nb_enceintes = 2;
   strcpy(m.enceintes[0].nom, "JBL Flip 6");
   m.enceintes[0] = {"JBL Flip 6", true, true, -1};
@@ -52,7 +53,7 @@ int main(int argc, char **argv) {
   m.mesures = true;
   m.heure = 21;
   m.minute = 47;
-  strcpy(m.version, "0.1.0");
+  strcpy(m.version, "0.1.1");
 
   {
     Pages p;
@@ -111,6 +112,26 @@ int main(int argc, char **argv) {
     v.essai = {false, 2, 6, 14, true, {}, {}};
     dessine_ligne(b, "38 images/s     41 Mbit/s     décodage 11 ms     cœurs 55 % et 49 %     enceinte connectée", v);
     ecrit(ou + "/9-ligne.ppm", b);
+  }
+  // Every state of the dongle, on the two pages that show it.
+  static const struct { Cle c; const char *dite, *nom; } cles[] = {
+      {Cle::ABSENTE, "", "absente"}, {Cle::DEMARRE, "", "demarre"}, {Cle::PRETE, "ESP32 2.0.0, Bluetooth 4.2", "atom"},
+      {Cle::AUTRE, "Qualcomm/CSR, Bluetooth 2.0 + EDR", "autre"}, {Cle::BLOQUEE, "TP-Link UB5A Adapter, Bluetooth 5.1", "bloquee"},
+      {Cle::MUETTE, "", "muette"}, {Cle::PROGRAMME, "", "programme"}, {Cle::COUPEE, "", "coupee"}};
+  for (const auto &c : cles) {
+    Pages p;
+    p.heros(heros.data());
+    Modele v = m;
+    v.cle = c.c;
+    strcpy(v.cle_dite, c.dite);
+    if (c.c != Cle::PRETE)
+      for (int i = 0; i < 2; ++i) v.enceintes[i].la = v.manettes[i].la = false;
+    p.dessine(t, v);
+    ecrit(ou + "/cle-" + c.nom + "-1.ppm", t);
+    p.doigt(800, 150, true, v);
+    p.doigt(800, 150, false, v);
+    p.dessine(t, v);
+    ecrit(ou + "/cle-" + c.nom + "-2.ppm", t);
   }
   return 0;
 }

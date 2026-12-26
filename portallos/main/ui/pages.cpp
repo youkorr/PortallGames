@@ -98,6 +98,38 @@ static int manettes_la(const Modele &m) {
   for (int i = 0; i < m.nb_manettes; ++i) n += m.manettes[i].la;
   return n;
 }
+static const char *mot_cle(Cle c) {                       // where a device would be
+  switch (c) {
+    case Cle::ABSENTE: return "Pas de clé Bluetooth";
+    case Cle::DEMARRE: return "La clé démarre…";
+    case Cle::AUTRE: return "Redémarre pour cette clé";
+    case Cle::BLOQUEE: return "Clé bloquée, redémarre";
+    case Cle::MUETTE: return "La clé ne répond pas";
+    case Cle::PROGRAMME: return "Clé sans programme";
+    case Cle::COUPEE: return "Bluetooth coupé";
+    case Cle::PRETE: break;
+  }
+  return "";
+}
+static const char *aide_cle(Cle c) {
+  switch (c) {
+    case Cle::ABSENTE: return "Une clé USB Bluetooth, ou une carte Atom Lite préparée comme clé, dans la prise USB de l’écran.";
+    case Cle::DEMARRE: return "Cela prend quelques secondes.";
+    case Cle::AUTRE:
+      return "Ce n’est pas la clé du démarrage : l’écran doit redémarrer pour s’en servir. "
+             "Chaque clé a sa propre liste d’appareils.";
+    case Cle::BLOQUEE:
+      return "Le Bluetooth n’a pas fini de démarrer. Redémarre l’écran avec la clé branchée ; "
+             "si cela recommence, essaie une autre clé.";
+    case Cle::MUETTE: return "Elle est branchée mais ne dit rien. Retire-la, compte jusqu’à trois et remets-la.";
+    case Cle::PROGRAMME: return "Une carte ESP32 a besoin du programme de clé Bluetooth, en version 2 ou plus récente.";
+    case Cle::COUPEE:
+      return "L’écran s’est arrêté trois fois de suite : il a démarré sans Bluetooth. Redémarre-le pour réessayer.";
+    case Cle::PRETE: break;
+  }
+  return "Le Wi-Fi se coupe pendant la recherche et revient tout seul. "
+         "Ensuite, tes appareils se reconnectent sans recherche.";
+}
 
 // ── What every page has ───────────────────────────────────────────────────
 void Pages::fond(Toile &t) const { t.degrade({0, 0, LARGEUR, HAUTEUR}, teinte(NUIT_H), teinte(NUIT_B)); }
@@ -124,7 +156,7 @@ void Pages::bandeau(Toile &t, const Modele &m, const char *titre) const {
   x -= 52;
   const Appareil *e = enceinte(m);
   const bool lie = (e && e->la) || manettes_la(m);
-  icone_bt(t, x - 4, 46, 23, lie ? teinte(CYAN) : teinte(OMBRE, m.dongle ? 255 : 110));
+  icone_bt(t, x - 4, 46, 23, lie ? teinte(CYAN) : teinte(OMBRE, m.cle == Cle::PRETE ? 255 : 110));
 }
 
 void Pages::aides(Toile &t, const Modele &m) const {
@@ -209,7 +241,7 @@ int Pages::boutons(const Modele &m, Bouton *b) const {
     }
     for (int i = 0; i < m.nb_manettes; ++i)
       un({COL_D + COL_W - 60, RANG_Y + i * RANG_PAS, 60, RANG_H}, Action::OUBLIER_MANETTE, i, NULLE_PART, false, true);
-    un({MARGE, 432, COL_W, 58}, Action::ASSOCIER);
+    un({MARGE, 432, COL_W, 58}, redemarrer_aide(m.cle) ? Action::REDEMARRER : Action::ASSOCIER);
   } else if (page_ == REGLAGES) {
     un({MARGE, 104, COL_W, 88}, Action::LUMINOSITE, 0, NULLE_PART, true);
     un({MARGE, 204, COL_W, 88}, Action::VOLUME, 0, NULLE_PART, true);
@@ -258,13 +290,14 @@ void Pages::page_accueil(Toile &t, const Modele &m, const Bouton *b, int) const 
     }
   }
   char s[64];
+  const bool cle = m.cle == Cle::PRETE;
   const Appareil *e = enceinte(m);
   pose_carte(t, b[1].z, vu && vise_ == 1, tenu_ == 1);
   icone_enceinte(t, b[1].z.x + 54, b[1].z.y + 61, 48, teinte(e && e->la ? CYAN : GRIS));
   petite_carte(t, b[1].z, e ? e->nom : "Enceinte",
-               !m.dongle ? "Pas de clé Bluetooth" : m.recherche ? "Recherche en cours…" :
+               !cle ? mot_cle(m.cle) : m.recherche ? "Recherche en cours…" :
                !e ? "Aucune, touche pour associer" : e->la ? "Connectée" : "Éteinte ou trop loin",
-               e && m.dongle ? e->la ? MENTHE : OR : 0);
+               e && cle ? e->la ? MENTHE : OR : 0);
   const int n = manettes_la(m);
   pose_carte(t, b[2].z, vu && vise_ == 2, tenu_ == 2);
   icone_manette(t, b[2].z.x + 54, b[2].z.y + 61, 46, teinte(n ? CYAN : GRIS));
@@ -275,9 +308,9 @@ void Pages::page_accueil(Toile &t, const Modele &m, const Bouton *b, int) const 
   else snprintf(s, sizeof s, "%s", p ? p->nom : "Manettes");
   char d[48];
   if (n == 1 && p->batterie >= 0) snprintf(d, sizeof d, "Connectée, %d %%", p->batterie);
-  else snprintf(d, sizeof d, "%s", n > 1 ? "Connectées" : n ? "Connectée" : m.nb_manettes ? "Appuie sur un bouton" :
-                "Aucune, touche pour associer");
-  petite_carte(t, b[2].z, s, d, n ? MENTHE : m.nb_manettes ? OR : 0);
+  else snprintf(d, sizeof d, "%s", n > 1 ? "Connectées" : n ? "Connectée" : !cle ? mot_cle(m.cle) :
+                m.nb_manettes ? "Appuie sur un bouton" : "Aucune, touche pour associer");
+  petite_carte(t, b[2].z, s, d, n ? MENTHE : m.nb_manettes && cle ? OR : 0);
   pose_carte(t, b[3].z, vu && vise_ == 3, tenu_ == 3);
   icone_reglages(t, b[3].z.x + 54, b[3].z.y + 61, 46, teinte(GRIS), teinte(0x2a1b47));
   petite_carte(t, b[3].z, "Réglages", "Lumière, son, mesures", 0);
@@ -336,12 +369,18 @@ void Pages::page_bluetooth(Toile &t, const Modele &m, const Bouton *b, int n) co
   }
   char s[96];
   const Bouton &a = b[n - 1];
+  const bool cle = m.cle == Cle::PRETE, relance = redemarrer_aide(m.cle);
   if (m.recherche) snprintf(s, sizeof s, "Recherche… encore %d s", m.recherche);
-  else snprintf(s, sizeof s, "%s", m.dongle ? "Associer un appareil" : "Branche la clé Bluetooth");
-  bouton_plein(t, a.z, s, vise(n - 1), tenu_ == n - 1, m.dongle && !m.recherche);
-  t.paragraphe(police_petite, COL_D + 4, 455, COL_W - 8, 22,
-               "Le Wi-Fi se coupe pendant la recherche et revient tout seul. "
-               "Ensuite, tes appareils se reconnectent sans recherche.", teinte(OMBRE));
+  else snprintf(s, sizeof s, "%s", cle ? "Associer un appareil" : relance ? "Redémarrer l’écran" :
+                m.cle == Cle::ABSENTE ? "Branche la clé Bluetooth" : mot_cle(m.cle));
+  bouton_plein(t, a.z, s, vise(n - 1), tenu_ == n - 1, (cle && !m.recherche) || relance);
+  int y = 455;
+  if (m.cle_dite[0]) {
+    snprintf(s, sizeof s, "Clé : %s", m.cle_dite);
+    t.texte(police_petite, COL_D + 4, 442, s, teinte(GRIS), COL_W - 8);
+    y = 466;
+  }
+  t.paragraphe(police_petite, COL_D + 4, y, COL_W - 8, 22, aide_cle(m.cle), teinte(OMBRE));
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────
@@ -643,7 +682,7 @@ Demande Pages::doigt(int x, int y, bool pose, const Modele &m) {
 void Pages::suit(const Modele &a, const Modele &m) {
   const Zone haut = {0, 0, LARGEUR, 88}, bas = {0, 500, LARGEUR, 100}, milieu = {0, 88, LARGEUR, 432};
   auto wifi = [](const Modele &x) { return x.reseau == Reseau::CONNECTE ? niveau_wifi(x.rssi) : -1; };
-  const bool bt = a.dongle != m.dongle || a.nb_enceintes != m.nb_enceintes || a.nb_manettes != m.nb_manettes ||
+  const bool bt = a.cle != m.cle || strcmp(a.cle_dite, m.cle_dite) || a.nb_enceintes != m.nb_enceintes || a.nb_manettes != m.nb_manettes ||
                   memcmp(a.enceintes, m.enceintes, sizeof m.enceintes) || memcmp(a.manettes, m.manettes, sizeof m.manettes);
   if (a.provisoire != m.provisoire) return tout();
   if (bt || wifi(a) != wifi(m) || a.heure != m.heure || a.minute != m.minute) sale_ = sale_.avec(haut);

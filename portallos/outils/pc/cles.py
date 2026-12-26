@@ -18,20 +18,24 @@ OS = ICI.parent.parent
 MOTEUR = OS / 'components/usb_bluetooth'
 SHIM = OS / 'components/esphome'
 SCENARIOS = ('moderne', 'csr', 'csr11_court', 'csr11_statut', 'copie', 'atom', 'atom_pertes', 'atom_chute', 'ancien', 'bavard',
-             'muet', 'autre', 'coupee', 'reste_muette', 'presse', 'listes')
+             'muet', 'autre', 'coupee', 'reste_muette', 'presse', 'listes', 'ecran', 'sans')
 la = Path(sys.argv[1]).resolve()
 
 
 def fabrique():
     faux = la / 'faux'
-    sources = [*sorted(MOTEUR.glob('*.cpp')), SHIM / 'esphome.cpp']
-    dossiers = [MOTEUR, SHIM / 'include']
+    # The engine, and the one file of the launcher that speaks to it.
+    main = [OS / 'main' / n for n in ('bluetooth.cpp', 'manettes.cpp', 'pad.cpp')]
+    sources = [*sorted(MOTEUR.glob('*.cpp')), SHIM / 'esphome.cpp', *main]
+    dossiers = [MOTEUR, SHIM / 'include', OS / 'main']
     # Every header that is neither the engine's nor the shim's is ESP-IDF's or CherryUSB's: here, all of them are cles.h.
     for f in [*sources, *MOTEUR.glob('*.h'), *(SHIM / 'include').rglob('*.h')]:
         for nom in re.findall(r'^#include "([^"]+)"', f.read_text(), re.M):
             if not any((d / nom).is_file() for d in [f.parent, *dossiers]):
                 (faux / nom).parent.mkdir(parents=True, exist_ok=True)
                 (faux / nom).write_text('#pragma once\n#include "%s"\n' % (ICI / 'cles.h'))
+    subprocess.run([sys.executable, '-B', str(OS / 'outils/firmware_rtl.py'), str(MOTEUR / 'firmware'),
+                    str(faux / 'firmware_rtl.h')], check=True, stdout=subprocess.DEVNULL)
     # GARDE=thread looks for races instead.
     garde = os.getenv('GARDE', 'address,undefined')
     commun = ['g++', '-std=gnu++17', '-O1', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers',

@@ -995,7 +995,7 @@ void UsbBluetooth::left_socket_(uint8_t hub_index, uint8_t hub_port) {
   taskENTER_CRITICAL(&g_dongle_lock);
   // A start that will never finish is not over because the dongle left.
   if (this->dongle_.state != DongleState::STUCK)
-    this->dongle_.state = DongleState::NONE;
+    this->dongle_ = Dongle{};
   taskEXIT_CRITICAL(&g_dongle_lock);
 }
 

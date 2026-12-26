@@ -26,6 +26,7 @@ extern "C" void app_main(void);
 
 static string DOSSIER;               // pictures, settings and the memory card
 static atomic<int> fautes{0};
+static const char *attendue = "";    // the one error line this start must have in its log
 __attribute__((format(printf, 1, 2))) static void FAUTE(const char *fmt, ...) {
   fautes++;
   va_list a;
@@ -59,7 +60,7 @@ void faux_log(char niveau, const char *tag, const char *fmt, ...) {
     va_end(b);
   };
   dit("%s", l);
-  if (niveau == 'E') FAUTE("dans le journal : %s", s);
+  if (niveau == 'E' && strcmp(s, attendue)) FAUTE("dans le journal : %s", s);
 }
 const char *esp_err_to_name(esp_err_t e) {
   static thread_local char s[16];
@@ -224,9 +225,20 @@ size_t heap_caps_get_largest_free_block(unsigned) { return 100000; }
 // ── Which program runs ────────────────────────────────────────────────────
 static bool en_essai;                // not kept yet
 static bool seul;                    // no other launcher in the flash
+static bool plante;                  // the start before this one ended in a crash
 static string suite = "aucune";      // what the next start would run
-esp_reset_reason_t esp_reset_reason() { return ESP_RST_SW; }
+esp_reset_reason_t esp_reset_reason() { return plante ? ESP_RST_PANIC : ESP_RST_SW; }
+extern "C" char __start_rtc_noinit[], __stop_rtc_noinit[];
+static void rtc(bool garde) {        // anything at all is in it after a power cut
+  const string nom = DOSSIER + "/rtc.bin";
+  const size_t n = (size_t)(__stop_rtc_noinit - __start_rtc_noinit);
+  FILE *f = fopen(nom.c_str(), garde ? "wb" : "rb");
+  if (garde) fwrite(__start_rtc_noinit, 1, n, f);
+  else if (!f || fread(__start_rtc_noinit, 1, n, f) != n) memset(__start_rtc_noinit, 0xa5, n);
+  if (f) fclose(f);
+}
 static void finit(int code) {
+  rtc(true);
   printf("REDEMARRE %s\n", suite.c_str());
   fflush(stdout);
   _exit(fautes ? 1 : code);
@@ -608,7 +620,15 @@ void discret(bool) {}
 // ── Bluetooth: a speaker, and an Android pad with its own descriptor ──────
 namespace bluetooth {
 static mutex m;
-static bool cle = true, enceinte_ = true, manette_ = true;
+static atomic<Cle> etat_cle{Cle::PRETE};
+static bool enceinte_ = true, manette_ = true;
+static bool cle() { return etat_cle == Cle::PRETE; }
+static void met_cle(const string &x) {
+  static const map<string, Cle> cles = {{"absente", Cle::ABSENTE}, {"demarre", Cle::DEMARRE}, {"prete", Cle::PRETE}, {"autre", Cle::AUTRE},
+                                        {"bloquee", Cle::BLOQUEE}, {"muette", Cle::MUETTE}, {"programme", Cle::PROGRAMME}};
+  if (cles.count(x)) etat_cle = cles.at(x);
+  else FAUTE("cle %s", x.c_str());
+}
 static double attente_;              // bytes
 static int64_t quand, dernier_son;
 static uint64_t recus;
@@ -640,7 +660,7 @@ void joue(const int16_t *trames, size_t n) {
 }
 bool enceinte_la() {
   lock_guard<mutex> l(m);
-  return cle && enceinte_;
+  return cle() && enceinte_;
 }
 uint32_t attente() {
   lock_guard<mutex> l(m);
@@ -650,15 +670,21 @@ uint32_t attente() {
 void etat(Etat *e) {
   *e = {};
   lock_guard<mutex> l(m);
-  e->dongle = cle;
-  e->joue = cle && enceinte_ && dernier_son && esp_timer_get_time() - dernier_son < 3000000;
+  e->cle = etat_cle;
+  if (cle()) strlcpy(e->cle_dite, "ESP32 2.0.0, Bluetooth 4.2", sizeof e->cle_dite);
+  if (e->cle == Cle::COUPEE) return;
+  e->vid = 0x0403;
+  e->pid = 0x6001;
+  e->le = e->serie = true;
+  e->trous = 12;
+  e->joue = cle() && enceinte_ && dernier_son && esp_timer_get_time() - dernier_son < 3000000;
   strlcpy(e->enceintes[0].nom, "Enceinte du salon", sizeof e->enceintes[0].nom);
-  e->enceintes[0].la = cle && enceinte_;
+  e->enceintes[0].la = cle() && enceinte_;
   e->enceintes[0].choisi = true;
   e->enceintes[0].batterie = -1;
   e->nb_enceintes = 1;
   strlcpy(e->manettes[0].nom, "Manette d'essai", sizeof e->manettes[0].nom);
-  e->manettes[0].la = e->manettes[0].choisi = cle && manette_;
+  e->manettes[0].la = e->manettes[0].choisi = cle() && manette_;
   e->manettes[0].batterie = 80;
   e->nb_manettes = 1;
 }
@@ -671,8 +697,12 @@ void oublie_manette(int) { demandes++; }
 using namespace esphome::usb_bluetooth;
 static HidReportMap descripteur;
 static InputDevice la_manette;
-void lance() {
+void lance(bool coupe) {
   manettes::lance();
+  if (coupe) {
+    etat_cle = Cle::COUPEE;
+    return;
+  }
   static const uint8_t android[] = {
       0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01,
       0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
@@ -690,7 +720,7 @@ void lance() {
   la_manette.map = &descripteur;
   thread([] {
     dors(800000);
-    for (;; dors(250000)) manettes::presence(0, cle && manette_, "Manette d'essai");
+    for (;; dors(250000)) manettes::presence(0, cle() && manette_, "Manette d'essai");
   }).detach();
 }
 // a b x y start home rien haut bas gauche droite
@@ -779,13 +809,20 @@ static void photo(const string &nom) {
   fclose(f);
 }
 
-int main(int, char **v) {            // folder, then: essai (not kept yet), seul (no other launcher), sanscarte
+// folder, then: essai (not kept yet), seul (no other launcher), sanscarte, plante (after a crash), bloquee (the dongle)
+int main(int, char **v) {
   DOSSIER = v[1];
   for (char **a = v + 2; *a; a++) {
     en_essai |= !strcmp(*a, "essai");
     seul |= !strcmp(*a, "seul");
+    if (!strcmp(*a, "plante")) {
+      plante = true;
+      attendue = "three crashes in a row";
+    }
     if (!strcmp(*a, "sanscarte")) carte_la = false;
+    if (!strcmp(*a, "bloquee")) bluetooth::met_cle(*a);
   }
+  rtc(false);
   app_main();
   char ligne[256];
   while (fgets(ligne, sizeof ligne, stdin)) {
@@ -810,9 +847,12 @@ int main(int, char **v) {            // folder, then: essai (not kept yet), seul
     } else if (c == "wifi") {
       reseau::met(x == "1");
       puts("ok");
-    } else if (c == "enceinte" || c == "manette" || c == "cle") {
+    } else if (c == "enceinte" || c == "manette") {
       lock_guard<mutex> l(bluetooth::m);
-      (c == "cle" ? bluetooth::cle : c == "manette" ? bluetooth::manette_ : bluetooth::enceinte_) = x == "1";
+      (c == "manette" ? bluetooth::manette_ : bluetooth::enceinte_) = x == "1";
+      puts("ok");
+    } else if (c == "cle") {
+      bluetooth::met_cle(x);
       puts("ok");
     } else if (c == "port") {
       lock_guard<mutex> l(annonce_m);
@@ -838,5 +878,6 @@ int main(int, char **v) {            // folder, then: essai (not kept yet), seul
     }
     fflush(stdout);
   }
+  rtc(true);
   _exit(fautes ? 1 : 0);
 }

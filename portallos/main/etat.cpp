@@ -158,7 +158,11 @@ static esp_err_t page_etat(httpd_req_t *r) {
       (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
   dit("Wi-Fi : puce %s, %s, canal %d, %d dBm, %u coupure(s), derniere raison %d\n", w.puce ? "presente" : "muette",
       w.connecte ? "connecte" : "pas connecte", w.canal, w.rssi, (unsigned)w.coupures, w.raison);
-  dit("Bluetooth : cle %s, son %s\n", b.dongle ? "prete" : "absente", b.joue ? "envoye" : "arrete");
+  static const char *const cles[] = {"absente", "en demarrage", "prete", "autre que celle du demarrage", "bloquee au demarrage",
+                                     "muette", "sans programme de cle", "coupee apres trois plantages"};
+  dit("Bluetooth : cle %s, son %s\n", cles[(int)b.cle], b.joue ? "envoye" : "arrete");
+  if (b.vid) dit("  cle %04x:%04x%s%s%s\n", b.vid, b.pid, b.cle_dite[0] ? ", " : "", b.cle_dite, b.le ? ", avec LE" : b.cle == Cle::PRETE ? ", sans LE" : "");
+  if (b.serie) dit("  sa ligne : %u trou(s) rattrape(s), %u trame(s) abimee(s), %u debordement(s)\n", (unsigned)b.trous, (unsigned)b.abimees, (unsigned)b.debords);
   for (int i = 0; i < b.nb_enceintes; i++) dit("  enceinte %d : %s%s\n", i + 1, b.enceintes[i].la ? "connectee" : "absente", b.enceintes[i].choisi ? ", choisie" : "");
   for (int i = 0; i < b.nb_manettes; i++) dit("  manette %d : %s, batterie %d\n", i + 1, b.manettes[i].la ? "connectee" : "absente", b.manettes[i].batterie);
   dit("jeu : %s, %.1f Mbit/s, %.1f images/s, ecran en %s\n", retro::tourne() ? "ouvert" : "ferme", (double)mb, (double)im, carte_yuv() ? "YUV 4:2:2" : "RGB565");

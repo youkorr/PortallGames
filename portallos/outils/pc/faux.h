@@ -76,7 +76,7 @@ size_t heap_caps_get_largest_free_block(unsigned c);
 int64_t esp_timer_get_time();
 enum { ESP_CACHE_MSYNC_FLAG_DIR_C2M = 1, ESP_CACHE_MSYNC_FLAG_UNALIGNED = 2 };
 inline esp_err_t esp_cache_msync(void *, size_t, int) { return ESP_OK; }
-#define RTC_NOINIT_ATTR
+#define RTC_NOINIT_ATTR __attribute__((section("rtc_noinit")))     // maquette.cpp keeps it from one start to the next
 enum esp_reset_reason_t { ESP_RST_POWERON, ESP_RST_SW, ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT, ESP_RST_BROWNOUT };
 esp_reset_reason_t esp_reset_reason();
 [[noreturn]] void esp_restart();

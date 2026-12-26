@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "manettes.h"
+#include "serial_dongle.h"
 #include "usb_bluetooth.h"
 
 namespace bluetooth {
@@ -35,10 +36,39 @@ static void nom(char *vers, size_t n, const std::string &dit) {
   strlcpy(vers, dit.substr(0, fin).c_str(), n);
 }
 
+static void regarde_cle(Etat &e) {
+  using D = UsbBluetooth::DongleState;
+  const UsbBluetooth::Dongle d = moteur->dongle();
+  switch (d.state) {
+    case D::NONE: e.cle = Cle::ABSENTE; break;
+    case D::ASKING: e.cle = Cle::DEMARRE; break;
+    case D::READY: e.cle = Cle::PRETE; break;
+    case D::OTHER: e.cle = Cle::AUTRE; break;
+    case D::STUCK: e.cle = Cle::BLOQUEE; break;
+    case D::SILENT: e.cle = Cle::MUETTE; break;
+    case D::WRONG_FIRMWARE: e.cle = Cle::PROGRAMME; break;
+  }
+  char s[sizeof d.name];
+  if (d.serial && d.firmware[0]) snprintf(s, sizeof s, "ESP32 %u.%u.%u", d.firmware[0], d.firmware[1], d.firmware[2]);
+  else strlcpy(s, d.name, sizeof s);
+  if (s[0] && d.bluetooth) snprintf(e.cle_dite, sizeof e.cle_dite, "%.39s, Bluetooth %.12s", s, d.bluetooth);
+  else if (d.bluetooth) snprintf(e.cle_dite, sizeof e.cle_dite, "Bluetooth %.12s", d.bluetooth);
+  e.vid = d.vendor;
+  e.pid = d.product;
+  e.le = d.le;
+  e.serie = d.serial;
+  if (!d.serial) return;
+  const SerialCounts c = serial_counts();
+  e.trous = c.gaps;
+  e.abimees = c.damaged;
+  e.debords = c.overruns;
+}
+
 static void regarde() {
   Etat e = {};
   uint8_t places[MAX_MANETTES] = {};
-  e.dongle = moteur->dongle_there();
+  regarde_cle(e);
+  const bool cle = moteur->dongle_there();
   e.joue = moteur->speaker_playing();
   e.recherche = (uint8_t)((moteur->scan_left_ms() + 999) / 1000);
   for (uint8_t i = 0; i < MAX_SINKS; i++) {
@@ -47,19 +77,19 @@ static void regarde() {
     Appareil &a = e.enceintes[e.nb_enceintes++];
     nom(a.nom, sizeof a.nom, s);
     a.choisi = s.find("not in use") == std::string::npos;
-    a.la = e.dongle && (s.find(") connected") != std::string::npos ||
-                        (s.size() >= 27 && s.compare(17, 10, " connected") == 0));   // no name known
+    a.la = cle && (s.find(") connected") != std::string::npos ||
+                   (s.size() >= 27 && s.compare(17, 10, " connected") == 0));   // no name known
     a.batterie = -1;
   }
   for (uint8_t i = 0; i < MAX_INPUTS; i++) {
     const InputDevice &d = moteur->input_device(i);
-    manettes::presence(i, d.used && d.open && e.dongle, d.name);
+    manettes::presence(i, d.used && d.open && cle, d.name);
     if (!d.used) continue;
     places[e.nb_manettes] = i;
     Appareil &a = e.manettes[e.nb_manettes++];
     if (d.name[0]) strlcpy(a.nom, d.name, sizeof a.nom);
     else snprintf(a.nom, sizeof a.nom, "%02X:%02X:%02X:%02X:%02X:%02X", d.addr[0], d.addr[1], d.addr[2], d.addr[3], d.addr[4], d.addr[5]);
-    a.la = a.choisi = d.open && e.dongle;
+    a.la = a.choisi = d.open && cle;
     a.batterie = d.battery;
   }
   xSemaphoreTake(verrou, portMAX_DELAY);
@@ -90,10 +120,14 @@ static void tache(void *) {
   }
 }
 
-void lance() {
+void lance(bool coupe) {
   manettes::lance();
   demandes = xQueueCreate(8, sizeof(Ordre));
   verrou = xSemaphoreCreateMutex();
+  if (coupe) {
+    ici.cle = Cle::COUPEE;
+    return;
+  }
   moteur = new UsbBluetooth();
   moteur->set_high_speed(true);                  // the board's USB socket
   moteur->set_inquiry_seconds(0);                // no scan at start: it would hold the Wi-Fi down
@@ -131,7 +165,9 @@ void oublie_manette(int i) {
   demande(Ordre::OUBLIE_MANETTE, place);
 }
 
-void joue(const int16_t *trames, size_t n) { moteur->feed_audio((const uint8_t *)trames, (uint32_t)(n * 4)); }
+void joue(const int16_t *trames, size_t n) {
+  if (moteur) moteur->feed_audio((const uint8_t *)trames, (uint32_t)(n * 4));
+}
 bool enceinte_la() { return moteur && moteur->speaker_connected(); }
-uint32_t attente() { return moteur->pcm_queued(); }
+uint32_t attente() { return moteur ? moteur->pcm_queued() : 0; }
 }  // namespace bluetooth

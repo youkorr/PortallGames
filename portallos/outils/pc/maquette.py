@@ -65,7 +65,7 @@ def fabrique():
 if len(sys.argv) == 2:
     la.mkdir(parents=True, exist_ok=True)
     fabrique()
-    noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt']
+    noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt', 'cles', 'plantages']
     t = time.monotonic()
     courent = [(n, subprocess.Popen([sys.executable, '-B', __file__, str(la), n])) for n in noms]
     rates = [n for n, p in courent if p.wait()]
@@ -187,7 +187,7 @@ class Carte:
         self.d = la / f'carte-{sys.argv[2]}'
         (self.d / 'sd/config').mkdir(parents=True, exist_ok=True)
         if not garde:
-            for f in self.d.glob('nvs.*'):
+            for f in [*self.d.glob('nvs.*'), *self.d.glob('rtc.bin')]:
                 f.unlink()
         (self.d / 'sd/config/wifi.txt').write_bytes(wifi.encode())
         self.journal = open(la / f'{sys.argv[2]}.log', 'a' if garde else 'w')
@@ -254,12 +254,21 @@ class Carte:
     def fautes(self, ordre='fautes'):
         verifie(self.dit(ordre) == '0', f'fautes, voir {sys.argv[2]}.log')
 
-    def redemarre(self):
-        """The line it says when it restarts, or what it said instead."""
-        mot = self.p.stdout.readline().strip()
-        code = self.p.wait(10)
-        verifie(code == 42, f'code {code} au redemarrage')
-        return mot
+    def redemarre(self, s, quoi, x=None, y=None):
+        """It restarts within `s` seconds, by itself or by the button at x, y; it says how long it took."""
+        self.fautes()
+        if x is not None:
+            self.dit(f'doigts {x} {y}')
+            time.sleep(.08)
+            self.p.stdin.write('doigts\n')
+            self.p.stdin.flush()
+        t = time.monotonic()
+        try:
+            code = self.p.wait(s)
+        except subprocess.TimeoutExpired:
+            return verifie(False, f'{quoi} : ne redemarre pas')
+        verifie(code == 42 and 'REDEMARRE aucune' in self.p.stdout.read(), f'{quoi} : code {code}')
+        return time.monotonic() - t
 
     def ferme(self):
         if os.getenv('PILES'):
@@ -539,10 +548,10 @@ def coupures():
     time.sleep(1)
     a_l_endroit(c.photo('sans_manette'), 'jeu')
     c.dit('manette 1')
-    c.dit('cle 0')
+    c.dit('cle absente')
     time.sleep(1)
     a_l_endroit(c.photo('sans_cle'), 'jeu')
-    c.dit('cle 1')
+    c.dit('cle prete')
     time.sleep(.6)
     c.bouton('home')
     time.sleep(.3)
@@ -584,6 +593,72 @@ def doigt():
     s.coupe()
     time.sleep(.5)
     c.photo('fin')
+    c.ferme()
+
+
+def cles():
+    """Another dongle in the socket: the screen restarts for it, once, and never in the middle of a game."""
+    c = Carte()
+    accueil(c)
+    verifie('ESP32 2.0.0, Bluetooth 4.2' in c.dit('page /etat') and '12 trou' in c.dit('page /etat'), 'cle dans /etat')
+    c.dit('cle autre')                           # and out again: nothing happens
+    time.sleep(2)
+    c.photo('annonce')
+    c.dit('cle absente')
+    time.sleep(6)
+    c.dit('cle autre')
+    t = c.redemarre(8, 'une autre cle')
+    verifie(t and t > 4, f'redemarre en {t} s, sans laisser lire')
+    # It did not help: no second time, and the button is there.
+    c = Carte('bloquee', garde=True)
+    accueil(c)
+    c.touche(826, 150)
+    time.sleep(7)
+    c.photo('bloquee')
+    c.redemarre(3, 'le bouton', 266, 461)
+    # In a game, it waits for the end of it.
+    c = Carte(garde=True)
+    accueil(c)
+    c.bouton('a')
+    s = c.sert(False)
+    c.dit('cle autre')
+    time.sleep(7)
+    a_l_endroit(c.photo('en_jeu'), 'jeu')
+    c.dit('doigts 200 200 400 200 600 200 800 200')
+    time.sleep(.2)
+    c.dit('doigts')
+    time.sleep(.3)
+    c.touche(930, 545)
+    c.attend('fin de partie', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    s.coupe()
+    c.redemarre(8, 'apres la partie')
+
+
+def plantages():
+    """Three crashes in a row and no other launcher: it starts without Bluetooth, until somebody asks for it again."""
+    for fois in range(3):
+        c = Carte('seul', 'plante', garde=fois > 0)
+        accueil(c)
+        etat = c.dit('page /etat')
+        verifie(('coupee apres trois' in etat) == (fois == 2), f'demarrage {fois + 1} : {etat[:300]}')
+        if fois < 2:
+            c.ferme()
+    c.photo('sans')
+    c.touche(300, 400)                           # a game opens all the same
+    s = c.sert(False, jeu=False)
+    c.photo('jeu')
+    c.dit('doigts 200 300 400 300 600 300')
+    c.attend('trois doigts', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    c.dit('doigts')
+    s.coupe()
+    time.sleep(.5)
+    c.touche(826, 150)
+    time.sleep(.4)
+    c.photo('page')
+    c.redemarre(3, 'le bouton', 266, 461)
+    c = Carte('seul', garde=True)
+    accueil(c)
+    verifie('cle prete' in c.dit('page /etat'), 'le Bluetooth ne revient pas')
     c.ferme()
 
 

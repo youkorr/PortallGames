@@ -11,6 +11,8 @@
 #include "../main/pad.h"
 #include "../main/rythme.h"
 #include "../main/ui/pages.h"
+#include "hci_quirks.h"
+#include "serial_line.h"
 #include "usb_bluetooth.h"
 
 static int faits, rates;
@@ -219,7 +221,8 @@ static Modele modele() {
   m.reseau = Reseau::CONNECTE;
   snprintf(m.ssid, sizeof m.ssid, "Maison");
   snprintf(m.ip, sizeof m.ip, "192.0.2.18");
-  m.dongle = true;
+  m.cle = Cle::PRETE;
+  snprintf(m.cle_dite, sizeof m.cle_dite, "Realtek, Bluetooth 5.1");
   m.nb_enceintes = 2;
   m.nb_manettes = 1;
   snprintf(m.enceintes[0].nom, sizeof m.enceintes[0].nom, "Enceinte A");
@@ -233,7 +236,7 @@ static Modele modele() {
   m.volume = 50;
   m.heure = 12;
   m.minute = 34;
-  snprintf(m.version, sizeof m.version, "0.1.0");
+  snprintf(m.version, sizeof m.version, "0.1.1");
   return m;
 }
 static void essai_pages() {
@@ -289,7 +292,10 @@ static void essai_pages() {
       m.essai.avec = {21.5f, 28.2f, {60, 41}};
       m.essai.sans = {24.f, 30.1f, {52, 38}};
     }
-    if (tour % 90 == 0) m.dongle = !m.dongle;
+    if (tour % 45 == 0) {
+      m.cle = tour % 90 ? Cle::PRETE : (Cle)(rand() % 8);
+      snprintf(m.cle_dite, sizeof m.cle_dite, "%s", rand() % 3 ? "CSR, Bluetooth 2.0 + EDR" : "");
+    }
     p.suit(avant, m);
     const Zone z = p.change();
     if (!z.vide()) {
@@ -431,8 +437,258 @@ static void essai_comparaison() {
   }
 }
 
+// ── What an old dongle does not say (hci_quirks.h) ────────────────────────
+using Octets = std::vector<uint8_t>;
+using esphome::usb_bluetooth::HciQuirks;
+using esphome::usb_bluetooth::SerialLine;
+static std::vector<Octets> dits;
+static void dit(const uint8_t *e, uint16_t n, void *) { dits.emplace_back(e, e + n); }
+// The commands Bluedroid's start waits for, and what its parser wants behind the status.
+static const struct { uint16_t op; uint8_t apres; } ATTENDUES[] = {
+    {0x0C03, 0}, {0x1005, 7}, {0x0C33, 0}, {0x1001, 8}, {0x1009, 6}, {0x1002, 64}, {0x1004, 10}, {0x0C56, 0}, {0x0C6D, 0}, {0x0C7A, 0},
+    {0x0C01, 0}, {0x200F, 1}, {0x2002, 3}, {0x201C, 8}, {0x2003, 8}, {0x202A, 1}, {0x2024, 0}, {0x2023, 4}, {0x2001, 0}};
+static bool prend(HciQuirks &q, uint16_t op, Octets suite = {}) {
+  Octets c = {(uint8_t)op, (uint8_t)(op >> 8), (uint8_t)suite.size()};
+  c.insert(c.end(), suite.begin(), suite.end());
+  dits.clear();
+  const bool pris = q.takes(c.data(), (uint16_t)c.size(), dit, nullptr);
+  VERIFIE(dits.size() == pris, "%04x : %zu reponses", op, dits.size());
+  return pris;
+}
+static Octets passe(HciQuirks &q, Octets e) {              // an event on its way to Bluedroid
+  const uint16_t n = (uint16_t)e.size();
+  e.resize(72, 0xEE);
+  e.resize(q.event(e.data(), n, 72));
+  return e;
+}
+static void essai_vieilles_cles() {
+  static const uint8_t csr[8] = {0xFF, 0xFF, 0x8F, 0xFE, 0x9B, 0xF9, 0x00, 0x80};     // Bluetooth 2.0: no LE, no pages
+  static const uint8_t copie[8] = {0xFF, 0xFF, 0x8F, 0xFE, 0xDB, 0xFF, 0x5B, 0x87};   // it has LE, and says it has no page 1
+  static const uint8_t recente[8] = {0xFF, 0xFF, 0xFF, 0xFE, 0xDB, 0xFD, 0x7B, 0x87};
+  HciQuirks q;
+  q.set_random([] { return 0x01020304u; });
+
+  q.learn(csr);
+  VERIFIE(!q.has_le(), "du LE dans une 2.0");
+  for (unsigned op = 0x2001; op < 0x2080; op++) {          // LE is answered here, in either of the two shapes
+    if (!prend(q, (uint16_t)op, Octets(40))) {
+      VERIFIE(false, "%04x va jusqu'a la cle", op);
+      continue;
+    }
+    const Octets &e = dits[0];
+    const bool fini = e[0] == 0x0E;
+    VERIFIE(e.size() == e[1] + 2u && (fini || e[0] == 0x0F), "%04x : %02x, %zu octets", op, e[0], e.size());
+    VERIFIE((fini ? e[3] | e[4] << 8 : e[4] | e[5] << 8) == (int)op && e[fini ? 2 : 3] == 1, "%04x : pour une autre", op);
+    VERIFIE((fini ? e[5] : e[2]) == (fini ? 0 : 1), "%04x : etat %d", op, e[fini ? 5 : 2]);
+  }
+  VERIFIE(prend(q, 0x2002) && dits[0][6] == 251 && dits[0][8] == 2, "des tampons a elle");
+  VERIFIE(prend(q, 0x2018) && dits[0][6] == 4 && dits[0][13] == 1, "LE Rand");
+  VERIFIE(prend(q, 0x200D, Octets(25)) && dits[0][0] == 0x0F, "LE Create Connection");
+  VERIFIE(prend(q, 0x0C6D, {1, 0}), "Write LE Host Support");
+  for (const uint16_t op : {0x0405, 0x0401, 0x0C03, 0x0C01, 0x1001, 0x1002, 0x1005, 0x1009, 0x0C1A, 0xFC20})
+    VERIFIE(!prend(q, op, Octets(8)), "%04x n'arrive pas a la cle", op);
+  // Its features: page 0 is asked of it, says "unknown", and is told as Bluedroid must read it; page 1 is ours.
+  VERIFIE(!prend(q, 0x1004, {0}), "la page 0 se demande a la cle");
+  Octets e = passe(q, {0x0E, 4, 1, 0x04, 0x10, 1});
+  VERIFIE(e.size() == 16 && e[5] == 0 && e[6] == 0 && e[7] == 1 && e[8] == 0xFF && e[12] == (0x9B | 0x40), "%zu octets, %02x", e.size(), e[12]);
+  VERIFIE(prend(q, 0x1004, {1}) && dits[0].size() == 16 && dits[0][6] == 1 && dits[0][8] == 2, "la page 1 : le LE seul");
+  for (const auto &a : ATTENDUES)
+    for (const bool etat : {false, true}) {                // refused in four bytes, or with a Command Status
+      const Octets refus = etat ? Octets{0x0F, 4, 1, 1, (uint8_t)a.op, (uint8_t)(a.op >> 8)} :
+                                  Octets{0x0E, 4, 1, (uint8_t)a.op, (uint8_t)(a.op >> 8), 1};
+      const Octets r = passe(q, refus);
+      VERIFIE(r.size() == 6u + a.apres && r[0] == 0x0E && r[1] == 4 + a.apres && (r[3] | r[4] << 8) == a.op, "%04x : %zu octets", a.op, r.size());
+    }
+
+  q.learn(copie);
+  q.learn_le_buffers(0);
+  VERIFIE(q.has_le() && q.shares_buffers(), "la copie");
+  VERIFIE(!prend(q, 0x2002) && !prend(q, 0x2018) && !prend(q, 0x0C6D, {1, 0}), "son LE est a elle");
+  VERIFIE(!prend(q, 0x1004, {0}), "page 0");
+  e = {0x0E, 14, 1, 0x04, 0x10, 0, 0, 0};
+  e.insert(e.end(), copie, copie + 8);
+  e = passe(q, e);
+  VERIFIE(e.size() == 16 && e[7] == 1, "une page 1 de plus : %d", e[7]);
+  VERIFIE(prend(q, 0x1004, {1}) && dits[0][8] == 7, "SSP, LE et les deux : %02x", dits[0][8]);
+  e = passe(q, {0x0E, 11, 1, 0x05, 0x10, 0, 0x36, 1, 0x40, 10, 0, 8, 0});
+  VERIFIE(e[9] == 6 && e[10] == 0, "%d tampons pour le son", e[9]);
+  e = passe(q, {0x0E, 7, 1, 0x02, 0x20, 0, 0, 0, 0});
+  VERIFIE(e[8] == HciQuirks::LE_SHARE, "%d pour le LE", e[8]);
+
+  q.learn(recente);                                        // says all of it: nothing is touched
+  q.learn_le_buffers(8);
+  int change = 0;
+  for (int tour = 0; tour < 4000; tour++) {
+    const uint16_t op = tour % 3 ? ATTENDUES[rand() % 19].op : (uint16_t)rand();
+    if (op != 0x1004) VERIFIE(!prend(q, op, Octets(8)), "%04x n'arrive pas a la cle", op);
+    uint8_t apres = 64;
+    for (const auto &a : ATTENDUES) apres = a.op == op ? a.apres : apres;
+    Octets ev = {0x0E, (uint8_t)(4 + apres), 1, (uint8_t)op, (uint8_t)(op >> 8), 0};
+    for (int i = 0; i < apres; i++) ev.push_back((uint8_t)rand());
+    if (op == 0x1004) ev[6] = 0, ev[7] = 2, ev[12] |= 0x40;
+    if (tour % 7 == 0) ev[0] = (uint8_t)(rand() % 0x0E);
+    change += passe(q, ev) != ev;
+  }
+  VERIFIE(!change, "%d evenements d'une cle recente changes", change);
+}
+
+// ── The Atom's serial line (serial_line.h) ────────────────────────────────
+static uint16_t crc_lent(uint16_t v, const Octets &o) {    // bit by bit, as the standard has it
+  for (const uint8_t b : o) {
+    v ^= (uint16_t)(b << 8);
+    for (int i = 0; i < 8; i++) v = (uint16_t)(v & 0x8000 ? v << 1 ^ 0x1021 : v << 1);
+  }
+  return v;
+}
+static Octets scelle(Octets o, uint8_t epoque) {
+  const uint16_t v = crc_lent((uint16_t)(0xFFFF ^ (epoque << 8 | epoque)), o);
+  o.push_back((uint8_t)v);
+  o.push_back((uint8_t)(v >> 8));
+  return o;
+}
+static Octets trame(uint8_t epoque, uint16_t no, const Octets &h4) {
+  Octets o = {0xC5, (uint8_t)no, (uint8_t)h4.size(), (uint8_t)(h4.size() >> 8)};
+  o.push_back((uint8_t)(o[1] ^ o[2] ^ o[3] ^ epoque ^ 0x5A));
+  o.insert(o.end(), h4.begin(), h4.end());
+  return scelle(o, epoque);
+}
+static Octets bat(uint8_t epoque, uint16_t suivant) { return scelle({0xC6, (uint8_t)suivant, (uint8_t)(suivant >> 8)}, epoque); }
+static Octets paquet(uint16_t no) {                        // its number in it, and the frames' own marks here and there
+  Octets p = {4, (uint8_t)no, (uint8_t)(no >> 8)};
+  for (int i = rand() % 400; i > 0; i--) p.push_back((uint8_t)(rand() % 6 ? rand() : 0xC5 + rand() % 3));
+  return p;
+}
+static std::vector<Octets> recus;
+static std::vector<uint8_t> redemandes;
+static bool sourde;                                        // no room to ask for anything
+static void donne(SerialLine &l, const Octets &o, uint32_t t) { l.feed(o.data(), o.size(), t); }
+static void neuve(SerialLine &l, uint8_t epoque, uint32_t t) {
+  recus.clear();
+  redemandes.clear();
+  sourde = false;
+  l.number(epoque, t);
+}
+static void essai_ligne() {
+  static SerialLine l;
+  l.set_hooks({[](uint8_t *p, uint16_t n) { recus.emplace_back(p, p + n); },
+               [](uint8_t de) {
+                 if (!sourde) redemandes.push_back(de);
+                 return !sourde;
+               }});
+  VERIFIE(SerialLine::crc16(0xFFFF, (const uint8_t *)"123456789", 9) == 0x29B1, "CRC");
+
+  // Who it is, in the middle of anything, whatever pieces it comes in.
+  static const Octets carte = {4, 0x0E, 19, 1, 0x7E, 0xFC, 0, 'L', 'X', 'B', 'T', 2, 2, 0, 1, 0xB0, 0x71, 0x0B, 0, 0x0B, 7, 4};
+  for (size_t morceau = 1; morceau < 30; morceau += 4) {
+    Octets o = {4, 0x0E, 4, 4, 0xFF, 0x0E};
+    o.insert(o.end(), carte.begin(), carte.end());
+    l.listen();
+    SerialLine::Identity qui{};
+    VERIFIE(!l.identity(&qui), "sait deja");
+    for (size_t i = 0; i < o.size(); i += morceau) l.feed(&o[i], std::min(morceau, o.size() - i), 100);
+    VERIFIE(l.identity(&qui) && qui.protocol == 2 && qui.version[2] == 1 && qui.baud == 750000 && qui.flags == 0x0B, "par %zu", morceau);
+  }
+  l.mute();
+  donne(l, trame(9, 0, paquet(0)), 100);
+  VERIFIE(recus.empty() && !l.trouble(90000), "muette");
+
+  // Every packet once and in order, past the number that starts again at 0 (twice over).
+  uint32_t t = 1000;
+  std::vector<Octets> partis;
+  neuve(l, 9, t);
+  for (uint16_t i = 0; i < 700; i++) {
+    partis.push_back(paquet(i));
+    donne(l, trame(9, i, partis.back()), t);
+    if (i % 5 == 0) donne(l, bat(9, (uint16_t)(i + 1)), t);
+    if (i % 11 == 0 || i % 256 == 255) donne(l, trame(9, i, partis.back()), t);      // twice
+    if (i % 13 == 0) donne(l, trame(8, (uint16_t)(i + 1), paquet(0)), t);    // of a time before
+    t += 3;
+  }
+  VERIFIE(recus == partis && redemandes.empty() && !l.trouble(t), "%zu recus, %zu redemandes", recus.size(), redemandes.size());
+
+  // Two are lost: asked for at once, once every 60 ms, then all of them in order.
+  const uint32_t trous = l.gaps();
+  neuve(l, 10, t);
+  donne(l, trame(10, 0, paquet(0)), t);
+  sourde = true;
+  donne(l, trame(10, 3, paquet(3)), t);
+  VERIFIE(redemandes.empty(), "pas de place");
+  sourde = false;
+  for (int i = 0; i < 100; i += 10) donne(l, trame(10, 4, paquet(4)), t + i);
+  VERIFIE((redemandes == std::vector<uint8_t>{1, 1}), "%zu demandes", redemandes.size());
+  for (uint16_t i = 1; i < 5; i++) donne(l, trame(10, i, paquet(i)), t + 110);
+  VERIFIE(recus.size() == 5 && recus[4][1] == 4 && l.gaps() == trous + 1 && !l.trouble(t + 2500), "%zu recus", recus.size());
+  // The last one is lost, and only the beat can tell.
+  donne(l, bat(10, 6), t + 200);
+  VERIFIE(redemandes.size() == 3 && redemandes[2] == 5, "%zu demandes", redemandes.size());
+  // Half a frame, then nothing, then a whole one, too short to complete the first.
+  Octets demi = trame(10, 5, Octets(300, 7));
+  demi.resize(100);
+  donne(l, demi, t + 210);
+  donne(l, trame(10, 5, {4, 5, 0}), t + 250);
+  VERIFIE(recus.size() == 6 && recus[5][1] == 5, "%zu recus", recus.size());
+
+  // When it is to be given up.
+  VERIFIE(!l.trouble(t + 250 + 2900) && l.trouble(t + 250 + 3100), "3 s sans rien");
+  donne(l, scelle({0xC7, 4, 0}, 0), t + 260);
+  VERIFIE(l.trouble(t + 261), "il a redemarre");
+  neuve(l, 11, t += 5000);
+  VERIFIE(!l.trouble(t + 1), "repartie");
+  donne(l, bat(11, 2), t);
+  for (int i = 0; i < 3100; i += 100) donne(l, bat(11, 2), t + i);
+  VERIFIE(l.trouble(t + 3050), "ce qui manque ne revient pas");
+  neuve(l, 12, t += 5000);
+  donne(l, bat(12, 200), t);
+  VERIFIE(l.trouble(t + 1), "plus qu'il n'en garde");
+
+  // A line that loses and changes bytes, and an Atom that sends again what it is asked for; time is counted, not waited for.
+  neuve(l, 13, t += 5000);
+  partis.clear();
+  Octets fil;                                              // what its UART has still to send
+  size_t lu = 0, touches = 0;
+  std::vector<std::pair<uint32_t, uint8_t>> demandes;      // on their way to it
+  uint32_t battu = t, servi = t;
+  while ((recus.size() < 3000 || partis.size() < 3000) && t < 200000 && !l.trouble(t)) {
+    t++;
+    if (partis.size() < 3000 && fil.size() - lu < 2000 && partis.size() < recus.size() + 100) {
+      partis.push_back(paquet((uint16_t)partis.size()));
+      const Octets o = trame(13, (uint16_t)(partis.size() - 1), partis.back());
+      fil.insert(fil.end(), o.begin(), o.end());
+    }
+    for (const uint8_t d : redemandes) demandes.push_back({t + 4, d});
+    redemandes.clear();
+    while (!demandes.empty() && demandes[0].first <= t && t - servi > 40) {
+      servi = t;
+      for (size_t i = partis.size() - (uint8_t)(partis.size() - demandes[0].second); i < partis.size(); i++) {
+        const Octets o = trame(13, (uint16_t)i, partis[i]);
+        fil.insert(fil.end(), o.begin(), o.end());
+      }
+      demandes.erase(demandes.begin());
+    }
+    if (t - battu >= 100) {
+      battu = t;
+      const Octets o = bat(13, (uint16_t)partis.size());
+      fil.insert(fil.end(), o.begin(), o.end());
+    }
+    Octets passe_ici;
+    for (int i = 0; i < 75 && lu < fil.size(); i++) {
+      uint8_t b = fil[lu++];
+      const int h = rand() % 6000;
+      touches += h < 2;
+      if (h == 0) continue;
+      passe_ici.push_back(h == 1 ? (uint8_t)(b ^ 1 << rand() % 8) : b);
+    }
+    donne(l, passe_ici, t);
+  }
+  VERIFIE(recus == partis && touches > 60, "%zu recus sur %zu, %zu octets touches, %s", recus.size(), partis.size(), touches,
+          l.trouble(t) ? l.trouble(t) : "ligne ouverte");
+  printf("  ligne serie : %zu paquets, %zu octets touches, rien de perdu\n", recus.size(), touches);
+}
+
 int main() {
   essai_comparaison();
+  essai_vieilles_cles();
+  essai_ligne();
   essai_image();
   essai_son();
   essai_pads();

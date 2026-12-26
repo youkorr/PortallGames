@@ -19,6 +19,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "bluetooth.h"
 #include "cles.h"
 #include "hci_ledger.h"
 #include "serial_dongle.h"
@@ -1024,7 +1025,7 @@ static void lance() {
   while (!usb.dit) dors(1);
 }
 static const char *nom(Etat e) {
-  static const char *const N[] = {"RIEN", "INTERROGEE", "PRETE", "AUTRE", "BLOQUEE", "MUETTE", "PROGRAMME"};
+  static const char *const N[] = {"RIEN", "INTERROGEE", "PRETE", "AUTRE", "BLOQUEE", "MUETTE", "PROGRAMME", "COUPEE"};
   return N[(int)e];
 }
 static double attend(double ms, const function<bool()> &f) {      // how long it took, or -1
@@ -1350,6 +1351,71 @@ static void listes(int etape) {
   }
 }
 
+// The same as the screen sees it, through main/bluetooth.cpp.
+static bluetooth::Etat vu() {
+  bluetooth::Etat e;
+  bluetooth::etat(&e);
+  return e;
+}
+static bool affiche(Cle c, double ms) {
+  const double t = attend(ms, [&] { return vu().cle == c; });
+  if (t < 0) printf("  l'écran dit %s, pas %s, après %.0f ms\n", nom((Etat)vu().cle), nom((Etat)c), ms);
+  return t >= 0;
+}
+static void ecran() {
+  static CleSerie a(CleSerie::DONGLE), b(CleSerie::BAVARD);
+  static CleUsb q(CSR, 0x0A12, 0x0001);
+  bluetooth::lance(false);
+  thread([] {
+    for (;; dors(0.5)) etats |= 1u << (int)vu().cle;
+  }).detach();
+  while (!usb.dit) dors(1);
+  dors(300);
+  const auto rien = [] {
+    const bluetooth::Etat e = vu();
+    return e.cle == Cle::ABSENTE && !e.vid && !e.cle_dite[0];
+  };
+  VERIFIE(rien(), "%s", vu().cle_dite);
+  branche(&a);
+  VERIFIE(affiche(Cle::DEMARRE, 900), "l'Atom démarre");
+  VERIFIE(affiche(Cle::PRETE, 9000), "l'Atom est prêt");
+  bluetooth::Etat e = vu();
+  VERIFIE(!strcmp(e.cle_dite, "ESP32 2.0.0, Bluetooth 4.2") && e.vid == 0x0403 && e.pid == 0x6001 && e.serie && e.le,
+          "%s, %04x:%04x", e.cle_dite, e.vid, e.pid);
+  VERIFIE(relie(), "une liaison");
+  avec_bus([] { a.perd = a.change = 1. / 2000; });
+  VERIFIE(bavarde(80, 600, 9000), "des données malgré les trous");
+  avec_bus([] { a.perd = a.change = 0; });
+  VERIFIE(attend(600, [] { return vu().trous && vu().abimees; }) >= 0, "comptés : %u, %u", vu().trous, vu().abimees);
+  debranche();
+  VERIFIE(affiche(Cle::ABSENTE, 700) && rien(), "partie : %s", vu().cle_dite);
+  branche(&q);
+  VERIFIE(affiche(Cle::AUTRE, 9000), "la CSR : une autre");
+  e = vu();
+  VERIFIE(!strcmp(e.cle_dite, "Qualcomm/CSR, Bluetooth 2.0 + EDR") && e.vid == 0x0A12 && !e.serie && !e.le && !e.trous,
+          "%s, %04x:%04x", e.cle_dite, e.vid, e.pid);
+  debranche();
+  dors(300);
+  branche(&b);
+  VERIFIE(affiche(Cle::PROGRAMME, 16000), "une carte sans programme");
+  VERIFIE(!vu().cle_dite[0], "%s", vu().cle_dite);
+}
+// Started without Bluetooth: nothing the pages or the sound ask for may need the engine.
+static void sans() {
+  bluetooth::lance(true);
+  for (int i = 0; i < 20; i++) {
+    bluetooth::associe();
+    bluetooth::enceinte(0);
+    bluetooth::oublie_enceinte(0);
+    bluetooth::oublie_manette(0);
+  }
+  static const int16_t silence[64] = {};
+  bluetooth::joue(silence, 32);
+  VERIFIE(!bluetooth::enceinte_la() && !bluetooth::attente(), "pas d'enceinte");
+  VERIFIE(vu().cle == Cle::COUPEE && !vu().nb_enceintes && !vu().nb_manettes, "%s", vu().cle_dite);
+  VERIFIE(!usb.dit && !taches, "rien n'est lancé");
+}
+
 int main(int n, char **v) {
   if (n < 3) return 2;
   dossier = v[1];
@@ -1359,13 +1425,14 @@ int main(int n, char **v) {
   static const map<string, void (*)()> tous = {
       {"moderne", moderne}, {"csr", csr}, {"csr11_court", csr11_court}, {"csr11_statut", csr11_statut}, {"copie", copie},
       {"atom", atom}, {"atom_pertes", atom_pertes}, {"atom_chute", atom_chute}, {"ancien", ancien}, {"bavard", bavard},
-      {"muet", muet}, {"autre", autre}, {"coupee", coupee}, {"reste_muette", reste_muette}, {"presse", presse}};
+      {"muet", muet}, {"autre", autre}, {"coupee", coupee}, {"reste_muette", reste_muette}, {"presse", presse},
+      {"ecran", ecran}, {"sans", sans}};
   if (quoi == "listes" && n > 3) listes(atoi(v[3]));
   else if (tous.count(quoi)) tous.at(quoi)();
   else return 2;
   const auto passe_par = [](Etat e) { return (etats >> (int)e & 1) != 0; };
   VERIFIE(passe_par(Etat::STUCK) == (quoi == "coupee" || quoi == "reste_muette"), "bloquée ?");
-  VERIFIE(passe_par(Etat::OTHER) == (quoi == "autre" || quoi == "presse"), "une autre ?");
+  VERIFIE(passe_par(Etat::OTHER) == (quoi == "autre" || quoi == "presse" || quoi == "ecran"), "une autre ?");
   VERIFIE(passe_par(Etat::SILENT) == false, "muette ?");
   if (usb.mauvaise_bascule) VERIFIE(quoi == "presse", "%u paquets perdus par DATA0/DATA1", usb.mauvaise_bascule);
   if (bluedroid.orphelines) VERIFIE(false, "%d réponses que personne n'attendait", bluedroid.orphelines);
