@@ -66,7 +66,7 @@ if len(sys.argv) == 2:
     la.mkdir(parents=True, exist_ok=True)
     fabrique()
     noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt', 'cles', 'plantages',
-            'banc', 'debit', 'debit_radio', 'oublie']
+            'banc', 'debit', 'debit_radio', 'debit_programme', 'oublie']
     t = time.monotonic()
     courent = [(n, subprocess.Popen([sys.executable, '-B', __file__, str(la), n])) for n in noms]
     rates = [n for n, p in courent if p.wait()]
@@ -761,8 +761,16 @@ def debit():
     """The whole command, the C6's window being to blame."""
     c, departs, texte = Banc(5032).tower()
     lignes = re.findall(r'^ +(\d+) {4}(.{30}) *([\d,]+) ', texte, re.M)
-    verifie(len(lignes) == 13 and departs == 3, f'{len(lignes)} mesures, {departs} departs :\n{texte}')
-    verifie("CONCLUSION : c'était bien le réglage du sdkconfig" in texte, texte)
+    verifie(len(lignes) == 18 and departs == 3, f'{len(lignes)} mesures, {departs} departs :\n{texte}')
+    verifie('CONCLUSION : c’était bien le réglage du sdkconfig' in texte, texte)
+    c.ferme()
+
+
+def debit_programme():
+    """The whole command, the program being to blame: nothing of the radio changes anything."""
+    c, _, texte = Banc(5035).tower('programme')
+    fin = texte.split('CONCLUSION')[-1]
+    verifie('plutôt dans le programme' in fin and 'Le mieux' not in fin and 'La bande' not in fin, texte)
     c.ferme()
 
 
@@ -772,7 +780,7 @@ def debit_radio():
         c.p.poll() is None and c.dit(f'enceinte {int(not (t < 4 or 12 < t < 15))}')
     c, _, texte = Banc(5033).tower('radio', pendant=enceinte)
     fin = texte.split('CONCLUSION')[-1]
-    verifie("le réglage du sdkconfig n'explique pas la perte" in fin and 'son loin du canal, et allégé' in fin, texte)
+    verifie('La bande compte' in fin and 'Le mieux : « son très loin, et allégé »' in fin, texte)
     verifie('Connecte ton enceinte' in texte, texte)
     c.ferme()
 

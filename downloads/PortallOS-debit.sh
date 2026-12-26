@@ -1,8 +1,9 @@
 #!/bin/bash
-# PortallOS • mesure du débit Wi-Fi de l'écran, sans et avec le son Bluetooth, sans jeu. Quatre minutes environ.
+# PortallOS • le son Bluetooth freine-t-il le Wi-Fi de l'écran, et par quoi : la bande qu'ils partagent, ou le programme ? Sans jeu, quatre à cinq minutes.
+# Le même son est envoyé de plusieurs façons : le programme fait le même travail, seule la radio de la clé change.
 # Il faut PortallOS 0.1.2 ou plus récent, sur son accueil, « Mesures pendant le jeu » activé dans ses réglages, et l'enceinte connectée.
-# L'écran redémarre deux fois tout seul, pour essayer l'ancien réglage du Wi-Fi puis reprendre le bon. Rien n'est gardé ni effacé, ni sur Tower
-# ni sur l'écran. L'outil reste dans /tmp/portallos-outils, que le redémarrage de Tower vide.
+# À la fin, l'écran redémarre deux fois tout seul, pour essayer l'ancien réglage du Wi-Fi puis reprendre le bon. Rien n'est gardé ni effacé, ni sur
+# Tower ni sur l'écran. L'outil reste dans /tmp/portallos-outils, que le redémarrage de Tower vide.
 # bash PortallOS-debit.sh ADRESSE_IP_DE_L_ECRAN
 ip=${1:-}
 [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "bash $0 ADRESSE_IP_DE_L_ECRAN"; exit 1; }
@@ -14,7 +15,7 @@ import http.client, os, re, select, socket, struct, sys, time, urllib.request
 
 ip, PORT = sys.argv[1], int(os.getenv('PG_BANC', '5030'))
 VITE = float(os.getenv('PG_VITE', '1'))     # essais à blanc seulement
-DUREE = max(1000, int(8000 * VITE))         # ms par mesure, après une première seconde qui ne compte pas
+DUREE = max(1000, int(7000 * VITE))         # ms par mesure, après une première seconde qui ne compte pas
 BLOC = os.urandom(65536)
 class Rate(Exception): pass
 def dire(texte): print(time.strftime('%H:%M:%S'), '', texte, flush=True)
@@ -96,18 +97,15 @@ def envoie():
 # ── Les essais : réglage du C6 (tampons fixes, tampons prêtés, fenêtre), nom, ce qui change, Kio en route au plus ──
 BON, ANCIEN = (16, 64, 32), (16, 64, 64)
 SANS, AVEC = 'sans le son', 'avec le son'
-def essais(garde):
-    """garde : 1 si l'écran fait déjà attendre ce que le C6 n'a pas la place de prendre, 0 s'il le jette"""
-    return [
-    (BON, SANS, ['son 0'], 0), (BON, AVEC, [], 0),
-    (BON, 'son loin du canal du Wi-Fi', ['air 0 0 11'], 0),
-    (BON, 'son loin du canal, et allégé', ['air 35 0 11'], 0),
-    (BON, "Wi-Fi de l'écran moins fort", ['air 0 0 0', 'dbm 11'], 0),
-    (BON, 'envois jetés' if garde else 'envois gardés', ['dbm 20', f'garde {1 - garde}'], 0),
-    (BON, '64 Kio en route au plus', [f'garde {garde}'], 64),
-    (BON, AVEC, [], 0), (BON, SANS, ['son 0'], 0),
-    (ANCIEN, SANS, ['son 0'], 0), (ANCIEN, AVEC, [], 0), (ANCIEN, AVEC, [], 0), (ANCIEN, SANS, ['son 0'], 0),
-]
+# Les quatre premiers sont le même son, au même poids : seule la radio de la clé change. « Moins vite » (2 Mbit/s au lieu de 3), elle émet moitié
+# plus longtemps ; « loin » et « très loin », elle évite 11 puis 25 MHz de chaque côté du canal du Wi-Fi.
+VITE3, LENT2, LOIN, TRES = 'son émis plus vite', 'son émis moins vite', 'son loin du canal du Wi-Fi', 'son très loin du canal'
+LEGER, PEU = 'son très loin, et allégé', '64 Kio en route au plus'
+AIR = {AVEC: '0 0 0', VITE3: '0 3 0', LENT2: '0 2 0', LOIN: '0 0 11', TRES: '0 0 25', LEGER: '35 0 25', PEU: '0 0 0'}
+def essai(reglage, nom): return reglage, nom, ['son 0' if nom == SANS else f'air {AIR[nom]}'], 64 if nom == PEU else 0
+# Aller puis retour : ce que le voisinage change en route compte autant pour chacun.
+ESSAIS = [essai(BON, n) for n in (SANS, AVEC, VITE3, LENT2, LOIN, TRES, LEGER, PEU, TRES, LOIN, LENT2, VITE3, AVEC, SANS)] + \
+         [essai(ANCIEN, n) for n in (SANS, AVEC, AVEC, SANS)]
 faits = []                      # (réglage, nom, mesures)
 def regler(voulu):
     """Le C6 prend ses tampons au démarrage du Wi-Fi : l'écran redémarre"""
@@ -131,9 +129,14 @@ def essayer(reglage, nom, commandes, tampon):
     return m
 
 # ── Le résultat ──
+def debits(reglage, nom): return [m['debit'] for r, n, m in faits if (r, n) == (reglage, nom) and not m['coupe']]
 def moyenne(reglage, nom):
-    d = [m['debit'] for r, n, m in faits if (r, n) == (reglage, nom) and not m['coupe']]
+    d = debits(reglage, nom)
     return sum(d) / len(d) if d else 0
+def net(haut, bas):
+    """« haut » fait-il mieux que « bas » à chaque fois, et d'au moins 12 % ?"""
+    h, b = debits(BON, haut), debits(BON, bas)
+    return bool(h and b) and min(h) > max(b) and moyenne(BON, haut) > 1.12 * moyenne(BON, bas)
 def perte(reglage):
     s = moyenne(reglage, SANS)
     return 100 * (1 - moyenne(reglage, AVEC) / s) if s and moyenne(reglage, AVEC) else None
@@ -145,18 +148,21 @@ def tableau():
 def conclure():
     b, a = perte(BON), perte(ANCIEN)
     if b is None: return "pas assez de mesures pour conclure."
-    s, v = moyenne(BON, SANS), moyenne(BON, AVEC)
-    chiffres = f"fenêtre 32 : {fr(s)} Mbit/s sans le son, {fr(v)} avec, soit {max(b, 0):.0f} % de perte"
-    if a is not None: chiffres += f" ; fenêtre 64 : {fr(moyenne(ANCIEN, SANS))} et {fr(moyenne(ANCIEN, AVEC))}, soit {max(a, 0):.0f} %"
-    autres = sorted(((m['debit'], n) for r, n, m in faits if r == BON and n not in (SANS, AVEC) and not m['coupe']), reverse=True)
-    remede = f" Le meilleur des autres essais : « {autres[0][1]} », {fr(autres[0][0])} Mbit/s." if autres and autres[0][0] > 1.12 * v else " Aucun des autres essais ne fait mieux." if autres else ''
-    ecart = a - b if a is not None else 0
+    v = moyenne(BON, AVEC)
+    chiffres = f"{fr(moyenne(BON, SANS))} Mbit/s sans le son, {fr(v)} avec, soit {max(b, 0):.0f} % de perte."
+    vieux = f" Avec l'ancien réglage du sdkconfig : {fr(moyenne(ANCIEN, SANS))} et {fr(moyenne(ANCIEN, AVEC))}, soit {max(a, 0):.0f} %." if a is not None else ''
     if b < 20:
-        if a is None: return f"avec le nouveau réglage, le son ne freine presque plus le Wi-Fi ({chiffres}). L'ancien n'a pas été mesuré."
-        if a >= 20 and ecart >= 10: return f"c'était bien le réglage du sdkconfig ({chiffres})."
-        return f"le son ne freine presque pas le Wi-Fi ici, ni avec l'ancien réglage ni avec le nouveau ({chiffres}). La perte dans les jeux vient d'autre chose."
-    if ecart >= 10: return f"le réglage du sdkconfig y était pour une partie, mais pas pour tout ({chiffres})." + remede
-    return ("l'ancien réglage n'a pas été mesuré" if a is None else "le réglage du sdkconfig n'explique pas la perte") + f" ({chiffres})." + remede
+        reglage = a is not None and a >= 20 and a - b >= 10
+        return f"{'c’était bien le réglage du sdkconfig' if reglage else 'le son ne freine presque pas le Wi-Fi lui-même'} : {chiffres}{vieux} Ce qui manque encore dans un jeu vient d'ailleurs."
+    ailleurs = max((LOIN, TRES), key=lambda n: moyenne(BON, n))
+    lent, rapide = sorted((VITE3, LENT2), key=lambda n: moyenne(BON, n))
+    if net(ailleurs, AVEC): radio = f"La bande compte : le même son, envoyé loin du canal du Wi-Fi, laisse passer {fr(moyenne(BON, ailleurs))} Mbit/s."
+    elif net(rapide, lent): radio = f"La radio compte : à travail égal pour l'écran, {fr(moyenne(BON, rapide))} Mbit/s, mais {fr(moyenne(BON, lent))} quand la clé émet plus longtemps."
+    elif all(debits(BON, n) for n in (VITE3, LENT2, LOIN, TRES)): radio = "Changer la radio du son (vitesse, canaux) n'y change presque rien : la cause est plutôt dans le programme de l'écran que dans la bande."
+    else: radio = "Les essais de la radio ne sont pas complets."
+    mieux = max((VITE3, LENT2, LOIN, TRES, LEGER, PEU), key=lambda n: moyenne(BON, n))
+    remede = f" Le mieux : « {mieux} », {fr(moyenne(BON, mieux))} Mbit/s." if moyenne(BON, mieux) > 1.12 * v else ''
+    return f"le son freine le Wi-Fi : {chiffres} {radio}{remede}{vieux}"
 
 e = etat()
 if not e:
@@ -169,8 +175,8 @@ dire(f"PortallOS {e['version']} répond : Wi-Fi sur le canal {e['canal']}, {e['d
 code, fin = 1, ''
 try:
     e = attendre("aucune enceinte connectée", lambda e: e['enceinte'] == '1', 180, "Connecte ton enceinte à l'écran (« Enceinte et manettes »). J'attends.", 0)
-    dire("C'est parti pour quatre minutes environ. Ne touche pas à l'écran. L'enceinte reste muette : elle reçoit du silence, qui prend autant de place que de la musique.")
-    for reglage, nom, commandes, tampon in essais(int(e.get('garde', 0))):
+    dire("C'est parti pour quatre à cinq minutes. Ne touche pas à l'écran. L'enceinte reste muette : elle reçoit du silence, qui prend autant de place que de la musique.")
+    for reglage, nom, commandes, tampon in ESSAIS:
         for fois in range(2):
             try:
                 m = essayer(reglage, nom, commandes, tampon)
@@ -191,13 +197,20 @@ finally:
 try:
     with open('/proc/sys/net/ipv4/tcp_congestion_control') as f, open('/proc/sys/net/ipv4/tcp_available_congestion_control') as g: tcp = f'{f.read().strip()} (possibles : {g.read().strip()})'
 except OSError: tcp = '?'
-print('\n--- Résultat (à copier en entier)', f"PortallOS {e['version']}, canal {e['canal']}, {e['dbm']} dBm, clé {e['cle']}, Tower en {tcp}" if e else '', *tableau(), *([fin] if fin else []), sep='\n')
+try:
+    with open(os.path.join(os.path.dirname(sys.argv[0]), 'partie.txt'), encoding='utf-8') as f: partie = f.read().splitlines()
+except OSError: partie = []
+print('\n--- Résultat (à copier en entier)', f"PortallOS {e['version']}, canal {e['canal']}, {e['dbm']} dBm, clé {e['cle']}, Tower en {tcp}" if e else '', *tableau(), *([fin] if fin else []), *(['La dernière partie vue de Tower (heure UTC) : images, qualité, poids et arrivée de chacune'] + partie if partie else []), sep='\n')
 print('CONCLUSION :', conclure(), flush=True)
 print("L'écran a repris ses réglages (ou les reprend tout seul dans une minute).")
 sys.exit(code)
 PY
+# Ce que Tower a noté de la dernière partie, toutes les 5 secondes : sans lui, le débit d'un jeu ne dit pas si c'est le Wi-Fi ou l'image qui a changé.
+docker logs -t --since 12h PortallRetro 2>&1 | awk '
+  / En jeu • /{ heure = substr($1, 12, 8); images = $5; q = $8; kio = $10 }
+  / P4 • réception /{ if (kio > 0 && $5 > 0) printf "  %s  %5.1f images/s  %-4s %6.1f Kio en %5.1f ms, soit %4.1f Mbit/s\n", heure, images, q, kio, $5, kio * 8.192 / $5; kio = 0 }' | tail -40 > "$W/partie.txt"
 # l'utilisateur du conteneur n'est pas root : il doit pouvoir lire ce dossier
-chmod 755 "$W"; chmod 644 "$W/debit.py"
+chmod 755 "$W"; chmod 644 "$W/debit.py" "$W/partie.txt"
 # Ctrl+C : la mesure s'arrête et donne ce qu'elle sait, ce script l'attend
 trap : INT
 docker run --rm -i --network host -e PYTHONUTF8=1 -v "$W:/w:ro" --entrypoint python3 "$image" -B -u /w/debit.py "$ip" </dev/null 2>&1

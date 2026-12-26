@@ -52,11 +52,13 @@ Avec la 0.1.0, un jeu recevait environ 20 Mbit/s avec le son Bluetooth, et plus 
 - Chaque lecture du réseau attendait la tâche du réseau, qui passe après celles du son Bluetooth. Dans Portall, la lecture se fait sans l'attendre. Corrigé dans la 0.1.3.
 - Quand la puce Wi-Fi n'a plus de place, le pilote d'Espressif jette ce qu'on lui envoie au bout de 12 ms. Leur prochaine version le fait attendre ; la 0.1.3 aussi.
 
-**Ce qui est supposé** : quand la clé Bluetooth émet, un paquet Wi-Fi se perd, et les suivants l'attendent dans la puce. À 64, ils peuvent prendre tous ses tampons ; ce qui arrive ensuite est jeté.
+**Mesuré avec la 0.1.3, dans un jeu** : 46 images/s et 19 Mbit/s avec le son, 49 images/s et 27 Mbit/s sans. Les cœurs du processeur ont de la marge dans les deux cas. Avec le son, le débit est resté à peu près celui de la 0.1.0 : ces trois corrections n'expliquent pas la perte à elles seules. Les 27 Mbit/s sans le son ne sont pas la limite du Wi-Fi, mais celle que Tower donne à une image (65 Kio).
+
+**Ce qui n'est pas encore départagé** : la clé et le Wi-Fi partagent la même bande, et le son donne aussi du travail au programme.
 
 **Le témoin.** `PortallOS-0.1.3-portall-waveshare7b-complet.bin` est le même launcher, avec exactement les réglages réseau de Portall et le pilote d'Espressif sans notre moteur de réception. Si le son y freine autant le Wi-Fi, la cause n'est pas dans ces réglages.
 
-Pour le mesurer depuis Tower, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En quatre minutes environ, il compare l'ancien réglage et le nouveau, avec et sans le son, et essaie d'autres remèdes. L'écran redémarre deux fois, puis reprend tous ses réglages.
+Pour le mesurer depuis Tower, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En quatre à cinq minutes, il envoie le même son de plusieurs façons : la clé émet plus ou moins vite, ou loin du canal du Wi-Fi. Le programme fait à chaque fois le même travail. Si le débit change, la radio compte ; sinon, la cause est plutôt dans le programme. Il compare aussi l'ancien réglage et le nouveau : pour cela, l'écran redémarre deux fois, puis reprend tous ses réglages.
 
 Tant que « Mesures pendant le jeu » est allumé et qu'aucun jeu n'est ouvert, l'écran écoute pour cela sur le port 5030. Un appareil du réseau de la maison peut y lancer une mesure, couper le son ou faire redémarrer l'écran. Il ne peut rien y lire d'autre que des chiffres, et rien de ce qu'il change ne reste.
 

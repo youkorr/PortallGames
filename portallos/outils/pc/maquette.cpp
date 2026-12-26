@@ -779,15 +779,17 @@ static void bouton(const string &quoi) {
 }
 }  // namespace bluetooth
 
-// 34 Mbit/s without sound. With it, the window of 64 or the radio is to blame, as the start's words say.
-static bool la_radio;
+// 34 Mbit/s without sound. With it the window of 64, the radio or the program is to blame, as the start's words say.
+static enum { LA_FENETRE, LA_RADIO, LE_PROGRAMME } fautif;
 static double mbits_radio() {
   reseau::Etat w;
   reseau::etat(&w);
   lock_guard<mutex> l(bluetooth::m);
   if (!bluetooth::sonne()) return 34;
-  if (bluetooth::l_air.ecart) return bluetooth::l_air.bitpool ? 30 : 27;
-  return la_radio || w.reception.fenetre > 32 ? 20 : 32;
+  if (fautif == LE_PROGRAMME) return 20;
+  if (fautif == LA_FENETRE) return w.reception.fenetre > 32 ? 20 : 32;
+  const bluetooth::Air &a = bluetooth::l_air;
+  return a.ecart ? a.bitpool ? 30 : 27 : a.mbit == 2 ? 14 : 20;
 }
 
 // ── The diagnostic page ───────────────────────────────────────────────────
@@ -875,7 +877,8 @@ int main(int, char **v) {
       attendue = "three crashes in a row";
     }
     if (!strcmp(*a, "sanscarte")) carte_la = false;
-    la_radio |= !strcmp(*a, "radio");
+    if (!strcmp(*a, "radio")) fautif = LA_RADIO;
+    if (!strcmp(*a, "programme")) fautif = LE_PROGRAMME;
     if (atoi(*a)) port_du_banc = atoi(*a);
     if (!strcmp(*a, "bloquee")) bluetooth::met_cle(*a);
   }
