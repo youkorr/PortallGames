@@ -13,7 +13,7 @@ prendre() {     # fichier, adresse, empreinte
   curl -fsSL -o "$W/$1" "$2" && echo "$3  $W/$1" | sha256sum -c --status || { echo "$1 : introuvable ou différent, rien n'est lancé."; exit 1; }
 }
 prendre papp_dev.py https://raw.githubusercontent.com/youkorr/ESP32_P4_Launcher/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py ccca24a811b59e77df4f67c5db6fb2e1176c323970373a2ad9399e8727fc87eb
-prendre launcher.bin https://raw.githubusercontent.com/youkorr/PortallGames/9fbaf8c10ea2fc0a8aa6635c214ed487798a2849/downloads/PortallOS-0.1.3-waveshare7b.bin bc4252142b6e64b908d069bdf6171a913aa1602b620334b4a3aba28bdb5a8362
+prendre launcher.bin https://raw.githubusercontent.com/youkorr/PortallGames/059de8d5b242576e24aa12f21e8723d9524adf98/downloads/PortallOS-0.1.3-waveshare7b.bin 78e7e110f8cfad519de29481c018181f26cb225d845e846de1024964c4abcf6a
 cat > "$W/essai.py" <<'PY'
 # Lancé par PortallOS-essai.sh dans l'image de PortallRetro. Entrée : le journal de PortallRetro.
 import http.client, json, os, re, socket, struct, sys, threading, time, urllib.request
