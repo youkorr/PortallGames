@@ -2,7 +2,10 @@
 
 Notre propre launcher pour l'écran **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (1024×600). Écrit de zéro : ce n'est pas une copie modifiée du [launcher de Gil](https://github.com/giltal/ESP32_P4_Launcher). Il s'installe à côté de lui et sait lui rendre l'écran.
 
-**Version 0.1.1, un essai.** Sur un vrai écran, la 0.1.0 affiche, se connecte au Wi-Fi et marche avec une clé TP-Link UB500. La 0.1.1 ajoute les vieilles clés CSR et l'Atom Lite : celles-là n'ont encore été essayées que sur PC, avec des clés simulées.
+**Version 0.1.2, un essai.** Sur un vrai écran, la 0.1.0 affiche, se connecte au Wi-Fi et marche avec une clé TP-Link UB500. Le reste n'a encore été essayé que sur PC :
+
+- la 0.1.1 ajoute les vieilles clés CSR et l'Atom Lite ;
+- la 0.1.2 corrige un réglage du Wi-Fi, pour que le son Bluetooth le freine moins. Voir [Le son Bluetooth et le Wi-Fi](#le-son-bluetooth-et-le-wi-fi).
 
 ## Ce qu'il fait
 
@@ -17,13 +20,13 @@ Le launcher de Gil l'installe comme une mise à jour. Le Wi-Fi, les réglages et
 
 Depuis Tower, `bash PortallOS-essai.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-essai.sh)) envoie l'image, puis dit quoi faire à chaque étape de l'essai. À la main :
 
-1. Copier `PortallOS-0.1.1-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
+1. Copier `PortallOS-0.1.2-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
 2. Redémarrer l'écran, puis toucher « Install » à la question du launcher.
 3. PortallOS démarre et demande s'il faut le garder.
 
-**Par un câble USB** : `PortallOS-0.1.1-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
+**Par un câble USB** : `PortallOS-0.1.2-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
 
-Si PortallOS est déjà là par ce chemin, flasher seulement `PortallOS-0.1.1-waveshare7b.bin` à l'adresse `0x20000` garde les réglages.
+Si PortallOS est déjà là par ce chemin, flasher seulement `PortallOS-0.1.2-waveshare7b.bin` à l'adresse `0x20000` garde les réglages.
 
 Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte SD (`ssid=…` et `password=…`), et à défaut celui déjà enregistré par l'autre launcher.
 
@@ -38,6 +41,17 @@ Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte S
 - **Chaque clé a sa propre liste d'appareils.** L'enceinte et la manette s'associent une fois par clé. En remettant une clé, on retrouve sa liste.
 - **Changer de clé** redémarre l'écran tout seul, quelques secondes après un message. Pendant un jeu, il attend la fin de la partie.
 - La page « Enceinte et manettes » donne le nom de la clé. Si elle ne marche pas, elle dit pourquoi et quoi faire.
+
+## Le son Bluetooth et le Wi-Fi
+
+Avec la 0.1.0, un jeu recevait environ 20 Mbit/s avec le son Bluetooth, et plus de 30 sans.
+
+- **Ce qui est sûr** : la puce Wi-Fi de l'écran (ESP32-C6) prend ses réglages de réception dans notre programme. L'un d'eux, la fenêtre de réception, était à 64. Pour les tampons qu'elle a, le guide d'Espressif donne 32 au plus, et Portall a 32. La 0.1.2 a 32, et les mêmes réglages de réception que Portall.
+- **Ce qui est supposé** : quand la clé Bluetooth émet, un paquet Wi-Fi se perd, et les suivants l'attendent dans la puce. À 64, ils peuvent prendre tous ses tampons ; ce qui arrive ensuite est jeté.
+
+Pour le mesurer depuis Tower, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En quatre minutes environ, il compare l'ancien réglage et le nouveau, avec et sans le son, et essaie d'autres remèdes. L'écran redémarre deux fois, puis reprend tous ses réglages.
+
+Tant que « Mesures pendant le jeu » est allumé et qu'aucun jeu n'est ouvert, l'écran écoute pour cela sur le port 5030. Un appareil du réseau de la maison peut y lancer une mesure, couper le son ou faire redémarrer l'écran. Il ne peut rien y lire d'autre que des chiffres, et rien de ce qu'il change ne reste.
 
 ## Revenir au launcher de Gil
 
@@ -59,7 +73,7 @@ Le launcher de Gil renomme le fichier en `launcher.done` après l'avoir install�
 
 ## Si quelque chose ne va pas
 
-L'écran donne deux pages à lire, sans rien pouvoir y changer. Le nom du Wi-Fi, son mot de passe et le numéro de l'écran y sont rayés.
+L'écran donne deux pages à lire ; elles ne changent rien. Le nom du Wi-Fi, son mot de passe et le numéro de l'écran y sont rayés.
 
 - `http://ADRESSE_DE_L_ECRAN/etat` : mémoire, processeur, Wi-Fi, Bluetooth, dernier plantage, résultat de l'essai du son.
 - `http://ADRESSE_DE_L_ECRAN/journal` : les dernières lignes du journal.
@@ -97,6 +111,7 @@ python3 -B portallos/outils/apercu.py /tmp/apercu         # les pages en images
 | `main/ui/` | les pages et leur dessin |
 | `main/retro.cpp`, `main/papp/` | l'application PortallRetro (`client/main.cpp`), telle quelle, dans le launcher |
 | `main/reseau.cpp`, `bluetooth.cpp`, `son.cpp`, `manettes.cpp` | Wi-Fi, Bluetooth, son, manettes |
+| `main/banc.cpp` | les mesures de débit demandées par `PortallOS-debit.sh` |
 | `components/usb_bluetooth/` | le moteur Bluetooth de Portall |
 | `tiers/correctifs/` | les corrections apportées à esp_hosted d'Espressif |
 | `outils/` | essais, aperçus et vérification de l'image |

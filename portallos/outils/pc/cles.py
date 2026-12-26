@@ -18,7 +18,7 @@ OS = ICI.parent.parent
 MOTEUR = OS / 'components/usb_bluetooth'
 SHIM = OS / 'components/esphome'
 SCENARIOS = ('moderne', 'csr', 'csr11_court', 'csr11_statut', 'copie', 'atom', 'atom_pertes', 'atom_chute', 'ancien', 'bavard',
-             'muet', 'autre', 'coupee', 'reste_muette', 'presse', 'listes', 'ecran', 'sans')
+             'muet', 'autre', 'coupee', 'reste_muette', 'presse', 'listes', 'ecran', 'son', 'sans')
 la = Path(sys.argv[1]).resolve()
 
 
@@ -39,7 +39,7 @@ def fabrique():
     # GARDE=thread looks for races instead.
     garde = os.getenv('GARDE', 'address,undefined')
     commun = ['g++', '-std=gnu++17', '-O1', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers',
-              f'-fsanitize={garde}', '-DCONFIG_BT_BLUEDROID_ENABLED=1', *[f'-I{d}' for d in dossiers], f'-I{faux}',
+              f'-fsanitize={garde}', '-DCONFIG_BT_BLUEDROID_ENABLED=1', '-DCONFIG_BT_A2DP_ENABLE=1', *[f'-I{d}' for d in dossiers], f'-I{faux}',
               f'-I{ICI}']
     if 'undefined' in garde:
         commun.append('-fno-sanitize-recover=undefined')

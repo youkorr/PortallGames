@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <jpeglib.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -574,10 +575,28 @@ ssize_t faux_sendto(int fd, const void *b, size_t n, int drapeaux, const sockadd
   annonce.assign((const char *)b, n);            // and nothing leaves this PC
   return (ssize_t)n;
 }
+// The measuring bench: a port of its own for each board on this PC, and what comes in there comes at the radio's pace.
+static double mbits_radio();
+static int port_du_banc = 5030;
+int faux_bind(int fd, const sockaddr *a, socklen_t k) {
+  sockaddr_in b = *(const sockaddr_in *)a;
+  if (b.sin_port == htons(5030)) b.sin_port = htons((uint16_t)port_du_banc);
+  return bind(fd, (const sockaddr *)&b, k);
+}
+ssize_t faux_recv(int fd, void *b, size_t n, int drapeaux) {
+  sockaddr_in a = {};
+  socklen_t k = sizeof a;
+  getsockname(fd, (sockaddr *)&a, &k);
+  const ssize_t r = recv(fd, b, n, drapeaux);
+  if (ntohs(a.sin_port) == port_du_banc && r > 1000) dors((int64_t)((double)r * 8 / mbits_radio()));
+  return r;
+}
 namespace reseau {
 static mutex m;
 static condition_variable c;
 static Etat e;
+static bool garde_;
+static int dbm_ = 20;
 static void met(bool oui) {
   lock_guard<mutex> l(m);
   if (e.connecte && !oui) e.coupures++, e.raison = 200;
@@ -586,9 +605,11 @@ static void met(bool oui) {
   strlcpy(e.ip_dite, e.connecte ? "127.0.0.1" : "", sizeof e.ip_dite);
   c.notify_all();
 }
-void lance(const char *ssid, const char *secret) {
+void lance(const char *ssid, const char *secret, const Reception &essai) {
   puce_lancee = true;
   lock_guard<mutex> l(m);
+  e.d_essai = essai.fenetre;
+  e.reception = e.d_essai ? essai : Reception{16, 64, 32};
   strlcpy(e.ssid, ssid, sizeof e.ssid);
   e.connu = ssid[0];
   e.lance = true;
@@ -615,6 +636,12 @@ bool attend(uint32_t ms) {
   return c.wait_for(l, chrono::milliseconds(ms), [] { return e.connecte; });
 }
 void discret(bool) {}
+bool puissance(int dbm) {
+  dbm_ = dbm;
+  return true;
+}
+void garde(bool oui) { garde_ = oui; }
+Envois envois() { return {(uint32_t)(esp_timer_get_time() / 1000), garde_ ? 0u : (uint32_t)(esp_timer_get_time() / 1000000), 12}; }
 }  // namespace reseau
 
 // ── Bluetooth: a speaker, and an Android pad with its own descriptor ──────
@@ -629,6 +656,9 @@ static void met_cle(const string &x) {
   if (cles.count(x)) etat_cle = cles.at(x);
   else FAUTE("cle %s", x.c_str());
 }
+static Son le_son = Son::LIBRE;
+static Air l_air;
+static bool sonne();
 static double attente_;              // bytes
 static int64_t quand, dernier_son;
 static uint64_t recus;
@@ -677,7 +707,7 @@ void etat(Etat *e) {
   e->pid = 0x6001;
   e->le = e->serie = true;
   e->trous = 12;
-  e->joue = cle() && enceinte_ && dernier_son && esp_timer_get_time() - dernier_son < 3000000;
+  e->joue = sonne();
   strlcpy(e->enceintes[0].nom, "Enceinte du salon", sizeof e->enceintes[0].nom);
   e->enceintes[0].la = cle() && enceinte_;
   e->enceintes[0].choisi = true;
@@ -687,6 +717,18 @@ void etat(Etat *e) {
   e->manettes[0].la = e->manettes[0].choisi = cle() && manette_;
   e->manettes[0].batterie = 80;
   e->nb_manettes = 1;
+}
+static bool sonne() {
+  return cle() && enceinte_ && (le_son == Son::TENU || (dernier_son && esp_timer_get_time() - dernier_son < 3000000));
+}
+void regle_son(Son s) {
+  lock_guard<mutex> l(m);
+  le_son = s;
+  if (s == Son::COUPE) dernier_son = 0;
+}
+void regle_air(const Air &a) {
+  lock_guard<mutex> l(m);
+  l_air = a;
 }
 static atomic<int> demandes{0};
 void associe() { demandes++; }
@@ -736,6 +778,17 @@ static void bouton(const string &quoi) {
   manettes::rapport(0, la_manette, h, sizeof h);
 }
 }  // namespace bluetooth
+
+// 34 Mbit/s without sound. With it, the window of 64 or the radio is to blame, as the start's words say.
+static bool la_radio;
+static double mbits_radio() {
+  reseau::Etat w;
+  reseau::etat(&w);
+  lock_guard<mutex> l(bluetooth::m);
+  if (!bluetooth::sonne()) return 34;
+  if (bluetooth::l_air.ecart) return bluetooth::l_air.bitpool ? 30 : 27;
+  return la_radio || w.reception.fenetre > 32 ? 20 : 32;
+}
 
 // ── The diagnostic page ───────────────────────────────────────────────────
 static mutex web_m;
@@ -809,8 +862,10 @@ static void photo(const string &nom) {
   fclose(f);
 }
 
-// folder, then: essai (not kept yet), seul (no other launcher), sanscarte, plante (after a crash), bloquee (the dongle)
+// folder, then: essai (not kept yet), seul (no other launcher), sanscarte, plante (after a crash), bloquee (the
+// dongle), radio (it is what slows the Wi-Fi down), a number (the bench's port)
 int main(int, char **v) {
+  signal(SIGPIPE, SIG_IGN);
   DOSSIER = v[1];
   for (char **a = v + 2; *a; a++) {
     en_essai |= !strcmp(*a, "essai");
@@ -820,6 +875,8 @@ int main(int, char **v) {
       attendue = "three crashes in a row";
     }
     if (!strcmp(*a, "sanscarte")) carte_la = false;
+    la_radio |= !strcmp(*a, "radio");
+    if (atoi(*a)) port_du_banc = atoi(*a);
     if (!strcmp(*a, "bloquee")) bluetooth::met_cle(*a);
   }
   rtc(false);
@@ -854,6 +911,10 @@ int main(int, char **v) {
     } else if (c == "cle") {
       bluetooth::met_cle(x);
       puts("ok");
+    } else if (c == "usuel") {       // nothing of the bench is left
+      lock_guard<mutex> l(bluetooth::m);
+      const auto &a = bluetooth::l_air;
+      puts(bluetooth::le_son == bluetooth::Son::LIBRE && !a.bitpool && !a.mbit && !a.ecart && !reseau::garde_ && reseau::dbm_ == 20 ? "oui" : "non");
     } else if (c == "port") {
       lock_guard<mutex> l(annonce_m);
       printf("%s\n", annonce.empty() ? "aucun" : annonce.c_str());

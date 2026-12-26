@@ -16,6 +16,9 @@
 #include "freertos/task.h"
 extern "C" {                         // its header does not say so
 #include "esp_hosted_transport_config.h"
+// tiers/correctifs/0002
+extern volatile int pos_tx_keep;
+void pos_tx_stats(uint32_t out[8]);
 }
 
 namespace reseau {
@@ -25,6 +28,7 @@ static EventGroupHandle_t signaux;
 static portMUX_TYPE tour = portMUX_INITIALIZER_UNLOCKED;
 static Etat ici;
 static char le_ssid[33], le_secret[65];
+static Reception essai;
 static esp_netif_t *sta;
 static bool levee;
 static volatile bool en_silence;
@@ -105,8 +109,25 @@ static esp_err_t monte() {
   esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START, au_depart, nullptr);       // before the default ones
   esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_STOP, au_depart, nullptr);
   sta = esp_netif_create_default_wifi_sta();
+  // This goes to the C6, which sets its Wi-Fi up with it.
   wifi_init_config_t ci = WIFI_INIT_CONFIG_DEFAULT();
-  if ((err = esp_wifi_init(&ci)) != ESP_OK) return err;
+  Reception r = {(uint8_t)ci.static_rx_buf_num, (uint8_t)ci.dynamic_rx_buf_num, (uint8_t)ci.rx_ba_win};
+  bool d_essai = false;
+  if (essai.fenetre) {
+    wifi_init_config_t ce = ci;
+    ce.static_rx_buf_num = essai.fixes;
+    ce.dynamic_rx_buf_num = essai.dynamiques;
+    ce.rx_ba_win = essai.fenetre;
+    d_essai = (err = esp_wifi_init(&ce)) == ESP_OK;
+    if (d_essai) r = essai;
+    else ESP_LOGW(TAG, "buffers on trial refused: %s", esp_err_to_name(err));
+  }
+  if (!d_essai && (err = esp_wifi_init(&ci)) != ESP_OK) return err;
+  ESP_LOGI(TAG, "receiving into %d + %d buffers, %d packets at most behind a lost one", r.fixes, r.dynamiques, r.fenetre);
+  portENTER_CRITICAL(&tour);
+  ici.reception = r;
+  ici.d_essai = d_essai;
+  portEXIT_CRITICAL(&tour);
   esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, evenement, nullptr);
   esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, evenement, nullptr);
   esp_wifi_set_storage(WIFI_STORAGE_RAM);
@@ -164,8 +185,9 @@ static void tache(void *) {
   }
 }
 
-void lance(const char *ssid, const char *secret) {
+void lance(const char *ssid, const char *secret, const Reception &e) {
   signaux = xEventGroupCreate();
+  essai = e;
   strlcpy(le_ssid, ssid, sizeof le_ssid);
   strlcpy(le_secret, secret, sizeof le_secret);
   strlcpy(ici.ssid, ssid, sizeof ici.ssid);
@@ -182,4 +204,12 @@ bool attend(uint32_t ms) {
   return (xEventGroupWaitBits(signaux, ADRESSE, pdFALSE, pdFALSE, pdMS_TO_TICKS(ms)) & ADRESSE) != 0;
 }
 void discret(bool oui) { en_silence = oui; }
+
+bool puissance(int dbm) { return esp_wifi_set_max_tx_power((int8_t)(dbm * 4)) == ESP_OK; }
+void garde(bool oui) { pos_tx_keep = oui; }
+Envois envois() {
+  uint32_t s[8];
+  pos_tx_stats(s);
+  return {s[2], s[7], s[4]};
+}
 }  // namespace reseau

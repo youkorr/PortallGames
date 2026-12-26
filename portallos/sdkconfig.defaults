@@ -73,7 +73,10 @@ CONFIG_WIFI_RMT_STATIC_TX_BUFFER_NUM=32
 CONFIG_WIFI_RMT_AMPDU_TX_ENABLED=y
 CONFIG_WIFI_RMT_TX_BA_WIN=32
 CONFIG_WIFI_RMT_AMPDU_RX_ENABLED=y
-CONFIG_WIFI_RMT_RX_BA_WIN=64
+# How many packets of a group may wait in the C6 for a lost one. ESP-IDF's Wi-Fi guide: twice the static buffers at
+# most, so 32 here; Portall and Espressif's own examples have 32 too. With 64, as up to 0.1.1, the waiting ones could
+# take every dynamic buffer, and the C6 then dropped packets the access point believed delivered.
+CONFIG_WIFI_RMT_RX_BA_WIN=32
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_LWIP_MAX_SOCKETS=16
 CONFIG_LWIP_TCP_SACK_OUT=y

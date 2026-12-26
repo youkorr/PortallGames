@@ -511,6 +511,10 @@ class UsbBluetooth : public Component {
   uint32_t scan_left_ms() const;
   /// PortallOS: sound is being sent to the speaker right now.
   bool speaker_playing() const { return this->a2dp_open_ && this->a2dp_playing_; }
+  /// PortallOS: no more sound for now: the stream is suspended at the next turn, not after A2DP_IDLE_MS.
+  void rest();
+  /// PortallOS: whose sound it is, false without a speaker.
+  bool speaker_address(uint8_t *addr) const;
 
   /* PortallOS: a pad in a game is every stick and every button at once, not a
    * key now and then. The hook gets each report as it came, with the slot and
@@ -950,6 +954,10 @@ class UsbBluetooth : public Component {
   static constexpr uint32_t A2DP_IDLE_MS = 10000;
   uint32_t pcm_fed_at_{0};
   bool a2dp_ctrl_asked_{false};
+  // PortallOS: when it was asked, and how long the answer may take. A speaker that refuses to start answers nothing
+  // a2dp_playing_ moves on, and would otherwise stay silent until it is connected again.
+  uint32_t a2dp_ctrl_at_{0};
+  static constexpr uint32_t A2DP_ANSWER_MS = 4000;
   // The speaker wanted next, and what has been done about it; see
   // request_sink_(). Cleared when it connects, when its attempt fails, and
   // after SINK_WANT_MS whatever happened.

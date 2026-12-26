@@ -33,4 +33,13 @@ void oublie_manette(int i);
 void joue(const int16_t *trames, size_t n);
 bool enceinte_la();
 uint32_t attente();                  // bytes not played yet
+
+// For the measuring bench (banc.h). All of it back to LIBRE and zeros afterwards.
+enum class Son : uint8_t { LIBRE, TENU, COUPE };       // as the game asks; it runs, on silence if need be; stopped at once
+void regle_son(Son s);
+// The sound's bitpool at most; packets of 2 or 3 Mbit/s only; hops this many MHz away from the Wi-Fi. 0: as usual.
+struct Air {
+  uint8_t bitpool, mbit, ecart;
+};
+void regle_air(const Air &a);
 }  // namespace bluetooth

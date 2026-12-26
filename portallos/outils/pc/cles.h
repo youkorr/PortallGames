@@ -196,4 +196,43 @@ esp_err_t esp_bt_gap_remove_bond_device(uint8_t *a);
 esp_err_t esp_bt_gap_read_remote_name(uint8_t *a);
 esp_err_t esp_bt_gap_pin_reply(uint8_t *a, bool oui, uint8_t n, uint8_t *pin);
 esp_err_t esp_bt_gap_ssp_confirm_reply(uint8_t *a, bool oui);
+typedef uint8_t esp_bt_gap_afh_channels[10];
+esp_err_t esp_bt_gap_set_afh_channels(esp_bt_gap_afh_channels c);
+esp_err_t esp_bt_gap_set_acl_pkt_types(esp_bd_addr_t a, uint16_t types);
+
+// The speaker: its sound (A2DP), and its buttons (AVRCP).
+enum { ESP_AVRC_PT_CMD_POWER = 0x40, ESP_AVRC_PT_CMD_VOL_UP, ESP_AVRC_PT_CMD_VOL_DOWN, ESP_AVRC_PT_CMD_MUTE };
+enum { ESP_AVRC_PT_CMD_STATE_PRESSED, ESP_AVRC_PT_CMD_STATE_RELEASED };
+enum { ESP_AVRC_PSTH_FILTER_ALLOWED_CMD, ESP_AVRC_PSTH_FILTER_SUPPORTED_CMD };
+struct esp_avrc_psth_bit_mask_t { uint16_t bits[8]; };
+enum esp_avrc_tg_cb_event_t { ESP_AVRC_TG_CONNECTION_STATE_EVT, ESP_AVRC_TG_PASSTHROUGH_CMD_EVT, ESP_AVRC_TG_SET_ABSOLUTE_VOLUME_CMD_EVT };
+union esp_avrc_tg_cb_param_t {
+  struct { bool connected; } conn_stat;
+  struct { uint8_t key_code, key_state; } psth_cmd;
+  struct { uint8_t volume; } set_abs_vol;
+};
+inline esp_err_t esp_avrc_tg_register_callback(void (*)(esp_avrc_tg_cb_event_t, esp_avrc_tg_cb_param_t *)) { return ESP_OK; }
+inline esp_err_t esp_avrc_tg_init() { return ESP_OK; }
+inline esp_err_t esp_avrc_tg_get_psth_cmd_filter(int, esp_avrc_psth_bit_mask_t *) { return ESP_OK; }
+inline esp_err_t esp_avrc_tg_set_psth_cmd_filter(int, const esp_avrc_psth_bit_mask_t *) { return ESP_OK; }
+enum esp_a2d_cb_event_t { ESP_A2D_CONNECTION_STATE_EVT, ESP_A2D_AUDIO_STATE_EVT, ESP_A2D_MEDIA_CTRL_ACK_EVT, ESP_A2D_PROF_STATE_EVT };
+enum { ESP_A2D_CONNECTION_STATE_DISCONNECTED, ESP_A2D_CONNECTION_STATE_CONNECTING, ESP_A2D_CONNECTION_STATE_CONNECTED };
+enum { ESP_A2D_DISC_RSN_NORMAL, ESP_A2D_DISC_RSN_ABNORMAL };
+enum { ESP_A2D_AUDIO_STATE_SUSPEND, ESP_A2D_AUDIO_STATE_STARTED };
+enum esp_a2d_media_ctrl_t { ESP_A2D_MEDIA_CTRL_NONE, ESP_A2D_MEDIA_CTRL_CHECK_SRC_RDY, ESP_A2D_MEDIA_CTRL_START, ESP_A2D_MEDIA_CTRL_SUSPEND };
+enum { ESP_A2D_MEDIA_CTRL_ACK_SUCCESS, ESP_A2D_MEDIA_CTRL_ACK_FAILURE };
+enum { ESP_A2D_INIT_SUCCESS = 1 };
+union esp_a2d_cb_param_t {
+  struct { int state; esp_bd_addr_t remote_bda; int disc_rsn; } conn_stat;
+  struct { int state; esp_bd_addr_t remote_bda; } audio_stat;
+  struct { int cmd, status; } media_ctrl_stat;
+  struct { int init_state; } a2d_prof_stat;
+};
+typedef void (*esp_a2d_cb_t)(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param);
+esp_err_t esp_a2d_register_callback(esp_a2d_cb_t f);
+esp_err_t esp_a2d_source_register_data_callback(int32_t (*f)(uint8_t *buf, int32_t len));
+esp_err_t esp_a2d_source_init();
+esp_err_t esp_a2d_source_connect(uint8_t *a);
+esp_err_t esp_a2d_source_disconnect(uint8_t *a);
+esp_err_t esp_a2d_media_ctrl(esp_a2d_media_ctrl_t quoi);
 inline uint32_t esp_bt_gap_get_cod_major_dev(uint32_t cod) { return cod >> 8 & 0x1f; }

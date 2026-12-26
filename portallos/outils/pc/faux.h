@@ -169,7 +169,11 @@ esp_err_t httpd_resp_send_500(httpd_req_t *r);
 #include <unistd.h>
 #ifndef MAQUETTE                     // for main/ only
 ssize_t faux_sendto(int fd, const void *b, size_t n, int drapeaux, const sockaddr *a, socklen_t k);
+ssize_t faux_recv(int fd, void *b, size_t n, int drapeaux);
+int faux_bind(int fd, const sockaddr *a, socklen_t k);
 FILE *faux_fopen(const char *nom, const char *mode);
 #define sendto faux_sendto
+#define recv faux_recv
+#define bind faux_bind
 #define fopen faux_fopen
 #endif

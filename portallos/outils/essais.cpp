@@ -12,6 +12,7 @@
 #include "../main/rythme.h"
 #include "../main/ui/pages.h"
 #include "hci_quirks.h"
+#include "radio.h"
 #include "serial_line.h"
 #include "usb_bluetooth.h"
 
@@ -685,7 +686,26 @@ static void essai_ligne() {
   printf("  ligne serie : %zu paquets, %zu octets touches, rien de perdu\n", recus.size(), touches);
 }
 
+// Bluetooth's channel k is 2402 + k MHz; Wi-Fi's 1 to 13 are 22 MHz wide around 2412 to 2472.
+static void essai_sauts() {
+  using esphome::usb_bluetooth::radio_map;
+  uint8_t m[10];
+  for (int canal = 0; canal < 16; canal++)
+    for (int mhz = 0; mhz <= 25; mhz++) {
+      radio_map((uint8_t)canal, (uint8_t)mhz, m);
+      const bool connu = canal >= 1 && canal <= 13 && mhz;
+      int n = 0, faux = 0;
+      for (int k = 0; k < 80; k++) {
+        const bool la = m[k / 8] >> k % 8 & 1;
+        n += la;
+        faux += la != (k < 79 && (!connu || abs(2402 + k - (2412 + 5 * (canal - 1))) > mhz));
+      }
+      VERIFIE(!faux && n >= 20, "canal %d, %d MHz : %d faux, %d canaux", canal, mhz, faux, n);
+    }
+}
+
 int main() {
+  essai_sauts();
   essai_comparaison();
   essai_vieilles_cles();
   essai_ligne();

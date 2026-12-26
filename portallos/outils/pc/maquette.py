@@ -24,7 +24,7 @@ la = Path(sys.argv[1]).resolve()
 # ── Build ─────────────────────────────────────────────────────────────────
 def fabrique():
     faux = la / 'faux'
-    main = [OS / 'main' / n for n in ('app_main.cpp', 'ecran.cpp', 'essai.cpp', 'etat.cpp', 'image.cpp', 'jpeg.cpp',
+    main = [OS / 'main' / n for n in ('app_main.cpp', 'banc.cpp', 'ecran.cpp', 'essai.cpp', 'etat.cpp', 'image.cpp', 'jpeg.cpp',
                                       'manettes.cpp', 'pad.cpp', 'reglages.cpp', 'retro.cpp', 'son.cpp', 'ui/pages.cpp',
                                       'ui/polices.cpp', 'ui/toile.cpp')]
     dossiers = [OS / 'main', OS / 'components/usb_bluetooth', OS / 'components/esphome/include', DEPOT / 'client']
@@ -65,7 +65,8 @@ def fabrique():
 if len(sys.argv) == 2:
     la.mkdir(parents=True, exist_ok=True)
     fabrique()
-    noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt', 'cles', 'plantages']
+    noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt', 'cles', 'plantages',
+            'banc', 'debit', 'debit_radio', 'oublie']
     t = time.monotonic()
     courent = [(n, subprocess.Popen([sys.executable, '-B', __file__, str(la), n])) for n in noms]
     rates = [n for n, p in courent if p.wait()]
@@ -659,6 +660,138 @@ def plantages():
     c = Carte('seul', garde=True)
     accueil(c)
     verifie('cle prete' in c.dit('page /etat'), 'le Bluetooth ne revient pas')
+    c.ferme()
+
+
+# The measuring bench, with Tower's own command.
+class Banc:
+    def __init__(self, port):
+        self.port = port
+
+    def demande(self, ligne):
+        with socket.create_connection(('127.0.0.1', self.port), 3) as s:
+            s.sendall(ligne.encode() + b'\n')
+            return s.recv(1000).decode().strip()
+
+    def ouvert(self):
+        try:
+            return self.demande('etat').startswith('ok')
+        except OSError:
+            return False
+
+    def carte(self, *mots, garde=True):
+        c = Carte(*mots, str(self.port), garde=garde)
+        if not garde:                            # « Mesures pendant le jeu »
+            c.ferme()
+            (c.d / 'nvs.pos.mesures').write_text('1')
+            c = Carte(*mots, str(self.port), garde=True)
+        accueil(c)
+        return c
+
+    def tower(self, *mots, pendant=None):
+        """Runs the command; the board is started again each time it asks for it. The board, its starts, what Tower prints"""
+        nom = la / sys.argv[2]
+        nom.with_suffix('.py').write_text(re.search(r"<<'PY'\n(.*?)\nPY\n", (DEPOT / 'downloads/PortallOS-debit.sh').read_text(), re.S)[1])
+        c, departs, debut = self.carte(*mots, garde=False), 1, time.monotonic()
+        with open(nom.with_suffix('.txt'), 'w') as f:
+            p = subprocess.Popen([sys.executable, '-B', '-u', str(nom.with_suffix('.py')), '127.0.0.1'], stdout=f, stderr=subprocess.STDOUT,
+                                 env={**os.environ, 'PG_VITE': '.1', 'PG_BANC': str(self.port)})
+            while p.poll() is None and time.monotonic() < debut + 100:
+                if c.p.poll() is not None:
+                    verifie(c.p.returncode == 42, f'code {c.p.returncode}')
+                    c, departs = self.carte(*mots), departs + 1
+                    c.photo(f'depart{departs}')
+                if pendant:
+                    pendant(c, time.monotonic() - debut)
+                time.sleep(.2)
+            verifie(p.poll() is not None, 'la commande de Tower ne finit pas')
+            p.poll() is None and p.kill()
+        time.sleep(1.5)
+        if c.p.poll() is not None:               # the last one: everything as usual again
+            c, departs = self.carte(*mots), departs + 1
+        texte = nom.with_suffix('.txt').read_text()
+        verifie(c.dit('usuel') == 'oui' and 'fenetre 32 ;' in c.dit('page /etat'), 'pas comme d’habitude apres')
+        print(sys.argv[2], ':', texte.split('--- ')[-1], flush=True)
+        return c, departs, texte
+
+
+def banc():
+    """It is shut until the measures are on and while a game runs, and takes nothing else than what it knows."""
+    b = Banc(5031)
+    c = Carte('5031')
+    accueil(c)
+    verifie(not b.ouvert(), 'il ecoute sans les mesures')
+    c.touche(826, 430)
+    c.touche(300, 431)
+    c.attend('le banc', b.ouvert, 5)
+    c.photo('reglages')
+    for faux in ('', 'son', 'son 2', 'son 1 1', 'recois 5', 'wifi 1 2 3', 'wifi 16 64 128', 'air 5 0 0', 'air 0 1 0', 'dbm 40', 'etats', 'x' * 60):
+        verifie(b.demande(faux) == 'non : quoi ?', f'« {faux} » : {b.demande(faux)}')
+    verifie(c.dit('usuel') == 'oui', 'une demande fausse a change quelque chose')
+    verifie('fenetre 32 ;' in c.dit('page /etat'), 'fenetre dans /etat')
+    c.dit('enceinte 0')
+    verifie(b.demande('son 1').startswith('non : pas d'), 'du son sans enceinte')
+    c.dit('enceinte 1')
+    for ligne in ('son 1', 'air 35 3 11', 'garde 1', 'dbm 11'):
+        verifie(b.demande(ligne) == 'ok', ligne)
+    verifie(c.dit('usuel') == 'non', 'rien n’a change')
+    # A game opens in the middle of a measure.
+    with socket.create_connection(('127.0.0.1', 5031), 3) as s:
+        s.sendall(b'recois 20000\n' + bytes(2000))
+        c.bouton('b')
+        time.sleep(.3)
+        c.touche(300, 400)
+        verifie(s.recv(100).decode().startswith('non : un jeu'), 'la mesure ne s’arrete pas')
+    c.attend('le banc se tait', lambda: not b.ouvert(), 5)
+    time.sleep(.5)
+    verifie(c.dit('usuel') == 'oui', 'le jeu ne trouve pas tout comme d’habitude')
+    c.port()
+    c.dit('doigts 200 200 400 200 600 200 800 200')
+    time.sleep(.2)
+    c.dit('doigts')
+    time.sleep(.3)
+    c.touche(930, 545)
+    c.attend('fin de partie', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    c.attend('le banc revient', b.ouvert, 5)
+    time.sleep(2.5)
+    c.ferme()
+
+
+def debit():
+    """The whole command, the C6's window being to blame."""
+    c, departs, texte = Banc(5032).tower()
+    lignes = re.findall(r'^ +(\d+) {4}(.{30}) *([\d,]+) ', texte, re.M)
+    verifie(len(lignes) == 13 and departs == 3, f'{len(lignes)} mesures, {departs} departs :\n{texte}')
+    verifie("CONCLUSION : c'était bien le réglage du sdkconfig" in texte, texte)
+    c.ferme()
+
+
+def debit_radio():
+    """The whole command, the radio being to blame; the speaker is away at first, and gone for a moment."""
+    def enceinte(c, t):
+        c.p.poll() is None and c.dit(f'enceinte {int(not (t < 4 or 12 < t < 15))}')
+    c, _, texte = Banc(5033).tower('radio', pendant=enceinte)
+    fin = texte.split('CONCLUSION')[-1]
+    verifie("le réglage du sdkconfig n'explique pas la perte" in fin and 'son loin du canal, et allégé' in fin, texte)
+    verifie('Connecte ton enceinte' in texte, texte)
+    c.ferme()
+
+
+def oublie():
+    """Tower goes away in the middle, the window on trial: a minute later the screen is as usual by itself."""
+    b = Banc(5034)
+    c = b.carte(garde=False)
+    c.attend('le banc', b.ouvert, 5)
+    verifie(b.demande('wifi 16 64 64') == 'ok', 'wifi')
+    verifie(c.p.wait(5) == 42, 'ne redemarre pas')
+    c = b.carte()
+    c.attend('le banc', b.ouvert, 5)
+    verifie("fenetre 64 (a l'essai)" in c.dit('page /etat'), 'fenetre 64')
+    verifie(b.demande('son 1') == 'ok', 'son')
+    t = c.redemarre(75, 'oublie')
+    verifie(t and 55 < t < 70, f'au bout de {t} s')
+    c = b.carte()
+    verifie('fenetre 32 ;' in c.dit('page /etat') and c.dit('usuel') == 'oui', 'pas comme d’habitude')
     c.ferme()
 
 

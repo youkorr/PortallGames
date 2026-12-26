@@ -438,10 +438,11 @@ void UsbBluetooth::a2dp_idle_tick_() {
    * alone asks every turn until then -- which is a line a second in the log
    * at best, and a command a second at a stack that has stopped answering at
    * worst. The test asserts the count rather than that it happened at all. */
-  if (this->a2dp_ctrl_asked_)
+  if (this->a2dp_ctrl_asked_ && (uint32_t) (at - this->a2dp_ctrl_at_) < A2DP_ANSWER_MS)  // PortallOS: or never answered
     return;
   if (this->a2dp_playing_ && quiet) {
     this->a2dp_ctrl_asked_ = true;
+    this->a2dp_ctrl_at_ = at;
     ESP_LOGI(TAG, "nothing has been played for %us, so the stream to the speaker is "
                   "suspended; it starts again by itself when there is sound",
              (unsigned) (A2DP_IDLE_MS / 1000));
@@ -451,6 +452,7 @@ void UsbBluetooth::a2dp_idle_tick_() {
     // START, which is the same door the first start goes through and the one
     // the callback is written against.
     this->a2dp_ctrl_asked_ = true;
+    this->a2dp_ctrl_at_ = at;
     esp_a2d_media_ctrl(ESP_A2D_MEDIA_CTRL_CHECK_SRC_RDY);
   }
 #endif
@@ -509,6 +511,15 @@ uint32_t UsbBluetooth::pcm_room() const {
 }
 
 void UsbBluetooth::note_waiting_to_play() { this->pcm_fed_at_ = millis(); }
+
+void UsbBluetooth::rest() { this->pcm_fed_at_ = millis() - A2DP_IDLE_MS - 1; }
+
+bool UsbBluetooth::speaker_address(uint8_t *addr) const {
+  if (!this->a2dp_open_)
+    return false;
+  memcpy(addr, this->open_sink_, 6);
+  return true;
+}
 
 uint32_t UsbBluetooth::pcm_queued() const {
 #if defined(CONFIG_BT_BLUEDROID_ENABLED) && defined(CONFIG_BT_A2DP_ENABLE)

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "banc.h"
 #include "bluetooth.h"
 #include "carte.h"
 #include "ecran.h"
@@ -391,6 +392,10 @@ static void tache(void *) {
       regarde();
     }
     if (a_ecrire && passe(ecrit_a)) range();
+    // The measuring bench: somebody at the screen turned the measures on, and nothing else is going on.
+    banc::permet(r.mesures && !jeu && !m.provisoire && m.reseau == Reseau::CONNECTE);
+    if (banc::mot(m.message, sizeof m.message)) message_fin = ms() + 12000;
+    if (banc::redemarrage()) redemarre();
     if (ms() > 60000) chutes = 0;
     suit_la_cle(jeu);
     if (!serveur && m.reseau == Reseau::CONNECTE) {
@@ -458,8 +463,11 @@ extern "C" void app_main(void) {
   reglages::lit_reseau(&r);
   etat::cache(r.ssid);
   etat::cache(r.secret);
-  reseau::lance(r.ssid, r.secret);
+  const reseau::Reception essaye = banc::reception();
+  if (essaye.fenetre) auto_fait = true;          // the bench goes on from Tower: no game in its way
+  reseau::lance(r.ssid, r.secret, essaye);
   memset(r.secret, 0, sizeof r.secret);
+  banc::lance();
   if (sans_bluetooth) dit("L’écran s’est arrêté trois fois de suite : il a démarré sans Bluetooth.");
   xTaskCreate(tache, "pages", 10240, nullptr, 4, nullptr);
 }

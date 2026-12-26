@@ -22,6 +22,7 @@
 #include "bluetooth.h"
 #include "cles.h"
 #include "hci_ledger.h"
+#include "reseau.h"
 #include "serial_dongle.h"
 #include "usb_bluetooth.h"
 
@@ -1007,6 +1008,122 @@ esp_err_t esp_bt_gap_read_remote_name(uint8_t *) { return ESP_OK; }
 esp_err_t esp_bt_gap_pin_reply(uint8_t *, bool, uint8_t, uint8_t *) { return ESP_OK; }
 esp_err_t esp_bt_gap_ssp_confirm_reply(uint8_t *, bool) { return ESP_OK; }
 
+// ── A speaker: it answers a while after it is asked, as Bluedroid tells it ──
+static struct {
+  mutex m;
+  esp_a2d_cb_t dit = nullptr;
+  int32_t (*donne)(uint8_t *, int32_t) = nullptr;
+  deque<pair<double, function<void()>>> suite;
+  bool la = false, joue = false;
+  int refus = 0, demandes = 0, departs = 0, arrets = 0, tirets = 0;      // tirets: 30 ms of sound sent
+  bool du_son = false;                                                   // something else than silence in the last one
+  uint8_t bitpool = 0;                                                   // what the encoder was told last
+  uint16_t paquets = 0;
+  Octets sauts;
+} enceinte;
+static const uint8_t ENCEINTE[6] = {0x46, 0xE8, 1, 2, 3, 4};
+struct Bitpools { uint8_t samp_freq, ch_mode, block_len, num_subbands, alloc_mthd, max_bitpool, min_bitpool; };
+extern "C" {
+bool __wrap_bta_av_co_audio_get_sbc_config(Bitpools *b, uint16_t *mtu);
+bool __real_bta_av_co_audio_get_sbc_config(Bitpools *b, uint16_t *mtu) {
+  *b = {0x20, 1, 0x10, 4, 1, 53, 2};
+  *mtu = 895;
+  return true;
+}
+void btc_a2dp_source_encoder_update() {                                  // Bluedroid does it at each start of the sound too
+  Bitpools b;
+  uint16_t mtu;
+  __wrap_bta_av_co_audio_get_sbc_config(&b, &mtu);
+  enceinte.bitpool = b.max_bitpool;
+}
+}
+static void bientot(double ms, const function<void()> &f) {
+  lock_guard<mutex> l(enceinte.m);
+  enceinte.suite.push_back({temps() + ms, f});
+}
+static void dit_enceinte(esp_a2d_cb_event_t e, const function<void(esp_a2d_cb_param_t &)> &met) {
+  esp_a2d_cb_param_t p = {};
+  met(p);
+  enceinte.dit(e, &p);
+}
+static void branche_enceinte(bool oui) {
+  bientot(0, [oui] {
+    enceinte.la = oui;
+    if (!oui) enceinte.joue = false;
+    dit_enceinte(ESP_A2D_CONNECTION_STATE_EVT, [&](auto &p) {
+      p.conn_stat.state = oui ? ESP_A2D_CONNECTION_STATE_CONNECTED : ESP_A2D_CONNECTION_STATE_DISCONNECTED;
+      memcpy(p.conn_stat.remote_bda, ENCEINTE, 6);
+    });
+  });
+}
+esp_err_t esp_a2d_register_callback(esp_a2d_cb_t f) {
+  enceinte.dit = f;
+  return ESP_OK;
+}
+esp_err_t esp_a2d_source_register_data_callback(int32_t (*f)(uint8_t *, int32_t)) {
+  enceinte.donne = f;
+  return ESP_OK;
+}
+esp_err_t esp_a2d_source_init() {
+  thread([] {                        // Bluedroid's own task: what was promised, in order, and the sound every 30 ms
+    for (double son = 0;; dors(1)) {
+      function<void()> f;
+      {
+        lock_guard<mutex> l(enceinte.m);
+        if (!enceinte.suite.empty() && enceinte.suite.front().first <= temps()) {
+          f = enceinte.suite.front().second;
+          enceinte.suite.pop_front();
+        }
+      }
+      if (f) f();
+      if (!enceinte.joue || temps() - son < 30) continue;
+      son = temps();
+      uint8_t b[5292];
+      if (enceinte.donne(b, sizeof b) != (int32_t)sizeof b) tombe("le son est coupé court");
+      enceinte.du_son = count(b, b + sizeof b, 0) != (long)sizeof b;
+      enceinte.tirets++;
+    }
+  }).detach();
+  bientot(5, [] { dit_enceinte(ESP_A2D_PROF_STATE_EVT, [](auto &p) { p.a2d_prof_stat.init_state = ESP_A2D_INIT_SUCCESS; }); });
+  return ESP_OK;
+}
+esp_err_t esp_a2d_source_connect(uint8_t *) { return ESP_OK; }
+esp_err_t esp_a2d_source_disconnect(uint8_t *) { return ESP_OK; }
+esp_err_t esp_a2d_media_ctrl(esp_a2d_media_ctrl_t quoi) {
+  enceinte.demandes++;
+  bientot(20, [quoi] {
+    const bool part = quoi == ESP_A2D_MEDIA_CTRL_START, reste = enceinte.joue;
+    bool oui = enceinte.la;
+    if (part && enceinte.refus) enceinte.refus--, oui = false;
+    dit_enceinte(ESP_A2D_MEDIA_CTRL_ACK_EVT, [&](auto &p) {
+      p.media_ctrl_stat.cmd = quoi;
+      p.media_ctrl_stat.status = oui ? ESP_A2D_MEDIA_CTRL_ACK_SUCCESS : ESP_A2D_MEDIA_CTRL_ACK_FAILURE;
+    });
+    if (!oui || quoi == ESP_A2D_MEDIA_CTRL_CHECK_SRC_RDY || part == reste) return;
+    if (part) btc_a2dp_source_encoder_update();
+    enceinte.joue = part;
+    (part ? enceinte.departs : enceinte.arrets)++;
+    dit_enceinte(ESP_A2D_AUDIO_STATE_EVT, [&](auto &p) { p.audio_stat.state = part ? ESP_A2D_AUDIO_STATE_STARTED : ESP_A2D_AUDIO_STATE_SUSPEND; });
+  });
+  return ESP_OK;
+}
+esp_err_t esp_bt_gap_set_afh_channels(esp_bt_gap_afh_channels c) {
+  enceinte.sauts.assign(c, c + 10);
+  return ESP_OK;
+}
+esp_err_t esp_bt_gap_set_acl_pkt_types(esp_bd_addr_t a, uint16_t types) {
+  if (!memcmp(a, ENCEINTE, 6)) enceinte.paquets = types;
+  return ESP_OK;
+}
+
+// The Wi-Fi, which the hops may be kept away from.
+namespace reseau {
+void etat(Etat *e) {
+  *e = {};
+  e->canal = 13;
+}
+}  // namespace reseau
+
 // ── The scenarios ─────────────────────────────────────────────────────────
 static UsbBluetooth *moteur;
 static atomic<unsigned> etats{0};      // every state it was ever seen in: what a screen that looks at the wrong moment shows
@@ -1400,6 +1517,66 @@ static void ecran() {
   VERIFIE(affiche(Cle::PROGRAMME, 16000), "une carte sans programme");
   VERIFIE(!vu().cle_dite[0], "%s", vu().cle_dite);
 }
+// The sound: held on silence, stopped at once, left to itself; a speaker that refuses to start; what the bench tries.
+static void son() {
+  static CleUsb p(TPLINK, 0x2357, 0x0604);
+  bluetooth::lance(false);
+  while (!usb.dit) dors(1);
+  branche(&p);
+  VERIFIE(affiche(Cle::PRETE, 9000), "démarrée");
+  const auto joue = [](bool oui, double ms) { return attend(ms, [&] { return enceinte.joue == oui && vu().joue == oui; }); };
+  dors(300);
+  VERIFIE(!bluetooth::enceinte_la() && !enceinte.demandes, "rien sans enceinte");
+  branche_enceinte(true);
+  VERIFIE(joue(true, 1500) >= 0, "le son part dès qu'elle est là");
+  VERIFIE(bluetooth::enceinte_la() && vu().nb_enceintes == 1 && vu().enceintes[0].la, "l'enceinte se voit");
+  bluetooth::regle_son(bluetooth::Son::COUPE);
+  double t = joue(false, 3000);
+  VERIFIE(t >= 0 && t < 700, "coupé tout de suite : %.0f ms", t);
+  VERIFIE(joue(true, 2000) < 0, "et le reste");
+  // A game's sound, without a word to the engine, starts it again; ten seconds after the last of it, it rests.
+  static const int16_t trames[882] = {1, -1, 2, -2};
+  for (int i = 0; i < 100; i++, dors(10)) bluetooth::joue(trames, 441);
+  VERIFIE(joue(true, 0) >= 0 && enceinte.du_son, "le jeu a son son");
+  t = joue(false, 14000);
+  VERIFIE(t > 9000 && t < 11500, "se tait au bout de %.0f ms", t);
+  // Held: longer than that, on silence.
+  bluetooth::regle_son(bluetooth::Son::TENU);
+  VERIFIE(joue(true, 2000) >= 0, "tenu");
+  int avant = enceinte.tirets;
+  VERIFIE(joue(false, 12000) < 0 && !enceinte.du_son, "et toujours, sur du silence");
+  VERIFIE(enceinte.tirets - avant > 300, "%d fois 30 ms de son en 12 s", enceinte.tirets - avant);
+  // On the air.
+  bluetooth::regle_air({35, 3, 11});
+  VERIFIE(attend(500, [] { return enceinte.bitpool == 35 && enceinte.paquets == 0x111A; }) >= 0, "bitpool %d, paquets %04x", enceinte.bitpool, enceinte.paquets);
+  VERIFIE(enceinte.sauts == Octets({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0, 0}), "loin du canal 13");
+  bluetooth::regle_son(bluetooth::Son::COUPE);
+  VERIFIE(joue(false, 1000) >= 0, "coupé");
+  bluetooth::regle_son(bluetooth::Son::TENU);
+  VERIFIE(joue(true, 1000) >= 0 && enceinte.bitpool == 35, "repart au même bitpool : %d", enceinte.bitpool);
+  bluetooth::regle_air({});
+  VERIFIE(attend(500, [] { return enceinte.bitpool == 53 && enceinte.paquets == 0xCC18; }) >= 0, "bitpool %d, paquets %04x", enceinte.bitpool, enceinte.paquets);
+  VERIFIE(enceinte.sauts == Octets({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F}), "partout");
+  // It refuses twice: asked again, a few seconds apart, and not all the time.
+  bluetooth::regle_son(bluetooth::Son::COUPE);
+  VERIFIE(joue(false, 1000) >= 0, "coupé");
+  enceinte.refus = 2;
+  avant = enceinte.demandes;
+  bluetooth::regle_son(bluetooth::Son::TENU);
+  t = joue(true, 12000);
+  VERIFIE(t > 7000 && t < 10000, "repart après deux refus : %.0f ms", t);
+  VERIFIE(enceinte.demandes - avant == 6, "%d demandes", enceinte.demandes - avant);
+  // Away and back.
+  branche_enceinte(false);
+  VERIFIE(attend(1000, [] { return !vu().joue && !vu().enceintes[0].la; }) >= 0, "partie");
+  bluetooth::regle_air({35, 0, 0});              // nobody to tell: no harm
+  dors(300);
+  branche_enceinte(true);
+  VERIFIE(joue(true, 2000) >= 0, "revenue, tenue");
+  bluetooth::regle_son(bluetooth::Son::LIBRE);
+  t = joue(false, 14000);
+  VERIFIE(t > 9000 && t < 11500, "à elle-même : se tait au bout de %.0f ms", t);
+}
 // Started without Bluetooth: nothing the pages or the sound ask for may need the engine.
 static void sans() {
   bluetooth::lance(true);
@@ -1408,6 +1585,8 @@ static void sans() {
     bluetooth::enceinte(0);
     bluetooth::oublie_enceinte(0);
     bluetooth::oublie_manette(0);
+    bluetooth::regle_son(bluetooth::Son::TENU);
+    bluetooth::regle_air({35, 3, 11});
   }
   static const int16_t silence[64] = {};
   bluetooth::joue(silence, 32);
@@ -1426,10 +1605,11 @@ int main(int n, char **v) {
       {"moderne", moderne}, {"csr", csr}, {"csr11_court", csr11_court}, {"csr11_statut", csr11_statut}, {"copie", copie},
       {"atom", atom}, {"atom_pertes", atom_pertes}, {"atom_chute", atom_chute}, {"ancien", ancien}, {"bavard", bavard},
       {"muet", muet}, {"autre", autre}, {"coupee", coupee}, {"reste_muette", reste_muette}, {"presse", presse},
-      {"ecran", ecran}, {"sans", sans}};
+      {"ecran", ecran}, {"son", son}, {"sans", sans}};
   if (quoi == "listes" && n > 3) listes(atoi(v[3]));
   else if (tous.count(quoi)) tous.at(quoi)();
   else return 2;
+  dors(100);                         // whoever writes the states down has seen the last one too
   const auto passe_par = [](Etat e) { return (etats >> (int)e & 1) != 0; };
   VERIFIE(passe_par(Etat::STUCK) == (quoi == "coupee" || quoi == "reste_muette"), "bloquée ?");
   VERIFIE(passe_par(Etat::OTHER) == (quoi == "autre" || quoi == "presse" || quoi == "ecran"), "une autre ?");

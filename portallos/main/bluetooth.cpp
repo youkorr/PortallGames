@@ -11,6 +11,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "manettes.h"
+#include "radio.h"
+#include "reseau.h"
 #include "serial_dongle.h"
 #include "usb_bluetooth.h"
 
@@ -23,9 +25,11 @@ static QueueHandle_t demandes;
 static SemaphoreHandle_t verrou;
 static Etat ici;
 struct Ordre {
-  enum Quoi : uint8_t { ASSOCIE, ENCEINTE, OUBLIE_ENCEINTE, OUBLIE_MANETTE } quoi;
-  uint8_t place;
+  enum Quoi : uint8_t { ASSOCIE, ENCEINTE, OUBLIE_ENCEINTE, OUBLIE_MANETTE, SON, AIR } quoi;
+  uint8_t place;             // SON: a Son
+  Air air;
 };
+static bool tenu;            // the sound runs whatever the game does
 // The rows shown, and the engine's slot of each.
 static uint8_t place_manette[MAX_MANETTES];
 
@@ -98,12 +102,25 @@ static void regarde() {
   xSemaphoreGive(verrou);
 }
 
+static void regle(const Air &a) {
+  uint8_t adresse[6];
+  reseau::Etat w;
+  reseau::etat(&w);
+  radio_bitpool(a.bitpool, moteur->speaker_playing());
+  radio_avoid(w.canal, a.ecart);
+  if (moteur->speaker_address(adresse)) radio_packets(adresse, a.mbit);
+}
 static void fais(const Ordre &o) {
   switch (o.quoi) {
     case Ordre::ASSOCIE: moteur->pair(); break;
     case Ordre::ENCEINTE: moteur->use_speaker(o.place); break;
     case Ordre::OUBLIE_ENCEINTE: moteur->forget_speaker_slot(o.place); break;
     case Ordre::OUBLIE_MANETTE: moteur->forget_input(o.place); break;
+    case Ordre::SON:
+      tenu = (Son)o.place == Son::TENU;
+      if ((Son)o.place == Son::COUPE) moteur->rest();
+      break;
+    case Ordre::AIR: regle(o.air); break;
   }
 }
 static void tache(void *) {
@@ -115,6 +132,7 @@ static void tache(void *) {
       fais(o);
       tour = 0;
     }
+    if (tenu) moteur->note_waiting_to_play();
     if (tour % 50 == 0) regarde();               // four times a second
     vTaskDelay(pdMS_TO_TICKS(5));
   }
@@ -152,7 +170,7 @@ void etat(Etat *e) {
   xSemaphoreGive(verrou);
 }
 static void demande(Ordre::Quoi quoi, int place) {
-  const Ordre o = {quoi, (uint8_t)place};
+  const Ordre o = {quoi, (uint8_t)place, {}};
   xQueueSend(demandes, &o, 0);
 }
 void associe() { demande(Ordre::ASSOCIE, 0); }
@@ -170,4 +188,10 @@ void joue(const int16_t *trames, size_t n) {
 }
 bool enceinte_la() { return moteur && moteur->speaker_connected(); }
 uint32_t attente() { return moteur ? moteur->pcm_queued() : 0; }
+
+void regle_son(Son s) { demande(Ordre::SON, (int)s); }
+void regle_air(const Air &a) {
+  const Ordre o = {Ordre::AIR, 0, a};
+  xQueueSend(demandes, &o, 0);
+}
 }  // namespace bluetooth

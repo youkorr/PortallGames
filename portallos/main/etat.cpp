@@ -158,6 +158,10 @@ static esp_err_t page_etat(httpd_req_t *r) {
       (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
   dit("Wi-Fi : puce %s, %s, canal %d, %d dBm, %u coupure(s), derniere raison %d\n", w.puce ? "presente" : "muette",
       w.connecte ? "connecte" : "pas connecte", w.canal, w.rssi, (unsigned)w.coupures, w.raison);
+  const reseau::Envois e = reseau::envois();
+  if (w.puce) dit("  reception : %d + %d tampons, fenetre %d%s ; envois : %u, dont %u jete(s), %u ms d'attente\n", w.reception.fixes,
+                  w.reception.dynamiques, w.reception.fenetre, w.d_essai ? " (a l'essai)" : "", (unsigned)e.paquets, (unsigned)e.jetes,
+                  (unsigned)e.attendu_ms);
   static const char *const cles[] = {"absente", "en demarrage", "prete", "autre que celle du demarrage", "bloquee au demarrage",
                                      "muette", "sans programme de cle", "coupee apres trois plantages"};
   dit("Bluetooth : cle %s, son %s\n", cles[(int)b.cle], b.joue ? "envoye" : "arrete");

@@ -5,7 +5,7 @@ set(ici "${CMAKE_CURRENT_LIST_DIR}")
 
 # No REQUIRES: main may use every component of the build.
 idf_component_register(
-  SRCS app_main.cpp bluetooth.cpp carte.c ecran.cpp essai.cpp etat.cpp image.cpp jpeg.cpp manettes.cpp pad.cpp
+  SRCS app_main.cpp banc.cpp bluetooth.cpp carte.c ecran.cpp essai.cpp etat.cpp image.cpp jpeg.cpp manettes.cpp pad.cpp
        reglages.cpp reseau.cpp retro.cpp son.cpp ui/pages.cpp ui/polices.cpp ui/toile.cpp "${client}/main.cpp"
   INCLUDE_DIRS .
   EMBED_FILES ui/heros.jpg)
