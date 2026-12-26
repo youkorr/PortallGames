@@ -13,7 +13,7 @@ prendre() {     # fichier, adresse, empreinte
   curl -fsSL -o "$W/$1" "$2" && echo "$3  $W/$1" | sha256sum -c --status || { echo "$1 : introuvable ou différent, rien n'est lancé."; exit 1; }
 }
 prendre papp_dev.py https://raw.githubusercontent.com/youkorr/ESP32_P4_Launcher/da46a6325e8eb0ea3c1f3e81730e2180b8bf9d64/tools/papp_dev.py ccca24a811b59e77df4f67c5db6fb2e1176c323970373a2ad9399e8727fc87eb
-prendre launcher.bin https://raw.githubusercontent.com/youkorr/PortallGames/e87f5ea25da8af0c1abd564d7638300e8d9f4fd0/downloads/PortallOS-0.1.0-waveshare7b.bin 0ea3b0f488fe6da752f06870342bbf1b794a9e9543208df9cbf23c8088faeae1
+prendre launcher.bin https://raw.githubusercontent.com/youkorr/PortallGames/c42c0d552ac91dfa9e4d5fa57fd865903a06e867/downloads/PortallOS-0.1.1-waveshare7b.bin 1a5b21e96b05d834cc33d823c993c6dc4caf7013848ac26312ba018b62f5f709
 cat > "$W/essai.py" <<'PY'
 # Lancé par PortallOS-essai.sh dans l'image de PortallRetro. Entrée : le journal de PortallRetro.
 import http.client, json, os, re, socket, struct, sys, threading, time, urllib.request
@@ -117,9 +117,19 @@ def installer():
 
 # ── L'essai : la prochaine chose à faire, d'après ce que l'écran dit de lui-même ──
 FAIT = r'avec ([\d.]+) Mbit/s, ([\d.]+) images/s, coeurs (\d+) et (\d+) %\s+sans ([\d.]+) Mbit/s, ([\d.]+) images/s, coeurs (\d+) et (\d+) %'
+CLES = {
+    'absente': "Branche ta clé Bluetooth dans la prise USB de l'écran : TP-Link, CSR ou Atom Lite.",
+    'en': "La clé démarre : quelques secondes.",
+    'autre': "Ce n'est pas la clé du démarrage : l'écran redémarre tout seul pour s'en servir. S'il ne le fait pas, touche la carte de l'enceinte, puis « Redémarrer l'écran ».",
+    'bloquee': "Le Bluetooth n'a pas fini de démarrer. Clé branchée, touche la carte de l'enceinte, puis « Redémarrer l'écran ». Si cela recommence, essaie une autre clé.",
+    'muette': "La clé est branchée mais ne dit rien. Retire-la, compte jusqu'à trois et remets-la.",
+    'sans': "Cette carte ESP32 n'a pas le programme de clé Bluetooth, en version 2 ou plus récente.",
+    'coupee': "L'écran a planté trois fois de suite et a démarré sans Bluetooth. Touche la carte de l'enceinte, puis « Redémarrer l'écran ».",
+}
 def suite_de(e):
     if '(pas encore garde)' in e: return "Si l'image est belle et que le toucher répond, touche « Garder PortallOS ». Sinon « Launcher de Gil »."
-    if 'cle prete' not in e: return "Branche la clé USB Bluetooth TP-Link (pas l'Atom, que PortallOS ne connaît pas)."
+    m = re.search(r'Bluetooth : cle (\w+)', e)
+    if not m or m[1] != 'prete': return CLES.get(m and m[1], CLES['absente'])
     if not re.search(r'enceinte \d : connectee', e): return "Touche la carte de l'enceinte, mets ton enceinte en mode association, puis touche « Associer un appareil ». La manette s'associe avec le même bouton."
     m = re.search(r'essai du son : en cours, etape (\d) sur (\d)', e)
     if m: return f"Essai du son, étape {m[1]} sur {m[2]} ({'avec le son' if phase[0] == 'avec' else 'son coupé exprès'}) : continue à jouer."
@@ -180,7 +190,7 @@ try:
         e = etat()
 except KeyboardInterrupt: print('\nArrêt demandé.')
 resultat(e or dernier, muet)
-if not muet: print("Pour revenir au launcher de Gil : Réglages, « Revenir au launcher de Gil ».")
+if not muet: print("Pour revenir au launcher de Gil : Réglages, « Revenir au launcher de Gil ». Si l'écran a été flashé par USB, il n'y est plus : reflashe son fichier complet.")
 sys.exit(code)
 PY
 # l'utilisateur du conteneur n'est pas root : il doit pouvoir lire ce dossier
