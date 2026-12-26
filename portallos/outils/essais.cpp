@@ -11,6 +11,7 @@
 #include "../main/pad.h"
 #include "../main/rythme.h"
 #include "../main/ui/pages.h"
+#include "aside.h"
 #include "hci_quirks.h"
 #include "radio.h"
 #include "serial_line.h"
@@ -704,8 +705,72 @@ static void essai_sauts() {
     }
 }
 
+// What the engine asks a dongle for itself: which event answers, a CSR's questions byte for byte, whose handle is whose,
+// and the sound's packets among the others.
+static void essai_a_part() {
+  using namespace esphome::usb_bluetooth;
+  const uint8_t *q = nullptr;
+  const uint8_t complet[] = {0x0E, 7, 1, 0x2D, 0x0C, 0, 0x42, 0, 0xEC}, statut[] = {0x0F, 4, 1, 1, 0, 0xFC}, vendeur[] = {0xFF, 4, 0xC2, 1, 0, 9};
+  VERIFIE(aside_answer(0x0C2D, complet, 9, &q) == 4 && q == complet + 5, "complet");
+  VERIFIE(aside_answer(0x0C2E, complet, 9, &q) < 0 && aside_answer(0x0C2D, complet, 8, &q) < 0, "une autre, ou coupé");
+  VERIFIE(aside_answer(HCI_CSR, statut, 6, &q) == 1 && q[0] == 1 && aside_answer(0x0C2D, statut, 6, &q) < 0, "refusé");
+  VERIFIE(aside_answer(HCI_CSR, vendeur, 6, &q) == 4 && q == vendeur + 2 && aside_answer(0x0C2D, vendeur, 6, &q) < 0, "du fabricant");
+  uint8_t c[CSR_LENGTH + 1] = {};
+  c[CSR_LENGTH] = 0xAA;
+  csr_question(true, 0x0102, CSR_POWER_MOST, -20, c);
+  static const uint8_t veut[] = {0xC2, 2, 0, 9, 0, 2, 1, 0x27, 0x68, 0, 0, 0xEC, 0xFF, 0, 0, 0, 0, 0, 0, 0xAA};
+  VERIFIE(!memcmp(c, veut, sizeof veut), "la question");
+  int8_t v = 0;
+  VERIFIE(!csr_value(c, CSR_LENGTH, CSR_POWER_MOST, &v), "une question n'est pas une réponse");
+  c[1] = 1;
+  VERIFIE(csr_value(c, CSR_LENGTH, CSR_POWER_MOST, &v) && v == -20, "%d", v);
+  VERIFIE(!csr_value(c, CSR_LENGTH, CSR_POWER_FIRST, &v) && !csr_value(c, 11, CSR_POWER_MOST, &v) && !csr_value(c, -1, CSR_POWER_MOST, &v), "autre ou courte");
+  c[9] = 4;
+  VERIFIE(!csr_value(c, CSR_LENGTH, CSR_POWER_MOST, &v), "refusée");
+
+  Links l;
+  const uint8_t a[6] = {0x46, 0xE8, 1, 2, 3, 4}, b[6] = {9, 9, 9, 9, 9, 9};
+  uint8_t ouvre[13] = {3, 11, 0, 0x42, 0x20, 4, 3, 2, 1, 0xE8, 0x46, 1, 0};
+  l.note(ouvre, 13);
+  VERIFIE(l.handle(a) == 0x042 && l.handle(b) < 0, "%d", l.handle(a));
+  ouvre[2] = 4;                                  // an attempt that failed, a voice channel: no link
+  ouvre[3] = 0x43;
+  l.note(ouvre, 13);
+  ouvre[2] = 0;
+  ouvre[11] = 0;
+  l.note(ouvre, 13);
+  VERIFIE(l.handle(a) == 0x042, "%d", l.handle(a));
+  const uint8_t autre[6] = {5, 4, 0, 0x41, 0, 0x13}, ferme[6] = {5, 4, 0, 0x42, 0, 0x13};
+  l.note(autre, 6);
+  VERIFIE(l.handle(a) == 0x042, "une autre se ferme");
+  l.note(ferme, 6);
+  VERIFIE(l.handle(a) < 0, "elle se ferme");
+  ouvre[11] = 1;
+  for (int i = 0; i < 30; i++) {                 // it never fills up
+    ouvre[3] = (uint8_t)i;
+    l.note(ouvre, 13);
+    VERIFIE(l.handle(a) >= 0, "liaison %d", i);
+    if (i < 6) continue;
+    uint8_t f[6] = {5, 4, 0, (uint8_t)(i - 6), 0, 0x13};
+    l.note(f, 6);
+  }
+  l.clear();
+  VERIFIE(l.handle(a) < 0, "la clé est partie");
+
+  SoundSieve s;
+  const auto garde = [&](uint8_t poignee, uint8_t bouts, uint16_t l2cap, bool voulu) {
+    uint8_t p[40] = {poignee, bouts, 36, 0, (uint8_t)l2cap, (uint8_t)(l2cap >> 8), 0x45, 0};
+    return s.keeps(p, sizeof p, voulu);
+  };
+  VERIFIE(garde(0x42, 0x20, 608, true) && garde(0x42, 0x10, 0, true) && garde(0x42, 0x10, 0, false), "le son, et la suite d'un paquet commencé");
+  VERIFIE(!garde(0x42, 0x20, 608, false) && !garde(0x42, 0x10, 0, true), "un paquet parti continue de partir");
+  VERIFIE(garde(0x42, 0x00, 128, true) && !garde(0x41, 0x10, 0, true), "la suite d'une autre liaison");
+  VERIFIE(!garde(0x42, 0x20, 127, true) && !s.keeps(ouvre, 3, true), "court");
+}
+
 int main() {
   essai_sauts();
+  essai_a_part();
   essai_comparaison();
   essai_vieilles_cles();
   essai_ligne();

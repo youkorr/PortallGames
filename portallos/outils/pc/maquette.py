@@ -66,7 +66,7 @@ if len(sys.argv) == 2:
     la.mkdir(parents=True, exist_ok=True)
     fabrique()
     noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt', 'cles', 'plantages',
-            'banc', 'debit', 'debit_programme', 'debit_court', 'oublie']
+            'banc', 'debit', 'debit_autre', 'debit_usb', 'debit_programme', 'debit_court', 'oublie']
     t = time.monotonic()
     courent = [(n, subprocess.Popen([sys.executable, '-B', __file__, str(la), n])) for n in noms]
     rates = [n for n, p in courent if p.wait()]
@@ -688,26 +688,20 @@ class Banc:
         accueil(c)
         return c
 
-    def tower(self, *mots, pendant=None, rallonge=True):
-        """Runs the command and answers it. The board, what Tower prints"""
+    def tower(self, *mots, pendant=None, garde=b'0\n'):
+        """Runs the command and answers its one question. The board, what Tower prints"""
         nom = la / sys.argv[2]
         nom.with_suffix('.py').write_text(re.search(r"<<'PY'\n(.*?)\nPY\n", (DEPOT / 'downloads/PortallOS-debit.sh').read_text(), re.S)[1])
-        c, debut, dites = self.carte(*mots, garde=False), time.monotonic(), 0
+        c, debut, dite = self.carte(*mots, garde=False), time.monotonic(), False
         with open(nom.with_suffix('.txt'), 'w') as f:
             p = subprocess.Popen([sys.executable, '-B', '-u', str(nom.with_suffix('.py')), '127.0.0.1'], stdin=subprocess.PIPE, stdout=f,
                                  stderr=subprocess.STDOUT, env={**os.environ, 'PG_VITE': '.1', 'PG_BANC': str(self.port)})
             p.stdin.write(b'\n')                 # what a pasted command leaves behind it
             p.stdin.flush()
             while p.poll() is None and time.monotonic() < debut + 100:
-                # First « 1 » with the dongle still where it was: it is asked again, and then moved.
-                if dites < nom.with_suffix('.txt').read_text().count('tape 1 et'):
-                    if dites and rallonge:
-                        c.dit('cle absente')
-                        time.sleep(.5)
-                        c.dit('loin 1')
-                        c.dit('cle prete')
-                    dites += 1
-                    p.stdin.write(b'1\n' if rallonge else b'0\n')
+                if not dite and 'Tape 1 et' in nom.with_suffix('.txt').read_text():
+                    dite = True
+                    p.stdin.write(garde)
                     p.stdin.flush()
                 if pendant:
                     pendant(c, time.monotonic() - debut)
@@ -731,14 +725,14 @@ def banc():
     c.touche(300, 431)
     c.attend('le banc', b.ouvert, 5)
     c.photo('reglages')
-    for faux in ('', 'son', 'son 2', 'son 1 1', 'recois 5', 'wifi 1 2 3', 'wifi 16 64 128', 'air 5 0 0', 'air 0 1 0', 'dbm 40', 'etats', 'x' * 60):
+    for faux in ('', 'son', 'son 2', 'son 1 1', 'recois 5', 'wifi 1 2 3', 'wifi 16 64 128', 'air 5 0 0', 'air 0 1 0', 'air 0 0 0 40', 'choisi 0 0 0', 'muet 3', 'dbm 40', 'etats', 'x' * 60):
         verifie(b.demande(faux) == 'non : quoi ?', f'« {faux} » : {b.demande(faux)}')
     verifie(c.dit('usuel') == 'oui', 'une demande fausse a change quelque chose')
     verifie('fenetre 32 ;' in c.dit('page /etat'), 'fenetre dans /etat')
     c.dit('enceinte 0')
     verifie(b.demande('son 1').startswith('non : pas d'), 'du son sans enceinte')
     c.dit('enceinte 1')
-    for ligne in ('son 1', 'air 35 3 11', 'garde 0', 'dbm 11'):
+    for ligne in ('son 1', 'air 35 3 11', 'air 35 3 11 -20', 'muet 1', 'garde 0', 'dbm 11'):
         verifie(b.demande(ligne) == 'ok', ligne)
     verifie(c.dit('usuel') == 'non', 'rien n’a change')
     # A game opens in the middle of a measure.
@@ -764,33 +758,67 @@ def banc():
 
 
 def lignes(texte):
-    return re.findall(r"^(contre l'écran|au bout de la rallonge) +(.{13}) *([\d,]+) ", texte, re.M)
+    """The measures of the table, in order: sans, avec, tout sauf la radio..."""
+    return [n.strip() for n in re.findall(r"^(\S.{19})[ \d,]{6} +\d+ kbit/s +\d+ kbit/s", texte, re.M)]
+
+
+SANS, AVEC, MUET, SEUL = 'sans le son', 'avec le son', 'tout sauf la radio', 'son fabriqué seul'
 
 
 def debit():
-    """The whole command, the dongle's radio being to blame: from afar it no longer is in the way."""
-    c, texte = Banc(5032).tower('radio')
+    """The dongle's radio being to blame, and one that lets itself be told: it is, that is kept, and undone afterwards."""
+    b = Banc(5032)
+    c, texte = b.tower('radio', 'csr', garde=b'\nquoi\n1\n')
     fin = texte.split('CONCLUSION')[-1]
-    verifie(len(lignes(texte)) == 9 and "n'a pas vu la clé se débrancher" in texte, texte)
-    verifie("c'est donc la radio de la clé" in fin and 'Un son allégé laisse passer' in fin, texte)
+    verifie(lignes(texte) == [SANS, AVEC, MUET, AVEC, MUET, SANS] + ['clé moins forte', 'les trois'] * 2 + [AVEC], texte)
+    verifie("c'est l'émission radio" in fin and 'Remède trouvé : la clé émet moins fort. ' in fin and "C'est gardé" in fin, texte)
+    verifie(c.dit('choix') == '0 0 0 -20', c.dit('choix'))
+    time.sleep(2.5)                              # on the flash, two seconds after
+    c.ferme()
+    c = b.carte('radio', 'csr')
+    verifie(c.dit('choix') == '0 0 0 -20', 'oublie au redemarrage : ' + c.dit('choix'))
+    c.attend('le banc', b.ouvert, 5)
+    r = subprocess.run([sys.executable, '-B', str(la / 'debit.py'), '127.0.0.1', 'normal'], capture_output=True, text=True,
+                       env={**os.environ, 'PG_BANC': str(b.port)}, timeout=30)
+    verifie(r.returncode == 0 and 'comme au début' in r.stdout and c.dit('choix') == '0 0 0 0', r.stdout + r.stderr)
+    c.ferme()
+
+
+def debit_autre():
+    """The radio again, of a dongle that has nothing to say of its strength; what helps is not wanted."""
+    c, texte = Banc(5036).tower('radio')
+    fin = texte.split('CONCLUSION')[-1]
+    verifie(lignes(texte) == [SANS, AVEC, MUET, AVEC, MUET, SANS] + ['loin du canal', 'loin, allégé'] * 2 + [AVEC], texte)
+    verifie("c'est l'émission radio" in fin and 'évite le canal du Wi-Fi et le son est allégé' in fin, texte)
+    verifie(c.dit('choix') == '0 0 0 0', c.dit('choix'))
+    c.ferme()
+
+
+def debit_usb():
+    """The USB's work being to blame."""
+    c, texte = Banc(5037).tower('usb', 'csr')
+    fin = texte.split('CONCLUSION')[-1]
+    verifie(lignes(texte) == [SANS, AVEC, MUET, AVEC, MUET, SANS, SEUL, SEUL], texte)
+    verifie("en cause, pas la radio" in fin and "c'est donc le travail de l'USB" in fin and 'Remède' not in fin, texte)
     c.ferme()
 
 
 def debit_programme():
-    """The program being to blame, wherever the dongle is; the speaker is away at first, and gone for a moment."""
+    """The rest of the program being to blame; the speaker is away at first, and gone for a moment."""
     def enceinte(c, t):
         c.dit(f'enceinte {int(not (t < 4 or 12 < t < 15))}')
     c, texte = Banc(5035).tower('programme', pendant=enceinte)
     fin = texte.split('CONCLUSION')[-1]
-    verifie(len(lignes(texte)) == 9 and "n'y change presque rien" in fin and 'donc la radio' not in fin, texte)
+    verifie(lignes(texte) == [SANS, AVEC, MUET, AVEC, MUET, SANS, SEUL, SEUL], texte)
+    verifie("en cause, pas la radio" in fin and "fabriquer le son suffit" in fin and 'Remède' not in fin, texte)
     c.ferme()
 
 
 def debit_court():
-    """Nothing to blame, and no cable at hand."""
-    c, texte = Banc(5033).tower(rallonge=False)
+    """Nothing to blame."""
+    c, texte = Banc(5033).tower()
     fin = texte.split('CONCLUSION')[-1]
-    verifie(len(lignes(texte)) == 6 and "n'a pas été fait" in fin and 'allégé laisse' not in fin, texte)
+    verifie(lignes(texte) == [SANS, AVEC, MUET, AVEC, MUET, SANS] and 'ne freine presque pas' in fin and 'Remède' not in fin, texte)
     c.ferme()
 
 

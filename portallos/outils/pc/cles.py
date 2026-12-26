@@ -18,7 +18,8 @@ OS = ICI.parent.parent
 MOTEUR = OS / 'components/usb_bluetooth'
 SHIM = OS / 'components/esphome'
 SCENARIOS = ('moderne', 'csr', 'csr11_court', 'csr11_statut', 'copie', 'atom', 'atom_pertes', 'atom_chute', 'ancien', 'bavard',
-             'muet', 'autre', 'coupee', 'reste_muette', 'presse', 'listes', 'ecran', 'son', 'sans')
+             'muet', 'autre', 'coupee', 'reste_muette', 'presse', 'listes', 'ecran', 'son', 'radio', 'radio_atom',
+             'sans')
 la = Path(sys.argv[1]).resolve()
 
 

@@ -34,12 +34,33 @@ void joue(const int16_t *trames, size_t n);
 bool enceinte_la();
 uint32_t attente();                  // bytes not played yet
 
-// For the measuring bench (banc.h). All of it back to LIBRE and zeros afterwards.
-enum class Son : uint8_t { LIBRE, TENU, COUPE };       // as the game asks; it runs, on silence if need be; stopped at once
-void regle_son(Son s);
-// The sound's bitpool at most; packets of 2 or 3 Mbit/s only; hops this many MHz away from the Wi-Fi. 0: as usual.
+// The sound's bitpool at most; packets of 2 or 3 Mbit/s only; hops this many MHz away from the Wi-Fi; a dongle that
+// sends at this many dBm at most, if it lets itself be told (a CSR's). 0: as usual.
 struct Air {
   uint8_t bitpool, mbit, ecart;
+  int8_t force;
+  bool operator==(const Air &o) const { return bitpool == o.bitpool && mbit == o.mbit && ecart == o.ecart && force == o.force; }
 };
+void choisit(const Air &a);          // from now on, whatever dongle or speaker comes
+Air choix();
+
+// For the measuring bench (banc.h). All of it back to LIBRE, choix() and NON afterwards.
+enum class Son : uint8_t { LIBRE, TENU, COUPE };       // as the game asks; it runs, on silence if need be; stopped at once
+void regle_son(Son s);
 void regle_air(const Air &a);
+// The sound is made and the radio sends none of it: the USB carries as much all the same, or nothing.
+enum class Muet : uint8_t { NON, USB, TOUT };
+void regle_muet(Muet m);
+struct Trafic {
+  uint32_t usb, radio;               // bytes given to the dongle since the start; of those, the ones it sends
+};
+Trafic trafic();
+// What the dongle says of itself and of the speaker's link: dBm, 0 to 255, dB, channels of 79. INCONNU: not a word.
+struct Lien {
+  static constexpr int16_t INCONNU = 999;
+  bool la;                           // a speaker is connected
+  int16_t depart, maxi, puissance, qualite, rssi, canaux;
+};
+bool lien(Lien *l);                  // some tenths of a second; false: no answer from the engine
+void rappelle();                     // hangs the speaker up; it is called back two seconds later
 }  // namespace bluetooth

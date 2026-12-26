@@ -657,8 +657,27 @@ static void met_cle(const string &x) {
   else FAUTE("cle %s", x.c_str());
 }
 static Son le_son = Son::LIBRE;
-static Air l_air;
+static Air l_air, le_choix;
+static Muet le_muet = Muet::NON;
+static bool csr;                     // it says how strong it sends, and lets itself be told
+static int8_t dbm_du_lien = 4;       // of the link that is up: a new one takes the dongle's
 static bool sonne();
+static Trafic donne;
+static double reste_usb, reste_radio;
+static int64_t donne_a;
+static void debite() {               // 41 000 bytes a second of sound, for the radio or in its place
+  const int64_t t = esp_timer_get_time();
+  const double son = sonne() ? (double)(t - donne_a) * (l_air.bitpool ? 0.0286 : 0.041) : 0;
+  donne_a = t;
+  reste_usb += le_muet == Muet::TOUT ? 0 : son;
+  reste_radio += le_muet == Muet::NON ? son : 0;
+  donne = {(uint32_t)reste_usb, (uint32_t)reste_radio};
+}
+Trafic trafic() {
+  lock_guard<mutex> l(m);
+  debite();
+  return donne;
+}
 static double attente_;              // bytes
 static int64_t quand, dernier_son;
 static uint64_t recus;
@@ -723,12 +742,45 @@ static bool sonne() {
 }
 void regle_son(Son s) {
   lock_guard<mutex> l(m);
+  debite();
   le_son = s;
   if (s == Son::COUPE) dernier_son = 0;
 }
 void regle_air(const Air &a) {
   lock_guard<mutex> l(m);
+  debite();
   l_air = a;
+}
+void choisit(const Air &a) {
+  le_choix = a;
+  regle_air(a);
+}
+Air choix() { return le_choix; }
+void regle_muet(Muet x) {
+  lock_guard<mutex> l(m);
+  debite();
+  le_muet = x;
+}
+bool lien(Lien *l) {
+  dors(60000);
+  lock_guard<mutex> x(m);
+  const int16_t force = !csr ? Lien::INCONNU : l_air.force ? l_air.force : 4;
+  const bool la = cle() && enceinte_;
+  *l = {la, force, force, (int16_t)(la && csr ? dbm_du_lien : (int)Lien::INCONNU), 255, 0, (int16_t)(l_air.ecart ? 57 : 79)};
+  return true;
+}
+void rappelle() {
+  thread([] {
+    {
+      lock_guard<mutex> l(m);
+      if (!cle() || !enceinte_) return;
+      enceinte_ = false;
+    }
+    dors(700000);
+    lock_guard<mutex> l(m);
+    enceinte_ = true;
+    if (csr) dbm_du_lien = l_air.force ? l_air.force : 4;
+  }).detach();
 }
 static atomic<int> demandes{0};
 void associe() { demandes++; }
@@ -779,15 +831,19 @@ static void bouton(const string &quoi) {
 }
 }  // namespace bluetooth
 
-// 34 Mbit/s without sound, 32 with it. A start's word can make the dongle's radio to blame, which its distance mends, or
-// the program, which nothing but a lighter sound does.
-static enum { PERSONNE, LA_RADIO, LE_PROGRAMME } fautif;
-static atomic<bool> au_loin;
+// 34 Mbit/s without sound, 32 with it. A start's word says what is to blame: the dongle's radio, less so when it sends
+// weaker or away from the Wi-Fi; the USB's work; or the whole of the program, whatever becomes of the sound.
+static enum { PERSONNE, LA_RADIO, L_USB, LE_PROGRAMME } fautif;
 static double mbits_radio() {
-  lock_guard<mutex> l(bluetooth::m);
-  if (!bluetooth::sonne()) return 34;
-  if (fautif == PERSONNE || (fautif == LA_RADIO && au_loin)) return 32;
-  return bluetooth::l_air.bitpool ? 25 : 20;
+  using namespace bluetooth;
+  lock_guard<mutex> l(m);
+  if (!sonne()) return 34;
+  switch (fautif) {
+    case LA_RADIO: return le_muet != Muet::NON ? 34 : dbm_du_lien < -15 ? (l_air.ecart ? 31 : 30) : l_air.bitpool ? 26 : l_air.ecart ? 21 : 19;
+    case L_USB: return le_muet == Muet::TOUT ? 33 : 19;
+    case LE_PROGRAMME: return 19;
+    default: return 32;
+  }
 }
 
 // ── The diagnostic page ───────────────────────────────────────────────────
@@ -863,7 +919,8 @@ static void photo(const string &nom) {
 }
 
 // folder, then: essai (not kept yet), seul (no other launcher), sanscarte, plante (after a crash), bloquee (the
-// dongle), radio (it is what slows the Wi-Fi down), a number (the bench's port)
+// dongle), csr (one that lets itself be told how strong to send), radio, usb, programme (what slows the Wi-Fi down), a
+// number (the bench's port)
 int main(int, char **v) {
   signal(SIGPIPE, SIG_IGN);
   DOSSIER = v[1];
@@ -875,7 +932,9 @@ int main(int, char **v) {
       attendue = "three crashes in a row";
     }
     if (!strcmp(*a, "sanscarte")) carte_la = false;
+    if (!strcmp(*a, "csr")) bluetooth::csr = true;
     if (!strcmp(*a, "radio")) fautif = LA_RADIO;
+    if (!strcmp(*a, "usb")) fautif = L_USB;
     if (!strcmp(*a, "programme")) fautif = LE_PROGRAMME;
     if (atoi(*a)) port_du_banc = atoi(*a);
     if (!strcmp(*a, "bloquee")) bluetooth::met_cle(*a);
@@ -909,16 +968,16 @@ int main(int, char **v) {
       lock_guard<mutex> l(bluetooth::m);
       (c == "manette" ? bluetooth::manette_ : bluetooth::enceinte_) = x == "1";
       puts("ok");
-    } else if (c == "loin") {        // the dongle, at the end of a cable
-      au_loin = x == "1";
-      puts("ok");
+    } else if (c == "choix") {       // what is kept for the sound
+      const auto a = bluetooth::choix();
+      printf("%d %d %d %d\n", a.bitpool, a.mbit, a.ecart, a.force);
     } else if (c == "cle") {
       bluetooth::met_cle(x);
       puts("ok");
     } else if (c == "usuel") {       // nothing of the bench is left
       lock_guard<mutex> l(bluetooth::m);
-      const auto &a = bluetooth::l_air;
-      puts(bluetooth::le_son == bluetooth::Son::LIBRE && !a.bitpool && !a.mbit && !a.ecart && reseau::garde_ && reseau::dbm_ == 20 ? "oui" : "non");
+      puts(bluetooth::le_son == bluetooth::Son::LIBRE && bluetooth::l_air == bluetooth::le_choix && bluetooth::le_muet == bluetooth::Muet::NON &&
+           reseau::garde_ && reseau::dbm_ == 20 ? "oui" : "non");
     } else if (c == "port") {
       lock_guard<mutex> l(annonce_m);
       printf("%s\n", annonce.empty() ? "aucun" : annonce.c_str());

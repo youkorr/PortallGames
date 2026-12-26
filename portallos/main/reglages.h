@@ -3,10 +3,12 @@
 // What survives a restart: the settings, and the Wi-Fi network read from the memory card.
 #pragma once
 #include <stdint.h>
+#include "bluetooth.h"
 
 struct Reglages {
   uint8_t luminosite = 80, volume = 80;          // percent
   bool auto_retro = false, mesures = false, deja_joue = false;
+  bluetooth::Air air = {};                       // what a measure of the bench found best for the sound
   char ssid[33] = "", secret[65] = "";           // never in a log nor on the diagnostic page
 };
 

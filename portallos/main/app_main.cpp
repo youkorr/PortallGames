@@ -395,6 +395,10 @@ static void tache(void *) {
     // The measuring bench: somebody at the screen turned the measures on, and nothing else is going on.
     banc::permet(r.mesures && !jeu && !m.provisoire && m.reseau == Reseau::CONNECTE);
     if (banc::mot(m.message, sizeof m.message)) message_fin = ms() + 12000;
+    if (banc::choix()) {
+      r.air = bluetooth::choix();
+      reglage_change();
+    }
     if (banc::redemarrage()) redemarre();
     if (ms() > 60000) chutes = 0;
     suit_la_cle(jeu);
@@ -458,6 +462,7 @@ extern "C" void app_main(void) {
   auto_fait = !r.auto_retro || m.provisoire;
   if (carte_toucher() != ESP_OK) ESP_LOGE(TAG, "the glass does not answer");
   retro::prepare();
+  bluetooth::choisit(r.air);
   bluetooth::lance(sans_bluetooth);
 
   reglages::lit_reseau(&r);

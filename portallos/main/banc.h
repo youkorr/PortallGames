@@ -5,11 +5,17 @@
 // connection.
 //
 // It listens only while « Mesures pendant le jeu » is on and no game runs. It says nothing private, keeps nothing on
-// the flash, and puts everything back when it is told "fin", when a game opens, or after a minute without a word.
+// the flash but what "choisi" chooses, and puts everything back when it is told "fin", when a game opens, or after a
+// minute without a word.
 //
 //   etat               version, channel, buffers, dongle, speaker, what was sent to the C6
 //   son 0|1            stops the sound at once, or holds it, on silence
-//   air B M E          the sound's bitpool at most, packets of M Mbit/s only, hops E MHz away from the Wi-Fi; 0: as usual
+//   air B M E P        the sound's bitpool at most, packets of M Mbit/s only, hops E MHz away from the Wi-Fi, a dongle that
+//                      sends at P dBm at most; 0: as usual
+//   muet 0|1|2         the sound is made and the radio sends none of it: 1, the USB carries as much all the same; 2, nothing
+//   lien               what the dongle says of its strength and of the speaker's link; 999: not a word
+//   rappelle           hangs the speaker up and waits until it is back
+//   choisi B M E P     air, for good
 //   garde 0|1          what the C6 has no room for: dropped after 12 ms, or waits
 //   dbm N              the C6 sends at N dBm at most
 //   recois MS          counts what follows, for that long after a first second
@@ -27,4 +33,5 @@ void lance();
 void permet(bool oui);                           // it may listen, now
 bool mot(char *vers, size_t place);              // something new for whoever looks at the screen
 bool redemarrage();                              // it asks for one
+bool choix();                                    // "choisi" was told: bluetooth::choix() is to be kept
 }  // namespace banc

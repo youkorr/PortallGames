@@ -501,6 +501,7 @@ class UsbBluetooth : public Component {
     DongleState state;
     bool serial;  ///< an ESP32 behind the USB-serial chip of its board
     uint16_t vendor, product;
+    uint16_t maker;         ///< the number of the company that made it, 0 unknown
     char name[40];          ///< what it calls itself, or its maker, or nothing
     const char *bluetooth;  ///< "5.1", or nullptr
     uint8_t firmware[3];    ///< of an ESP32
@@ -515,6 +516,39 @@ class UsbBluetooth : public Component {
   void rest();
   /// PortallOS: whose sound it is, false without a speaker.
   bool speaker_address(uint8_t *addr) const;
+
+  /* PortallOS: what a sound costs the Wi-Fi is work in this panel, on its USB, or on the air; these tell them apart.
+   * They ask the dongle, and wait for its answers: from the task that calls loop(), some tens of milliseconds. */
+  /// What becomes of the sound once Bluedroid has made it.
+  enum class Silent : uint8_t {
+    NO,         ///< the dongle plays it
+    USB_WORKS,  ///< nothing for the radio, and as many bytes to the dongle in commands that change nothing
+    ALL,        ///< it goes nowhere
+  };
+  void set_silent(Silent how);
+  /// Bytes given to the dongle since the start, and those of them that were for the radio. From any task.
+  struct Traffic {
+    uint32_t usb, air;
+  };
+  Traffic traffic() const;
+  /// How strong it sends, in dBm: where a link starts, and what it goes up to. Only a CSR's says, and lets itself be told.
+  struct Power {
+    int8_t first, most;
+  };
+  bool power(Power *now) const;
+  /// At most this many dBm, 0 for its own again. For the links to come, and until the dongle is unplugged.
+  bool limit_power(int8_t dbm);
+  /// The speaker's link as the dongle sees it; UNKNOWN is what it does not say. False without one.
+  struct SpeakerLink {
+    static constexpr int16_t UNKNOWN = 999;
+    int16_t power{UNKNOWN}, most{UNKNOWN};  ///< dBm, now and at most
+    int16_t quality{UNKNOWN};               ///< 0 to 255
+    int16_t rssi{UNKNOWN};                  ///< dB above or below where the dongle likes it, 0 inside
+    int16_t channels{UNKNOWN};              ///< of the 79, those it hops on
+  };
+  bool speaker_link(SpeakerLink *to);
+  /// Hangs the speaker up; it is called back two seconds later.
+  void call_speaker_again();
 
   /* PortallOS: a pad in a game is every stick and every button at once, not a
    * key now and then. The hook gets each report as it came, with the slot and
@@ -1048,6 +1082,9 @@ class UsbBluetooth : public Component {
    * leaves a connection with nothing behind it, which is the worst of both.
    * The input side's equivalent is InputDevice::open, one per slot. */
   uint8_t open_sink_[6]{};
+  // PortallOS: the dongle's own strength, read when it was first asked, and which dongle that was.
+  Power usual_{};
+  uint32_t usual_of_{0};
   /* Pairing suspends the reconnection clock and this is what puts it back, so
    * a scan that finds nothing does not cost a paired device its way home. */
   bool reconnect_paused_{false};

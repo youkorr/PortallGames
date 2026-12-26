@@ -24,7 +24,7 @@ static constexpr uint16_t PORT = 5030;
 static constexpr uint32_t OUBLI = 60000;         // ms without a word: nobody is there any more
 static constexpr size_t PLACE = 16 * 1024, MOT = 96;
 static constexpr int DBM = 20;                   // what the C6 sends at when nobody says anything
-static std::atomic<bool> permis{false}, a_redemarrer{false};
+static std::atomic<bool> permis{false}, a_redemarrer{false}, a_garder{false};
 static QueueHandle_t mots;
 static uint8_t *tampon;
 static bool touche, faible;                      // something is not as usual; the C6's strength neither
@@ -106,6 +106,7 @@ static void recois(int c, uint32_t duree) {
   size_t interne = SIZE_MAX;
   int vus = 0, sonores = 0;
   Charge avant = {};
+  bluetooth::Trafic donne = {};
   for (;;) {
     const int n = recv(c, tampon, PLACE, 0);
     const int64_t t = us();
@@ -120,6 +121,7 @@ static void recois(int c, uint32_t duree) {
       if (t - premier < 1000000) continue;
       debut = dernier = vu = t;
       avant = charge();
+      donne = bluetooth::trafic();
       continue;
     }
     if (n > 0) octets += (uint32_t)n;
@@ -134,10 +136,11 @@ static void recois(int c, uint32_t duree) {
     }
     if (t - debut < duree * 1000LL) continue;
     const Charge apres = charge();
+    const bluetooth::Trafic x = bluetooth::trafic();
     const uint32_t ms = (uint32_t)((t - debut) / 1000), dixiemes = (uint32_t)(octets * 8ULL / (ms * 100ULL));
-    repond(c, "ok octets=%u ms=%u silence=%u interne=%u coeurs=%d,%d son=%d", (unsigned)octets, (unsigned)ms,
+    repond(c, "ok octets=%u ms=%u silence=%u interne=%u coeurs=%d,%d son=%d usb=%u radio=%u", (unsigned)octets, (unsigned)ms,
            (unsigned)(silence / 1000), (unsigned)(vus ? interne / 1024 : 0), occupe(avant, apres, 0),
-           occupe(avant, apres, 1), vus ? sonores * 100 / vus : 0);
+           occupe(avant, apres, 1), vus ? sonores * 100 / vus : 0, (unsigned)(x.usb - donne.usb), (unsigned)(x.radio - donne.radio));
     montre("Essai du débit : %u,%u Mbit/s %s le son Bluetooth", (unsigned)(dixiemes / 10), (unsigned)(dixiemes % 10),
            sonores * 2 > vus ? "avec" : "sans");
     return;
@@ -161,9 +164,28 @@ static void etat(int c) {
   int la = 0;
   for (int i = 0; i < b.nb_enceintes; i++) la |= b.enceintes[i].la;
   const char *v = strchr(esp_app_get_description()->version, '-');
-  repond(c, "ok version=%s canal=%d dbm=%d reception=%d,%d,%d essai=%d cle=%04x:%04x prete=%d enceinte=%d joue=%d envois=%u jetes=%u attendu=%u garde=%d",
+  const bluetooth::Air a = bluetooth::choix();
+  repond(c, "ok version=%s canal=%d dbm=%d reception=%d,%d,%d essai=%d cle=%04x:%04x prete=%d enceinte=%d joue=%d envois=%u jetes=%u attendu=%u garde=%d choix=%d,%d,%d,%d",
          v ? v + 1 : "?", w.canal, w.rssi, w.reception.fixes, w.reception.dynamiques, w.reception.fenetre, w.d_essai, b.vid,
-         b.pid, b.cle == Cle::PRETE, la, b.joue, (unsigned)e.paquets, (unsigned)e.jetes, (unsigned)e.attendu_ms, e.gardes);
+         b.pid, b.cle == Cle::PRETE, la, b.joue, (unsigned)e.paquets, (unsigned)e.jetes, (unsigned)e.attendu_ms, e.gardes,
+         a.bitpool, a.mbit, a.ecart, a.force);
+}
+static void lien(int c) {
+  bluetooth::Lien l;
+  if (!bluetooth::lien(&l)) return repond(c, "non : la cle ne repond pas");
+  repond(c, "ok la=%d depart=%d maxi=%d puissance=%d qualite=%d rssi=%d canaux=%d", l.la, l.depart, l.maxi, l.puissance, l.qualite,
+         l.rssi, l.canaux);
+}
+static void rappelle(int c) {
+  if (!bluetooth::enceinte_la()) return repond(c, "non : pas d'enceinte");
+  bluetooth::rappelle();
+  bool partie = false;
+  for (const int64_t fin = us() + 25000000; us() < fin; vTaskDelay(pdMS_TO_TICKS(100))) {
+    const bool la = bluetooth::enceinte_la();
+    partie |= !la;
+    if (partie && la) return repond(c, "ok");
+  }
+  repond(c, "non : l'enceinte %s", partie ? "n'est pas revenue" : "n'a pas raccroche");
 }
 static void son(int c, bool oui) {
   if (oui && !bluetooth::enceinte_la()) return repond(c, "non : pas d'enceinte");
@@ -183,7 +205,8 @@ static void remet() {                            // all that needs no restart
   touche = false;
   ESP_LOGI(TAG, "everything as usual again");
   bluetooth::regle_son(bluetooth::Son::LIBRE);
-  bluetooth::regle_air({});
+  bluetooth::regle_muet(bluetooth::Muet::NON);
+  bluetooth::regle_air(bluetooth::choix());
   reseau::garde(-1);
   if (faible) faible = !reseau::puissance(DBM);
   montre("Essai du débit terminé.");
@@ -200,8 +223,8 @@ static bool entre(int v, int a, int b) { return v >= a && v <= b; }
 static void sert(int c) {
   char ligne[64], quoi[10] = "";
   if (!lit(c, ligne, sizeof ligne)) return;
-  int x = -1, y = -1, z = -1;
-  const int n = sscanf(ligne, "%9s %d %d %d", quoi, &x, &y, &z) - 1;
+  int x = -1, y = -1, z = -1, p = 0;
+  const int n = sscanf(ligne, "%9s %d %d %d %d", quoi, &x, &y, &z, &p) - 1;
   const auto est = [&](const char *nom, int nombres) { return !strcmp(quoi, nom) && n == nombres; };
   if (est("etat", 0)) return etat(c);
   if (est("fin", 0)) {
@@ -214,11 +237,24 @@ static void sert(int c) {
     touche = true;
     return son(c, x);
   }
-  if (est("air", 3) && (!x || entre(x, 10, 53)) && (!y || entre(y, 2, 3)) && entre(z, 0, 25)) {
+  const bool air = (!x || entre(x, 10, 53)) && (!y || entre(y, 2, 3)) && entre(z, 0, 25) && entre(p, -40, 20);
+  if ((est("air", 3) || est("air", 4)) && air) {
     touche = true;
-    bluetooth::regle_air({(uint8_t)x, (uint8_t)y, (uint8_t)z});
+    bluetooth::regle_air({(uint8_t)x, (uint8_t)y, (uint8_t)z, (int8_t)p});
     return repond(c, "ok");
   }
+  if (est("choisi", 4) && air) {
+    touche = a_garder = true;
+    bluetooth::choisit({(uint8_t)x, (uint8_t)y, (uint8_t)z, (int8_t)p});
+    return repond(c, "ok");
+  }
+  if (est("muet", 1) && entre(x, 0, 2)) {
+    touche = true;
+    bluetooth::regle_muet((bluetooth::Muet)x);
+    return repond(c, "ok");
+  }
+  if (est("lien", 0)) return lien(c);
+  if (est("rappelle", 0)) return rappelle(c);
   if (est("garde", 1) && entre(x, 0, 1)) {
     touche = true;
     reseau::garde(x);
@@ -297,4 +333,5 @@ bool mot(char *vers, size_t place) {
   return true;
 }
 bool redemarrage() { return a_redemarrer; }
+bool choix() { return a_garder.exchange(false); }
 }  // namespace banc

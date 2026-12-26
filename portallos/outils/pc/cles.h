@@ -39,7 +39,7 @@ typedef FauxTache *TaskHandle_t;
 QueueHandle_t xQueueCreate(unsigned n, unsigned taille);
 BaseType_t xQueueSend(QueueHandle_t q, const void *x, TickType_t t);
 BaseType_t xQueueReceive(QueueHandle_t q, void *x, TickType_t t);
-SemaphoreHandle_t xSemaphoreCreateMutex();
+SemaphoreHandle_t xSemaphoreCreateMutex(), xSemaphoreCreateBinary();
 BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t t);
 BaseType_t xSemaphoreGive(SemaphoreHandle_t s);
 BaseType_t xTaskCreate(void (*f)(void *), const char *nom, uint32_t pile, void *x, UBaseType_t p, TaskHandle_t *h);

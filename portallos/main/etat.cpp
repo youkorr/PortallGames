@@ -165,6 +165,8 @@ static esp_err_t page_etat(httpd_req_t *r) {
   static const char *const cles[] = {"absente", "en demarrage", "prete", "autre que celle du demarrage", "bloquee au demarrage",
                                      "muette", "sans programme de cle", "coupee apres trois plantages"};
   dit("Bluetooth : cle %s, son %s\n", cles[(int)b.cle], b.joue ? "envoye" : "arrete");
+  const bluetooth::Air x = bluetooth::choix();
+  if (!(x == bluetooth::Air{})) dit("  reglage garde : bitpool %d, %d Mbit/s, %d MHz d'ecart, %d dBm\n", x.bitpool, x.mbit, x.ecart, x.force);
   if (b.vid) dit("  cle %04x:%04x%s%s%s\n", b.vid, b.pid, b.cle_dite[0] ? ", " : "", b.cle_dite, b.le ? ", avec LE" : b.cle == Cle::PRETE ? ", sans LE" : "");
   if (b.serie) dit("  sa ligne : %u trou(s) rattrape(s), %u trame(s) abimee(s), %u debordement(s)\n", (unsigned)b.trous, (unsigned)b.abimees, (unsigned)b.debords);
   for (int i = 0; i < b.nb_enceintes; i++) dit("  enceinte %d : %s%s\n", i + 1, b.enceintes[i].la ? "connectee" : "absente", b.enceintes[i].choisi ? ", choisie" : "");

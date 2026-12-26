@@ -25,11 +25,15 @@ static QueueHandle_t demandes;
 static SemaphoreHandle_t verrou;
 static Etat ici;
 struct Ordre {
-  enum Quoi : uint8_t { ASSOCIE, ENCEINTE, OUBLIE_ENCEINTE, OUBLIE_MANETTE, SON, AIR } quoi;
-  uint8_t place;             // SON: a Son
+  enum Quoi : uint8_t { ASSOCIE, ENCEINTE, OUBLIE_ENCEINTE, OUBLIE_MANETTE, SON, AIR, MUET, LIEN, RAPPELLE } quoi;
+  uint8_t place;             // SON: a Son; MUET: a Muet
   Air air;
 };
 static bool tenu;            // the sound runs whatever the game does
+static Air choisi, voulu, mis;                   // for good, for now, and what the radio was told: the last two are the engine's task's
+static uint8_t canal_mis;                        // the Wi-Fi's, when it was told to keep away from it
+static Lien lien_lu;
+static uint32_t liens_lus;
 // The rows shown, and the engine's slot of each.
 static uint8_t place_manette[MAX_MANETTES];
 
@@ -102,13 +106,32 @@ static void regarde() {
   xSemaphoreGive(verrou);
 }
 
-static void regle(const Air &a) {
+// The radio is told what is wanted of it, and nothing it already knows: a dongle that comes and a link that opens know
+// nothing yet.
+static void suit_l_air() {
   uint8_t adresse[6];
+  const bool cle = moteur->dongle().state == UsbBluetooth::DongleState::READY;
+  if (!cle) mis.ecart = 0, mis.force = 0;
+  if (!moteur->speaker_address(adresse)) mis.mbit = 0;
+  else if (mis.mbit != voulu.mbit) radio_packets(adresse, mis.mbit = voulu.mbit);
+  if (mis.bitpool != voulu.bitpool) radio_bitpool(mis.bitpool = voulu.bitpool, moteur->speaker_playing());
+  if (!cle) return;
+  if (mis.force != voulu.force) moteur->limit_power(mis.force = voulu.force);
   reseau::Etat w;
   reseau::etat(&w);
-  radio_bitpool(a.bitpool, moteur->speaker_playing());
-  radio_avoid(w.canal, a.ecart);
-  if (moteur->speaker_address(adresse)) radio_packets(adresse, a.mbit);
+  if (mis.ecart != voulu.ecart || (voulu.ecart && canal_mis != w.canal)) radio_avoid(canal_mis = w.canal, mis.ecart = voulu.ecart);
+}
+static void regarde_lien() {
+  static constexpr int16_t RIEN = Lien::INCONNU;
+  static_assert(RIEN == UsbBluetooth::SpeakerLink::UNKNOWN);
+  UsbBluetooth::SpeakerLink l;
+  UsbBluetooth::Power p;
+  Lien x = {moteur->speaker_link(&l), RIEN, RIEN, l.power, l.quality, l.rssi, l.channels};
+  if (moteur->power(&p)) x.depart = p.first, x.maxi = p.most;
+  xSemaphoreTake(verrou, portMAX_DELAY);
+  lien_lu = x;
+  liens_lus++;
+  xSemaphoreGive(verrou);
 }
 static void fais(const Ordre &o) {
   switch (o.quoi) {
@@ -120,7 +143,10 @@ static void fais(const Ordre &o) {
       tenu = (Son)o.place == Son::TENU;
       if ((Son)o.place == Son::COUPE) moteur->rest();
       break;
-    case Ordre::AIR: regle(o.air); break;
+    case Ordre::AIR: voulu = o.air; break;
+    case Ordre::MUET: moteur->set_silent((UsbBluetooth::Silent)o.place); break;
+    case Ordre::LIEN: regarde_lien(); break;
+    case Ordre::RAPPELLE: moteur->call_speaker_again(); break;
   }
 }
 static void tache(void *) {
@@ -130,9 +156,11 @@ static void tache(void *) {
     Ordre o;
     while (xQueueReceive(demandes, &o, 0)) {
       fais(o);
+      if (o.quoi == Ordre::AIR) suit_l_air();
       tour = 0;
     }
     if (tenu) moteur->note_waiting_to_play();
+    if (tour % 20 == 0) suit_l_air();            // ten times: a link starts at the strength the dongle has by then
     if (tour % 50 == 0) regarde();               // four times a second
     vTaskDelay(pdMS_TO_TICKS(5));
   }
@@ -142,6 +170,7 @@ void lance(bool coupe) {
   manettes::lance();
   demandes = xQueueCreate(8, sizeof(Ordre));
   verrou = xSemaphoreCreateMutex();
+  voulu = choisi;
   if (coupe) {
     ici.cle = Cle::COUPEE;
     return;
@@ -194,4 +223,34 @@ void regle_air(const Air &a) {
   const Ordre o = {Ordre::AIR, 0, a};
   xQueueSend(demandes, &o, 0);
 }
+void choisit(const Air &a) {
+  choisi = a;
+  if (demandes) regle_air(a);                    // before the start, lance() takes it
+}
+Air choix() { return choisi; }
+void regle_muet(Muet m) {
+  static_assert((uint8_t)Muet::USB == (uint8_t)UsbBluetooth::Silent::USB_WORKS && (uint8_t)Muet::TOUT == (uint8_t)UsbBluetooth::Silent::ALL);
+  demande(Ordre::MUET, (int)m);
+}
+Trafic trafic() {
+  if (!moteur) return {};
+  const UsbBluetooth::Traffic t = moteur->traffic();
+  return {t.usb, t.air};
+}
+bool lien(Lien *l) {
+  xSemaphoreTake(verrou, portMAX_DELAY);
+  const uint32_t avant = liens_lus;
+  xSemaphoreGive(verrou);
+  demande(Ordre::LIEN, 0);
+  for (int i = 0; i < 100; i++) {
+    vTaskDelay(pdMS_TO_TICKS(50));
+    xSemaphoreTake(verrou, portMAX_DELAY);
+    const bool vu = liens_lus != avant;
+    if (vu) *l = lien_lu;
+    xSemaphoreGive(verrou);
+    if (vu) return true;
+  }
+  return false;
+}
+void rappelle() { demande(Ordre::RAPPELLE, 0); }
 }  // namespace bluetooth

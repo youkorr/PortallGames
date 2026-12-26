@@ -42,6 +42,7 @@
 
 #include <atomic>
 
+#include "aside.h"
 #include "hci_ledger.h"
 #include "hci_quirks.h"
 #include "serial_dongle.h"
@@ -61,6 +62,9 @@ static UsbBluetooth *g_instance = nullptr;
 static portMUX_TYPE g_dongle_lock = portMUX_INITIALIZER_UNLOCKED;
 // Around everything Bluedroid and the dongle say to each other: see g_ledger.
 static SemaphoreHandle_t g_ledger_lock = nullptr;
+// PortallOS: whose command is on its way to the dongle, Bluedroid's or ours, and ours has its answer. See ask().
+static SemaphoreHandle_t g_turn = nullptr;
+static SemaphoreHandle_t g_answered = nullptr;
 
 // Milliseconds since boot. It lives up here rather than beside the first
 // function that needed it, because setup() reads it too and C++ will not look
@@ -104,6 +108,8 @@ static const char *speed_name(uint8_t speed) {
 void UsbBluetooth::setup() {
   g_instance = this;
   g_ledger_lock = xSemaphoreCreateMutex();
+  g_turn = xSemaphoreCreateMutex();
+  g_answered = xSemaphoreCreateBinary();
 
   // Which register block is which is CherryUSB's to say. The high-speed one is
   // the default because that is where the sockets are: the Tab5's USB-A host
@@ -265,6 +271,7 @@ void UsbBluetooth::say_if_nothing_arrived_() {
 // interface number, and the command sitting in the data stage.
 
 static constexpr uint16_t HCI_RESET = 0x0C03;
+static constexpr uint16_t HCI_WRITE_LOCAL_NAME = 0x0C13;
 static constexpr uint16_t HCI_READ_LOCAL_NAME = 0x0C14;
 static constexpr uint16_t HCI_READ_LOCAL_VERSION = 0x1001;
 static constexpr uint16_t HCI_READ_LOCAL_FEATURES = 0x1003;
@@ -1319,6 +1326,13 @@ static HciQuirks g_quirks;
 static std::atomic<bool> g_stack_up{false};
 static std::atomic<bool> g_away{false};
 static uint32_t g_answered_away = 0;
+// PortallOS: under the same lock, what this engine asks for itself, and whose handle is whose.
+static struct {
+  uint16_t opcode;  // 0: nothing
+  uint8_t *to;
+  int room, got;
+} g_question;
+static Links g_links;
 static uint32_t g_acl_dropped_away = 0;
 // The readers still running. A dongle that comes back gets new ones, and they
 // must not share the frame buffers with the old ones for even one packet.
@@ -1409,6 +1423,7 @@ static void controller_lost(uint32_t generation, const char *noticed) {
   }
   const bool first = g_link.up;
   g_link.up = false;
+  g_links.clear();
   unsigned answered = 0;
   if (g_stack_up) {
     g_away = true;
@@ -1457,6 +1472,104 @@ static USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_rx_acl_pkt[512];
 // 64-byte line, not the one assembled by hand.
 static uint8_t g_rx_evt_frame[264];
 static uint8_t g_rx_acl_frame[1100];
+
+/* PortallOS: what this engine asks a dongle for itself, while Bluedroid runs on it.
+ *
+ * Both dongles measured here take one command at a time, and Bluedroid counts on having that one. So a question waits
+ * until Bluedroid has all its answers, holds its next command back for as long as it lasts -- some milliseconds -- and
+ * the answer goes no further than hand_event_up(). */
+struct Turn {
+  explicit Turn(bool wanted)
+      : mine(wanted && g_turn != nullptr && xSemaphoreTake(g_turn, pdMS_TO_TICKS(1000)) == pdTRUE) {}
+  ~Turn() {
+    if (this->mine)
+      xSemaphoreGive(g_turn);
+  }
+  const bool mine;
+};
+using Silent = UsbBluetooth::Silent;
+static std::atomic<Silent> g_silent{Silent::NO};
+static SoundSieve g_sieve;                                       // under the ledger's lock
+static std::atomic<int32_t> g_owed{0};                           // bytes the USB carries in the sound's place
+static std::atomic<uint32_t> g_usb_bytes{0}, g_air_bytes{0};     // given to the dongle; of those, for the radio
+
+static int own_command(uint16_t opcode, const uint8_t *params, uint8_t n) {
+  static USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t packet[264];
+  static USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t head[64];
+  const bool serial = g_link.serial;
+  uint8_t *p = packet;
+  if (serial)
+    *p++ = H4_COMMAND;
+  *p++ = (uint8_t) opcode;
+  *p++ = (uint8_t) (opcode >> 8);
+  *p++ = n;
+  memcpy(p, params, n);
+  g_usb_bytes += 3u + n;
+  if (serial)
+    return serial_send(packet, (uint16_t) (4 + n));
+  // Not the port's own setup packet: Bluedroid's sends fill that one before the transfer takes its turn.
+  struct usb_setup_packet *setup = (struct usb_setup_packet *) head;
+  setup->bmRequestType = USB_REQUEST_DIR_OUT | USB_REQUEST_CLASS | USB_REQUEST_RECIPIENT_DEVICE;
+  setup->bRequest = 0x00;
+  setup->wValue = 0;
+  setup->wIndex = g_link.intf;
+  setup->wLength = (uint16_t) (3 + n);
+  return usbh_control_transfer(g_link.hport, setup, packet);
+}
+
+// What came back, from its status on, and how much of it; -1: nothing, or no dongle to ask.
+static int ask(uint16_t opcode, const uint8_t *params, uint8_t n, uint8_t *to, int room, uint32_t ms) {
+  const Turn turn(true);
+  bool ours = false;
+  for (uint32_t waited = 0; turn.mine && !ours && waited <= ms; waited += 2) {
+    if (waited != 0)
+      vTaskDelay(pdMS_TO_TICKS(2));
+    ledger_lock();
+    const bool there = g_stack_up && g_link.up;
+    ours = there && g_ledger.waiting() == 0;
+    if (ours) {
+      xSemaphoreTake(g_answered, 0);  // the answer to a question that was given up
+      g_question = {opcode, to, room, -1};
+    }
+    ledger_unlock();
+    if (!there)
+      return -1;
+  }
+  if (!ours)
+    return -1;
+  if (own_command(opcode, params, n) >= 0)
+    xSemaphoreTake(g_answered, pdMS_TO_TICKS(ms));
+  ledger_lock();
+  g_question.opcode = 0;
+  const int got = g_question.got;
+  ledger_unlock();
+  return got;
+}
+
+// Silent::USB_WORKS: as many bytes as the sound would have been, in commands that give the dongle the name it has.
+static void work_task(void *) {
+  static uint8_t name[258];
+  for (;;) {
+    if (g_silent != Silent::USB_WORKS || g_owed <= 0) {
+      vTaskDelay(pdMS_TO_TICKS(g_silent == Silent::USB_WORKS ? 1 : 50));
+      continue;
+    }
+    if (le16(name) != HCI_WRITE_LOCAL_NAME) {
+      ledger_lock();
+      for (size_t i = 0; g_ledger.kept_command(i, name) != 0 && le16(name) != HCI_WRITE_LOCAL_NAME; i++) {
+      }
+      ledger_unlock();
+      if (le16(name) != HCI_WRITE_LOCAL_NAME) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        continue;
+      }
+    }
+    uint8_t status;
+    if (ask(HCI_WRITE_LOCAL_NAME, name + 3, name[2], &status, 1, 200) < 0)
+      vTaskDelay(pdMS_TO_TICKS(20));
+    g_owed -= 3 + name[2];
+  }
+}
 
 // One urb per endpoint, kept for the life of the link, because CherryUSB
 // stores the DATA0/DATA1 toggle IN THE URB. The event reader deliberately
@@ -1581,6 +1694,7 @@ static void hci_drv_send(uint8_t *data, uint16_t len) {
   const uint8_t kind = data[0];
   const uint8_t *body = data + 1;
   const uint16_t body_len = (uint16_t) (len - 1);
+  const Turn turn(kind == H4_COMMAND);  // PortallOS
 
   // One look, under the lock, at which dongle this goes to -- or whether it
   // goes to none and is answered here.
@@ -1602,7 +1716,22 @@ static void hci_drv_send(uint8_t *data, uint16_t len) {
   const uint32_t generation = g_link.generation;
   if (kind == H4_COMMAND)
     g_ledger.note_sent(body, body_len, now_ms());
+  // PortallOS: a sound that is only being measured goes no further, and Bluedroid has its credit back.
+  const bool kept = kind == H4_ACL && g_sieve.keeps(body, body_len, g_silent != Silent::NO);
+  if (kept) {
+    const uint8_t done[7] = {0x13, 5, 1, body[0], (uint8_t) (body[1] & 0x0F), 1, 0};
+    outbox_put(done, sizeof(done), nullptr);
+  }
   ledger_unlock();
+  if (kept) {
+    if (g_silent == Silent::USB_WORKS)
+      g_owed += body_len;
+    return;
+  }
+  if (kind != H4_SCO)
+    g_usb_bytes += body_len;
+  if (kind == H4_ACL)
+    g_air_bytes += body_len;
 
   if (g_link.serial && kind != H4_SCO) {
     // Whole, as it is. A line that takes nothing more is noticed from the
@@ -1703,6 +1832,17 @@ static void hand_event_up(uint16_t len, uint32_t generation) {
     ledger_unlock();
     return;
   }
+  const uint8_t *what = nullptr;
+  const int found = g_question.opcode != 0 ? aside_answer(g_question.opcode, &g_rx_evt_frame[1], len, &what) : -1;
+  if (found >= 0) {
+    g_question.got = found < g_question.room ? found : g_question.room;
+    memcpy(g_question.to, what, (size_t) g_question.got);
+    g_question.opcode = 0;
+    ledger_unlock();
+    xSemaphoreGive(g_answered);
+    return;
+  }
+  g_links.note(&g_rx_evt_frame[1], len);
   len = g_quirks.event(&g_rx_evt_frame[1], len, (uint16_t) (sizeof(g_rx_evt_frame) - 1));
   g_ledger.note_received(&g_rx_evt_frame[1], len);
   ledger_unlock();
@@ -1753,8 +1893,8 @@ static void hci_event_task(void *arg) {
         controller_lost(generation, "its event endpoint is gone");
         break;
       }
-      // Silence, not a lost frame: what has been read is kept.
-      vTaskDelay(pdMS_TO_TICKS(5));
+      // Silence, not a lost frame: what has been read is kept. PortallOS: work_task() waits for an answer each time.
+      vTaskDelay(pdMS_TO_TICKS(g_silent == Silent::USB_WORKS ? 1 : 5));
       continue;
     }
     if (g_event_urb.actual_length <= 0) {
@@ -1849,6 +1989,82 @@ static void hci_acl_task(void *arg) {
   vTaskDelete(nullptr);
 }
 
+void UsbBluetooth::set_silent(Silent how) {
+  static bool working;
+  g_owed = 0;
+  g_silent = how;
+  if (how == Silent::USB_WORKS && !working)
+    working = xTaskCreatePinnedToCore(work_task, "usb_bluetooth_usb", 4096, nullptr, 20, nullptr, 0) == pdPASS;
+}
+
+UsbBluetooth::Traffic UsbBluetooth::traffic() const { return {g_usb_bytes, g_air_bytes}; }
+
+static bool csr_ask(bool write, uint16_t variable, int8_t *value) {
+  static uint16_t sequence;
+  uint8_t question[CSR_LENGTH], answer[32];
+  csr_question(write, ++sequence, variable, *value, question);
+  const int n = ask(HCI_CSR, question, sizeof(question), answer, sizeof(answer), 300);
+  return csr_value(answer, n, variable, value);
+}
+
+bool UsbBluetooth::power(Power *now) const {
+  return this->dongle().maker == MAKER_CSR && csr_ask(false, CSR_POWER_FIRST, &now->first) &&
+         csr_ask(false, CSR_POWER_MOST, &now->most);
+}
+
+bool UsbBluetooth::limit_power(int8_t dbm) {
+  Power now;
+  if (!this->power(&now))
+    return false;
+  if (this->usual_of_ != g_link.generation) {
+    this->usual_of_ = g_link.generation;
+    this->usual_ = now;
+  }
+  Power to = this->usual_;
+  if (dbm != 0 && dbm < to.first)
+    to.first = dbm;
+  if (dbm != 0 && dbm < to.most)
+    to.most = dbm;
+  // Where a link starts never stands above what it goes up to.
+  const bool down = to.first < now.first;
+  int8_t first = to.first, most = to.most;
+  const bool told = down ? csr_ask(true, CSR_POWER_FIRST, &first) && csr_ask(true, CSR_POWER_MOST, &most)
+                         : csr_ask(true, CSR_POWER_MOST, &most) && csr_ask(true, CSR_POWER_FIRST, &first);
+  const bool done = told && this->power(&now) && now.first == to.first && now.most == to.most;
+  ESP_LOGI(TAG, "the dongle starts a link at %d dBm and goes up to %d%s", now.first, now.most,
+           done ? "" : ", which is not what it was told");
+  return done;
+}
+
+bool UsbBluetooth::speaker_link(SpeakerLink *to) {
+  uint8_t addr[6], a[16];
+  if (!this->speaker_address(addr))
+    return false;
+  ledger_lock();
+  const int handle = g_links.handle(addr);
+  ledger_unlock();
+  if (handle < 0)
+    return false;
+  *to = {};
+  uint8_t q[3] = {(uint8_t) handle, (uint8_t) (handle >> 8), 0};
+  // Read Transmit Power Level (now, then the most), Read Link Quality, Read RSSI, Read AFH Channel Map.
+  if (ask(0x0C2D, q, 3, a, sizeof(a), 300) >= 4 && a[0] == 0)
+    to->power = (int8_t) a[3];
+  q[2] = 1;
+  if (ask(0x0C2D, q, 3, a, sizeof(a), 300) >= 4 && a[0] == 0)
+    to->most = (int8_t) a[3];
+  if (ask(0x1403, q, 2, a, sizeof(a), 300) >= 4 && a[0] == 0)
+    to->quality = a[3];
+  if (ask(0x1405, q, 2, a, sizeof(a), 300) >= 4 && a[0] == 0)
+    to->rssi = (int8_t) a[3];
+  if (ask(0x1406, q, 2, a, sizeof(a), 300) >= 14 && a[0] == 0) {
+    to->channels = a[3] == 0 ? 79 : 0;  // no hopping around anything
+    for (int i = 0; a[3] != 0 && i < 79; i++)
+      to->channels = (int16_t) (to->channels + ((a[4 + i / 8] >> (i % 8)) & 1));
+  }
+  return true;
+}
+
 // The two readers, for the dongle g_link names now. False when even the event
 // reader could not be started, which leaves nothing to answer Bluedroid.
 static bool start_readers() {
@@ -1879,6 +2095,11 @@ static bool start_readers() {
 #else
 bool UsbBluetooth::runs_elsewhere_(const struct usbh_hubport *hport) const { return false; }
 void UsbBluetooth::unplugged_() {}
+void UsbBluetooth::set_silent(Silent how) {}
+UsbBluetooth::Traffic UsbBluetooth::traffic() const { return {}; }
+bool UsbBluetooth::power(Power *now) const { return false; }
+bool UsbBluetooth::limit_power(int8_t dbm) { return false; }
+bool UsbBluetooth::speaker_link(SpeakerLink *to) { return false; }
 #endif  // CONFIG_BT_BLUEDROID_ENABLED
 
 // Hands the dongle to Bluedroid, in the one order Espressif's header allows:
@@ -2502,6 +2723,7 @@ bool UsbBluetooth::question_(struct usbh_hubport *hport, uint8_t intf, struct us
     const char *maker = maker_name(manufacturer);
     taskENTER_CRITICAL(&g_dongle_lock);
     this->dongle_.bluetooth = release;
+    this->dongle_.maker = manufacturer;
     if (maker != nullptr)
       strlcpy(this->dongle_.name, maker, sizeof(this->dongle_.name));
     taskEXIT_CRITICAL(&g_dongle_lock);

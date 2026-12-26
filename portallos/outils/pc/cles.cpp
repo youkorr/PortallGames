@@ -4,6 +4,7 @@
 // that is only its start, its credits and its asserts (ESP-IDF v5.5.6: controller.c, hci_layer.c, hci_packet_parser.c,
 // l2c_utils.c). cles.py builds it and runs every scenario: cles <folder> <scenario> [step].
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -118,6 +119,7 @@ SemaphoreHandle_t xSemaphoreCreateMutex() {
   xQueueSend(q, "", 0);
   return q;
 }
+SemaphoreHandle_t xSemaphoreCreateBinary() { return xQueueCreate(1, 0); }
 BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t t) { return xQueueReceive(s, nullptr, t); }
 BaseType_t xSemaphoreGive(SemaphoreHandle_t s) { return xQueueSend(s, "", 0); }
 BaseType_t xTaskCreate(void (*f)(void *), const char *, uint32_t, void *x, UBaseType_t, TaskHandle_t *h) {
@@ -247,6 +249,7 @@ static const Radio COPIE = {6, 10, "CSR8510 A10", {0x00, 0x1A, 0x7D, 0xDA, 0x71,
 static const Radio ESP32 = {8, 96, "ESP32", {0x24, 0x0A, 0xC4, 0x01, 0x02, 0x03},
   {{0xBF, 0xEE, 0xCD, 0xFE, 0xDB, 0xFF, 0x7B, 0x87}, {}, {0x01, 0x03, 0, 0, 0, 0, 0, 0}}, 2, 1021, 9, 10, Radio::COURT, {}, {}};
 
+[[noreturn]] static void tombe(const char *quoi);
 struct Controleur {
   Radio r;
   function<void(const Octets &)> evt, acl;
@@ -255,6 +258,8 @@ struct Controleur {
   vector<Octets> dits;               // every event it gave
   deque<pair<double, Octets>> tard;
   bool ssp = false, le = false;
+  int8_t depart = 4, maxi = 4, lien = 4;                          // dBm: a CSR's own, and what the last link started at
+  size_t emis = 0;                                                // bytes for the radio
 
   explicit Controleur(const Radio &quoi) : r(quoi) {}
   void dit(const Octets &e) {
@@ -298,6 +303,24 @@ struct Controleur {
     }
     Octets x;
     switch (op) {
+      case 0xFC00: {                                              // CSR's own: an event of its own, and nothing else
+        x.assign(c, c + n);
+        x[0] = 0xFF;
+        x.erase(x.begin() + 1, x.begin() + 2);                    // code, length, C2, type, words, sequence, variable, status, value
+        if (n != 22 || x[1] != 19 || x[2] != 0xC2 || (x[3] | x[4]) & ~2 || x[5] != 9) tombe("une question mal faite à la CSR");
+        const uint16_t quoi = (uint16_t)(x[9] | x[10] << 8);
+        int8_t *v = quoi == 0x6827 ? &maxi : quoi == 0x682B ? &depart : nullptr;
+        if (v && x[3] == 2) *v = (int8_t)x[13];
+        if (depart > maxi) tombe("une liaison partirait plus fort que le maximum");
+        x[3] = 1;
+        if (!v) x[11] = 4;
+        else x[13] = (uint8_t)*v, x[14] = *v < 0 ? 0xFF : 0;
+        return dit(x);
+      }
+      case 0x0C2D: return complet(op, 0, {c[3], c[4], (uint8_t)(c[5] ? maxi : lien)});
+      case 0x1403: return complet(op, 0, {c[3], c[4], 200});
+      case 0x1405: return complet(op, 0, {c[3], c[4], (uint8_t)-3});
+      case 0x1406: return complet(op, 0, {c[3], c[4], 1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0, 0});
       case 0x0C03: remet(); return complet(op, 0);
       case 0x0C14:
         x.assign(r.nom, r.nom + strlen(r.nom));
@@ -329,6 +352,7 @@ struct Controleur {
       case 0x2023: return complet(op, 0, {27, 0, 0x48, 1});
       case 0x202A: return complet(op, 0, {5});
       case 0x0405: {
+        lien = depart;
         statut(op, 0);
         Octets e = {3, 11, 0, 0x42, 0};
         e.insert(e.end(), c + 3, c + 9);
@@ -342,6 +366,7 @@ struct Controleur {
     }
   }
   void donnees(const uint8_t *d, size_t n) {                      // back where it comes from
+    emis += n;
     dit({0x13, 5, 1, d[0], (uint8_t)(d[1] & 0x0F), 1, 0});
     Octets e(d, d + n);
     e[1] = (uint8_t)((e[1] & 0x0F) | 0x20);
@@ -384,6 +409,7 @@ struct CleUsb : Peripherique {
     acls.clear();
     monte.clear();
     c.remet();
+    c.depart = c.maxi = 4;
   }
   int controle(const usb_setup_packet &s, const uint8_t *d) override {
     if (s.bmRequestType != 0x20 || s.bRequest) return -USB_ERR_STALL;
@@ -1014,7 +1040,7 @@ static struct {
   esp_a2d_cb_t dit = nullptr;
   int32_t (*donne)(uint8_t *, int32_t) = nullptr;
   deque<pair<double, function<void()>>> suite;
-  bool la = false, joue = false;
+  bool la = false, joue = false, raccrochee = false;
   int refus = 0, demandes = 0, departs = 0, arrets = 0, tirets = 0;      // tirets: 30 ms of sound sent
   bool du_son = false;                                                   // something else than silence in the last one
   uint8_t bitpool = 0;                                                   // what the encoder was told last
@@ -1087,8 +1113,17 @@ esp_err_t esp_a2d_source_init() {
   bientot(5, [] { dit_enceinte(ESP_A2D_PROF_STATE_EVT, [](auto &p) { p.a2d_prof_stat.init_state = ESP_A2D_INIT_SUCCESS; }); });
   return ESP_OK;
 }
-esp_err_t esp_a2d_source_connect(uint8_t *) { return ESP_OK; }
-esp_err_t esp_a2d_source_disconnect(uint8_t *) { return ESP_OK; }
+esp_err_t esp_a2d_source_connect(uint8_t *) {
+  if (enceinte.raccrochee) branche_enceinte(true);
+  enceinte.raccrochee = false;
+  return ESP_OK;
+}
+esp_err_t esp_a2d_source_disconnect(uint8_t *a) {
+  if (memcmp(a, ENCEINTE, 6)) return ESP_FAIL;
+  enceinte.raccrochee = true;
+  branche_enceinte(false);
+  return ESP_OK;
+}
 esp_err_t esp_a2d_media_ctrl(esp_a2d_media_ctrl_t quoi) {
   enceinte.demandes++;
   bientot(20, [quoi] {
@@ -1160,8 +1195,10 @@ static bool devient(Etat e, double ms) {
 }
 static bool reste(Etat e, double ms) { return attend(ms, [&] { return moteur->dongle().state != e; }) < 0; }
 // A link, then `n` packets there and back, each one once, whole and in order.
-static bool relie() {
-  bluedroid.commande(0x0405, {1, 2, 3, 4, 5, 6, 0x18, 0xCC, 1, 0, 0, 0, 1});
+static bool relie(const uint8_t *a = nullptr) {
+  Octets x = {1, 2, 3, 4, 5, 6, 0x18, 0xCC, 1, 0, 0, 0, 1};
+  if (a) reverse_copy(a, a + 6, x.begin());
+  bluedroid.commande(0x0405, x);
   unique_lock<mutex> l(bluedroid.m);
   return bluedroid.cv.wait_for(l, chrono::seconds(3), [] { return bluedroid.lie; });
 }
@@ -1281,6 +1318,8 @@ static void copie() {
   VERIFIE(devient(Etat::READY, 8000), "démarrée");
   VERIFIE(bluedroid.ble && moteur->dongle().le, "du LE");
   VERIFIE(bluedroid.acl_n == 6 && bluedroid.le_n == 4, "%d et %d tampons", bluedroid.acl_n, bluedroid.le_n);
+  p.c.r.inconnues.insert(0xFC00);
+  VERIFIE(!moteur->limit_power(-20) && p.c.maxi == 4 && !bluedroid.orphelines, "une copie ne se laisse pas régler");
   VERIFIE(relie(), "une liaison");
   VERIFIE(bavarde(100, 300, 6000), "des données");
   part_et_revient(p, p.c);
@@ -1547,7 +1586,7 @@ static void son() {
   VERIFIE(joue(false, 12000) < 0 && !enceinte.du_son, "et toujours, sur du silence");
   VERIFIE(enceinte.tirets - avant > 300, "%d fois 30 ms de son en 12 s", enceinte.tirets - avant);
   // On the air.
-  bluetooth::regle_air({35, 3, 11});
+  bluetooth::regle_air({35, 3, 11, 0});
   VERIFIE(attend(500, [] { return enceinte.bitpool == 35 && enceinte.paquets == 0x111A; }) >= 0, "bitpool %d, paquets %04x", enceinte.bitpool, enceinte.paquets);
   VERIFIE(enceinte.sauts == Octets({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0, 0}), "loin du canal 13");
   bluetooth::regle_son(bluetooth::Son::COUPE);
@@ -1569,13 +1608,129 @@ static void son() {
   // Away and back.
   branche_enceinte(false);
   VERIFIE(attend(1000, [] { return !vu().joue && !vu().enceintes[0].la; }) >= 0, "partie");
-  bluetooth::regle_air({35, 0, 0});              // nobody to tell: no harm
+  bluetooth::regle_air({35, 0, 0, 0});           // nobody to tell: no harm
   dors(300);
   branche_enceinte(true);
   VERIFIE(joue(true, 2000) >= 0, "revenue, tenue");
   bluetooth::regle_son(bluetooth::Son::LIBRE);
   t = joue(false, 14000);
   VERIFIE(t > 9000 && t < 11500, "à elle-même : se tait au bout de %.0f ms", t);
+}
+// The dongle asked behind Bluedroid's back, how strong it sends and what it hears of the speaker, while Bluedroid asks
+// it something all the time. Then the sound made and not sent, with the USB at work all the same.
+static void radio_de(Peripherique &p, Controleur &c, bool csr) {
+  static constexpr int16_t RIEN = bluetooth::Lien::INCONNU;
+  bluetooth::lance(false);
+  while (!usb.dit) dors(1);
+  branche(&p);
+  VERIFIE(affiche(Cle::PRETE, 9000), "démarrée");
+  bluetooth::Lien l = {};
+  VERIFIE(bluetooth::lien(&l) && !l.la && l.depart == (csr ? 4 : RIEN) && l.maxi == l.depart && l.puissance == RIEN && l.canaux == RIEN,
+          "sans enceinte : %d %d %d", l.depart, l.maxi, l.puissance);
+  VERIFIE(relie(ENCEINTE), "une liaison");
+  branche_enceinte(true);
+  VERIFIE(attend(1500, [] { return vu().joue; }) >= 0, "elle joue");
+  atomic<bool> assez{false};
+  atomic<int> sans_reponse{0}, refusees{0}, demandes{0};
+  thread bavard([&] {
+    for (; !assez; demandes++) {
+      const size_t n = bluedroid.commande(0x1009, {}).size();
+      sans_reponse += !n;
+      refusees += n && n != 12;
+    }
+  });
+  const auto lien = [&](int depart, int puissance) {
+    const bool oui = bluetooth::lien(&l) && l.la && l.depart == (csr ? depart : RIEN) && l.maxi == l.depart && l.puissance == puissance && l.qualite == 200 &&
+                     l.rssi == -3 && l.canaux == 59;
+    if (!oui) printf("  %d %d %d %d %d %d\n", l.depart, l.maxi, l.puissance, l.qualite, l.rssi, l.canaux);
+    return oui;
+  };
+  VERIFIE(lien(4, 4), "comme elle est");
+  bluetooth::regle_air({0, 0, 0, -20});
+  dors(200);
+  VERIFIE(lien(-20, 4), "moins forte, pour la prochaine liaison");
+  VERIFIE(relie(ENCEINTE) && lien(-20, csr ? -20 : 4), "et celle-ci l'est");
+  bluetooth::regle_air({});
+  dors(200);
+  VERIFIE(lien(4, csr ? -20 : 4), "à nouveau la sienne");
+  bluetooth::choisit({35, 0, 11, -12});
+  dors(200);
+  VERIFIE(lien(-12, csr ? -20 : 4) && enceinte.bitpool == 35 && bluetooth::choix() == bluetooth::Air({35, 0, 11, -12}), "choisi pour de bon : %d", enceinte.bitpool);
+  enceinte.sauts.clear();
+  enceinte.paquets = 0;
+  dors(400);
+  VERIFIE(enceinte.sauts.empty() && !enceinte.paquets, "et rien n'est redit pour rien");
+  bluetooth::rappelle();
+  VERIFIE(attend(600, [] { return !bluetooth::enceinte_la(); }) >= 0, "raccrochée");
+  VERIFIE(attend(4000, [] { return bluetooth::enceinte_la(); }) >= 0, "puis rappelée");
+
+  // 30 ms of sound: a packet in two pieces, twice. A short one, for a pad, goes its way whatever happens.
+  const auto chante = [&](int ms) {
+    const auto pousse = [](uint8_t bouts, size_t n, uint16_t l2cap, uint8_t canal) {
+      Octets o = {2, 0x42, bouts, (uint8_t)n, (uint8_t)(n >> 8)};
+      if (bouts != 0x10) o.insert(o.end(), {(uint8_t)l2cap, (uint8_t)(l2cap >> 8), canal, 0});
+      o.resize(5 + n, 0x55);
+      bluedroid.donnees.push_back(o);
+    };
+    for (int t = 0; t < ms; t += 30, dors(30)) {
+      lock_guard<mutex> x(bluedroid.m);
+      for (int i = 0; i < 2; i++) pousse(0x20, 306, 608, 0x45), pousse(0x10, 306, 0, 0);
+      pousse(0x20, 20, 16, 0x46);
+      bluedroid.cv.notify_all();
+    }
+  };
+  const auto essaie = [&](bluetooth::Muet m, size_t *radio, size_t *usb, int *noms) {
+    bluetooth::regle_muet(m);
+    dors(100);
+    const auto compte = [&] { return avec_bus([&] { return make_pair(c.emis, (int)count(c.vues.begin(), c.vues.end(), 0x0C13)); }); };
+    const auto avant = compte();
+    const bluetooth::Trafic a = bluetooth::trafic();
+    chante(3000);
+    dors(300);
+    const auto apres = compte();
+    const bluetooth::Trafic z = bluetooth::trafic();
+    *radio = apres.first - avant.first;
+    *usb = z.usb - a.usb;
+    *noms = apres.second - avant.second;
+    lock_guard<mutex> x(bluedroid.m);
+    VERIFIE(z.radio - a.radio == *radio, "compté : %u, passé : %zu", z.radio - a.radio, *radio);
+    VERIFIE(bluedroid.donnees.empty() && bluedroid.acl_libres == bluedroid.acl_n, "%zu attendent, %d places sur %d", bluedroid.donnees.size(), bluedroid.acl_libres, bluedroid.acl_n);
+  };
+  const size_t son = 100 * 4 * 310, court = 100 * 24;
+  size_t radio, usb;
+  int noms;
+  essaie(bluetooth::Muet::NON, &radio, &usb, &noms);
+  VERIFIE(radio == son + court && usb > radio && !noms, "%zu, %zu, %d", radio, usb, noms);
+  essaie(bluetooth::Muet::USB, &radio, &usb, &noms);
+  VERIFIE(radio == court && usb > son && abs(noms * 251 - (int)son) < 600, "%zu, %zu, %d noms", radio, usb, noms);
+  VERIFIE(avec_bus([&] { return string((const char *)c.regles[0x0C13].data()); }) == "PortallOS", "elle a toujours le même nom");
+  essaie(bluetooth::Muet::TOUT, &radio, &usb, &noms);
+  VERIFIE(radio == court && usb < son && !noms, "%zu, %zu, %d", radio, usb, noms);
+  essaie(bluetooth::Muet::NON, &radio, &usb, &noms);
+  VERIFIE(radio == son + court && !noms, "%zu, %d", radio, noms);
+  VERIFIE(!refusees && demandes > 200, "%d refusées sur %d", refusees.load(), demandes.load());
+  // Unplugged in the middle of it all, and back: what is chosen is told again.
+  bluetooth::regle_muet(bluetooth::Muet::USB);
+  chante(300);
+  debranche();
+  VERIFIE(bluetooth::lien(&l) && l.depart == RIEN && l.maxi == RIEN && l.puissance == RIEN, "%d %d %d", l.depart, l.maxi, l.puissance);
+  branche(&p);
+  VERIFIE(affiche(Cle::PRETE, 9000), "revenue");
+  VERIFIE(attend(1000, [&] { return !csr || (c.maxi == -12 && c.depart == -12); }) >= 0, "%d %d", c.depart, c.maxi);
+  assez = true;
+  bavard.join();
+  VERIFIE(!sans_reponse, "%d sans réponse sur %d", sans_reponse.load(), demandes.load());
+  lock_guard<mutex> x(bluedroid.m);
+  VERIFIE(!bluedroid.orphelines, "%d réponses qu'il n'attendait pas", bluedroid.orphelines);
+  VERIFIE(none_of(bluedroid.bruts.begin(), bluedroid.bruts.end(), [](const Octets &e) { return e[0] == 0xFF; }), "et rien du fabricant");
+}
+static void radio() {
+  static CleUsb p(CSR, 0x0A12, 0x0001);
+  radio_de(p, p.c, true);
+}
+static void radio_atom() {
+  static CleSerie p(CleSerie::DONGLE);
+  radio_de(p, p.c, false);
 }
 // Started without Bluetooth: nothing the pages or the sound ask for may need the engine.
 static void sans() {
@@ -1586,8 +1741,12 @@ static void sans() {
     bluetooth::oublie_enceinte(0);
     bluetooth::oublie_manette(0);
     bluetooth::regle_son(bluetooth::Son::TENU);
-    bluetooth::regle_air({35, 3, 11});
+    bluetooth::regle_air({35, 3, 11, 0});
+    bluetooth::regle_muet(bluetooth::Muet::USB);
+    bluetooth::rappelle();
   }
+  bluetooth::Lien l;
+  VERIFIE(!bluetooth::lien(&l) && !bluetooth::trafic().usb, "personne à qui demander");
   static const int16_t silence[64] = {};
   bluetooth::joue(silence, 32);
   VERIFIE(!bluetooth::enceinte_la() && !bluetooth::attente(), "pas d'enceinte");
@@ -1605,7 +1764,7 @@ int main(int n, char **v) {
       {"moderne", moderne}, {"csr", csr}, {"csr11_court", csr11_court}, {"csr11_statut", csr11_statut}, {"copie", copie},
       {"atom", atom}, {"atom_pertes", atom_pertes}, {"atom_chute", atom_chute}, {"ancien", ancien}, {"bavard", bavard},
       {"muet", muet}, {"autre", autre}, {"coupee", coupee}, {"reste_muette", reste_muette}, {"presse", presse},
-      {"ecran", ecran}, {"son", son}, {"sans", sans}};
+      {"ecran", ecran}, {"son", son}, {"radio", radio}, {"radio_atom", radio_atom}, {"sans", sans}};
   if (quoi == "listes" && n > 3) listes(atoi(v[3]));
   else if (tous.count(quoi)) tous.at(quoi)();
   else return 2;

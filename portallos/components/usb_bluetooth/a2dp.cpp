@@ -514,6 +514,13 @@ void UsbBluetooth::note_waiting_to_play() { this->pcm_fed_at_ = millis(); }
 
 void UsbBluetooth::rest() { this->pcm_fed_at_ = millis() - A2DP_IDLE_MS - 1; }
 
+void UsbBluetooth::call_speaker_again() {
+#if defined(CONFIG_BT_BLUEDROID_ENABLED) && defined(CONFIG_BT_A2DP_ENABLE)
+  if (this->a2dp_open_)
+    esp_a2d_source_disconnect(this->open_sink_);
+#endif
+}
+
 bool UsbBluetooth::speaker_address(uint8_t *addr) const {
   if (!this->a2dp_open_)
     return false;

@@ -30,6 +30,12 @@ void lit(Reglages *r) {
     oui(h, "auto", &r->auto_retro);
     oui(h, "mesures", &r->mesures);
     oui(h, "joue", &r->deja_joue);
+    uint8_t force = 0;
+    octet(h, "air_bitpool", &r->air.bitpool);
+    octet(h, "air_mbit", &r->air.mbit);
+    octet(h, "air_ecart", &r->air.ecart);
+    octet(h, "air_force", &force);
+    r->air.force = (int8_t)force;
     nvs_close(h);
   }
   if (r->luminosite < 10 || r->luminosite > 100) r->luminosite = 80;
@@ -48,6 +54,10 @@ void ecrit(const Reglages &r) {
   un("auto", r.auto_retro, connu.auto_retro);
   un("mesures", r.mesures, connu.mesures);
   un("joue", r.deja_joue, connu.deja_joue);
+  un("air_bitpool", r.air.bitpool, connu.air.bitpool);
+  un("air_mbit", r.air.mbit, connu.air.mbit);
+  un("air_ecart", r.air.ecart, connu.air.ecart);
+  un("air_force", (uint8_t)r.air.force, (uint8_t)connu.air.force);
   if (change) nvs_commit(h);
   nvs_close(h);
   connu = r;

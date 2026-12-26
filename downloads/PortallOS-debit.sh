@@ -1,19 +1,21 @@
 #!/bin/bash
-# PortallOS • le son Bluetooth freine-t-il le Wi-Fi de l'écran, et est-ce la faute de la radio de la clé ? Sans jeu, trois minutes environ.
-# La même clé envoie le même son, d'abord branchée contre l'écran, puis au bout d'une rallonge USB : le programme de l'écran fait le même
-# travail, seule la distance change. Sans rallonge, la première moitié suffit à mesurer la perte.
-# Il faut PortallOS 0.1.2 ou plus récent, sur son accueil, « Mesures pendant le jeu » activé dans ses réglages, et l'enceinte connectée.
-# Rien n'est gardé ni effacé, ni sur Tower ni sur l'écran. L'outil reste dans /tmp/portallos-outils, que le redémarrage de Tower vide.
-# bash PortallOS-debit.sh ADRESSE_IP_DE_L_ECRAN
+# PortallOS • le son Bluetooth freine-t-il le Wi-Fi de l'écran, et par quoi : le programme et l'USB, ou la radio de la clé ? Sans jeu, trois minutes environ.
+# L'écran fabrique le son et fait travailler l'USB comme d'habitude, une fois avec la radio de la clé, une fois sans : la différence est ce que coûte la
+# radio. Si c'est elle, l'écran essaie ensuite de la rendre plus discrète, et propose de garder ce qui aide.
+# Il faut PortallOS 0.1.4 ou plus récent, sur son accueil, « Mesures pendant le jeu » activé dans ses réglages, et l'enceinte connectée.
+# Rien n'est gardé ni effacé, ni sur Tower ni sur l'écran, sauf le réglage que tu choisis de garder. L'outil reste dans /tmp/portallos-outils, que le
+# redémarrage de Tower vide.
+# bash PortallOS-debit.sh ADRESSE_IP_DE_L_ECRAN            mesure
+# bash PortallOS-debit.sh ADRESSE_IP_DE_L_ECRAN normal     remet la clé comme elle était, sans rien mesurer
 ip=${1:-}
-[[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "bash $0 ADRESSE_IP_DE_L_ECRAN"; exit 1; }
+[[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ && ${2:-normal} = normal ]] || { echo "bash $0 ADRESSE_IP_DE_L_ECRAN [normal]"; exit 1; }
 image=$(docker inspect -f '{{.Image}}' PortallRetro) || exit 1
 W=${PG_DOSSIER:-/tmp/portallos-outils}; mkdir -p "$W" || exit 1
 cat > "$W/debit.py" <<'PY'
 # Lancé par PortallOS-debit.sh dans l'image de PortallRetro.
-import http.client, os, re, select, socket, struct, sys, threading, time, urllib.request
+import http.client, os, re, select, socket, struct, sys, time, urllib.request
 
-ip, PORT = sys.argv[1], int(os.getenv('PG_BANC', '5030'))
+ip, NORMAL, PORT = sys.argv[1], sys.argv[2:] == ['normal'], int(os.getenv('PG_BANC', '5030'))
 VITE = float(os.getenv('PG_VITE', '1'))     # essais à blanc seulement
 DUREE = max(1000, int(7000 * VITE))         # ms par mesure, après une première seconde qui ne compte pas
 BLOC = os.urandom(65536)
@@ -28,7 +30,7 @@ def ouvre():
         s.settimeout(6); s.connect((ip, PORT))
         return s
     except OSError: s.close(); raise
-def demande(ligne, delai=20):
+def demande(ligne, delai=30):
     with ouvre() as s:
         s.settimeout(delai); s.sendall(ligne.encode() + b'\n')
         r = b''
@@ -81,6 +83,7 @@ def recois():
     d = dict(m.split('=', 1) for m in r.split()[1:])
     envoyes, renvoyes = (struct.unpack_from('=I', i, a)[0] if len(i) >= a + 4 else 0 for a in (156, 100))
     return {'debit': int(d['octets']) * 8 / int(d['ms']) / 1000, 'renvoyes': 100 * renvoyes / envoyes if envoyes else 0, 'rtt': struct.unpack_from('=I', i, 68)[0] / 1000,
+            'usb': int(d['usb']) * 8 / int(d['ms']), 'radio': int(d['radio']) * 8 / int(d['ms']),      # kbit/s donnés à la clé, et ceux qu'elle émet
             'silence': int(d['silence']), 'interne': int(d['interne']), 'coeurs': d['coeurs'].replace(',', ' et '), 'son': int(d['son'])}
 def envoie():
     """L'autre sens : Mbit/s reçus par Tower"""
@@ -94,105 +97,161 @@ def envoie():
         return octets * 8e-6 / (t - debut - 1) if debut and t - debut > 1.2 else 0
 
 # ── Les essais : ce qui est mesuré, et ce qui est demandé à l'écran pour cela ──
-SANS, AVEC, LEGER = 'sans le son', 'avec le son', 'son allégé'
-CONTRE, LOIN = "contre l'écran", 'au bout de la rallonge'
-# Allégé : 229 kbit/s au lieu de 328, donc moins à émettre pour la même musique.
-ESSAIS = {CONTRE: [(SANS, 'son 0'), (AVEC, 'air 0 0 0'), (AVEC, 'air 0 0 0'), (LEGER, 'air 35 0 0'), (LEGER, 'air 35 0 0'), (SANS, 'son 0')],
-          LOIN: [(AVEC, 'air 0 0 0'), (AVEC, 'air 0 0 0'), (SANS, 'son 0')]}
-faits = []                      # (où est la clé, essai, mesures)
+SANS, AVEC, MUET, FABRIQUE = 'sans le son', 'avec le son', 'tout sauf la radio', 'son fabriqué seul'
+FAIBLE, LOIN, LEGER, TOUT = 'clé moins forte', 'loin du canal', 'loin, allégé', 'les trois'
+DBM, NORMAUX = -20, '0 0 0 0'
+# bitpool (35 : 229 kbit/s au lieu de 328), Mbit/s, MHz d'écart autour du canal du Wi-Fi, dBm de la clé ; 0 : comme d'habitude
+AIR = {FAIBLE: f'0 0 0 {DBM}', LOIN: '0 0 11 0', LEGER: '35 0 11 0', TOUT: f'35 0 11 {DBM}'}
+DIT = {FAIBLE: 'la clé émet moins fort', LOIN: 'la clé évite le canal du Wi-Fi', LEGER: 'la clé évite le canal du Wi-Fi et le son est allégé',
+       TOUT: 'la clé émet moins fort, évite le canal du Wi-Fi, et le son est allégé'}
+faits, liens = [], []           # (essai, mesures) ; ce que la clé dit de sa radio
 def enceinte(delai=180):
     """Même sans le son, elle doit être là : l'appeler occupe la radio de la clé"""
     if etat().get('enceinte') == '1': return
     attendre("l'enceinte n'est pas revenue", lambda e: e['enceinte'] == '1', delai, "J'attends l'enceinte : allume-la, ou touche-la dans « Enceinte et manettes ». Si rien ne vient, coupe le courant de l'écran 10 secondes.")
     time.sleep(5 * VITE)
-def essayer(ou, nom, commande):
+def lien():
+    """dBm et canaux, None pour ce que la clé ne dit pas"""
+    d = {k: None if v == '999' else int(v) for k, v in demande('lien').items()}
+    liens.append(d)
+    return d
+def encore_faible(d): return d['depart'] is not None and d['depart'] <= DBM + 3
+def rappelle():
+    """L'enceinte raccrochée puis revenue, quitte à demander de l'aide"""
+    try: demande('rappelle')
+    except Rate: enceinte()
+    time.sleep(4 * VITE)
+def regle(commande):
+    """La force d'une clé vaut pour la liaison suivante : si celle-ci n'a pas suivi, l'enceinte est raccrochée puis rappelée"""
+    demande('air ' + commande)
+    time.sleep(1.5 * VITE)
+    force, l = int(commande.split()[3]), lien()
+    if l['maxi'] is None: return                           # elle ne se laisse pas régler
+    p = l['puissance']
+    if p is None or (p > force + 3 if force else p < min(l['depart'], 0) - 3): rappelle(); l = lien()
+    if force: dire(f"La clé émet maintenant à {l['puissance']} dBm." if l['puissance'] is not None else f"La clé a accepté {l['maxi']} dBm au plus.")
+def essayer(nom):
     enceinte()
-    if nom != SANS: demande('son 1')           # tout de suite prêt s'il joue déjà
-    demande(commande)
+    demande('muet 0' if nom not in (MUET, FABRIQUE) else 'muet 1' if nom == MUET else 'muet 2')
+    demande('son 0' if nom == SANS else 'son 1')           # tout de suite prêt s'il joue déjà
     time.sleep(1.5 * VITE)
     m = recois()
-    if nom != LEGER and not any(f[:2] == (ou, nom) for f in faits): m['montant'] = envoie()
-    m['faux'] = m['son'] > 10 if nom == SANS else m['son'] < 90
+    if nom in (SANS, AVEC) and not any(f[0] == nom for f in faits): m['montant'] = envoie()
+    son = max([x['radio'] for n, x in faits if n == AVEC], default=0)
+    m['faux'] = 'le son jouait encore' if nom == SANS and m['son'] > 10 else 'le son s’est interrompu' if nom != SANS and m['son'] < 90 else \
+                'la radio n’était pas muette' if nom in (MUET, FABRIQUE) and m['radio'] > 20 else 'l’USB travaillait moins' if nom == MUET and m['usb'] < .5 * son else ''
     return m
-def serie(ou):
-    for nom, commande in ESSAIS[ou]:
+def serie(*noms):
+    for nom in noms:
         for fois in range(2):
             try:
-                m = essayer(ou, nom, commande)
+                m = essayer(nom)
                 if fois or not m['faux']: break
-                dire(f"{nom} : le son {'jouait encore' if nom == SANS else 's’est interrompu'}. Je recommence.")
+                dire(f"{nom} : {m['faux']}. Je recommence.")
             except (OSError, Rate, KeyError, ValueError) as x:
                 if fois: raise Rate(f'{nom} : {x}')
                 dire(f'{nom} : {x}. Je recommence.')
             time.sleep(5 * VITE)
-        faits.append((ou, nom, m))
-        dire(f"Clé {ou} • {nom} : {fr(m['debit'])} Mbit/s")
-def rallonge():
-    """La clé est-elle maintenant au bout d'une rallonge ? L'écran doit l'avoir vue partir. Une ligne vide, comme un copier-coller en laisse une, ne compte pas"""
-    partie, assez = threading.Event(), threading.Event()
-    def guette():
-        while not assez.wait(VITE):
-            if etat().get('prete') != '1': partie.set()
-    threading.Thread(target=guette, daemon=True).start()
-    try:
-        dire(">>> Branche maintenant la clé au bout de ta rallonge USB, le plus loin possible de l'écran. Puis tape 1 et Entrée. (Pas de rallonge : tape 0 et Entrée.)")
-        for ligne in sys.stdin:
-            if ligne.strip() == '0': return False
-            if ligne.strip() == '1':
-                if partie.is_set(): return True
-                dire(">>> L'écran n'a pas vu la clé se débrancher. Mets-la au bout de la rallonge, puis tape 1 et Entrée. (Pas de rallonge : 0 et Entrée.)")
-        return False
-    finally: assez.set()
+        faits.append((nom, m))
+        dire(f"{nom} : {fr(m['debit'])} Mbit/s   (USB {m['usb']:.0f} kbit/s, radio de la clé {m['radio']:.0f})")
 
 # ── Le résultat ──
-def debits(ou, nom): return [m['debit'] for o, n, m in faits if (o, n) == (ou, nom) and not m['faux']]
-def moyenne(ou, nom):
-    d = debits(ou, nom)
+def debits(nom): return [m['debit'] for n, m in faits if n == nom and not m['faux']]
+def moyenne(nom):
+    d = debits(nom)
     return sum(d) / len(d) if d else 0
+def freine(): return moyenne(AVEC) < .88 * moyenne(SANS)
+def usb(nom):
+    u = [m['usb'] for n, m in faits if n == nom and not m['faux']]
+    return sum(u) / len(u) if u else 0
+def travail(): return min(1, usb(MUET) / max(usb(AVEC), 1))
+def part(nom):
+    """De la perte due au son, ce qui reste quand la radio se tait : 0, elle est seule en cause ; 1, elle n'y est pour rien"""
+    s, a = moyenne(SANS), moyenne(AVEC)
+    if not moyenne(nom): return None
+    return min(1, max(0, (s - moyenne(nom)) / (s - a) / (travail() if nom == MUET else 1)))     # un USB qui travaille à moitié ne montre que la moitié de sa part
+def remede():
+    """Ce qui bat à chaque fois le meilleur de « avec le son », le plus simple d'abord quand deux se valent"""
+    bons = [n for n in AIR if debits(n) and min(debits(n)) > 1.1 * max(debits(AVEC), default=0)]
+    mieux = max(map(moyenne, bons), default=0)
+    return next((n for n in bons if moyenne(n) > .95 * mieux), None)
 def tableau():
-    yield 'Clé                     Essai          Mbit/s  renvoyés  silence  trajet   cœurs %   interne  vers Tower'
-    for o, n, m in faits:
-        yield f"{o:<24}{n:<13}{fr(m['debit']):>7}{fr(m['renvoyes'], 2):>8} %{m['silence']:>6} ms{m['rtt']:>5.0f} ms{m['coeurs']:>11}{m['interne']:>6} Kio" + \
-              (f"{fr(m['montant']):>9}" if 'montant' in m else '') + (f"   (le son {'jouait encore' if n == SANS else 's’est interrompu'})" if m['faux'] else '')
+    yield 'Essai               Mbit/s  USB vers la clé  émis par la clé  renvoyés  silence  trajet   cœurs %   interne  vers Tower'
+    for n, m in faits:
+        yield f"{n:<20}{fr(m['debit']):>6}{m['usb']:>10.0f} kbit/s{m['radio']:>10.0f} kbit/s{fr(m['renvoyes'], 2):>8} %{m['silence']:>6} ms{m['rtt']:>5.0f} ms{m['coeurs']:>11}{m['interne']:>6} Kio" + \
+              (f"{fr(m['montant']):>9}" if 'montant' in m else '') + (f"   ({m['faux']})" if m['faux'] else '')
+    for d in liens: yield 'La clé dit : ' + ', '.join(f'{nom} {"?" if d.get(k) is None else d[k]}{unite}' for k, nom, unite in (
+        ('puissance', 'elle émet à', ' dBm'), ('maxi', 'au plus', ' dBm'), ('canaux', 'sur', ' canaux'), ('qualite', 'qualité', ' sur 255'), ('rssi', 'écart de réception', ' dB')))
 def conclure():
-    s, a, l = moyenne(CONTRE, SANS), moyenne(CONTRE, AVEC), moyenne(CONTRE, LEGER)
+    s, a = moyenne(SANS), moyenne(AVEC)
     if not (s and a): return 'pas assez de mesures pour conclure.'
-    def perte(sans, avec): return f'{max(0, 100 * (1 - avec / sans)):.0f} % de perte'
-    dit = [f"clé contre l'écran, {fr(s)} Mbit/s sans le son et {fr(a)} avec : {perte(s, a)}."]
-    if l > 1.08 * a: dit.append(f'Un son allégé laisse passer {fr(l)}.')
-    loin = debits(LOIN, AVEC)
-    if not loin: return ' '.join(dit + ["L'essai avec la clé au bout d'une rallonge n'a pas été fait."])
-    b = moyenne(LOIN, AVEC)
-    dit.append(f"Au bout de la rallonge, {fr(b)} avec le son : {perte(moyenne(LOIN, SANS) or s, b)}.")
-    if a > .88 * s: dit.append('Avec cette clé, le son ne freine presque pas le Wi-Fi.')
-    elif min(loin) > max(debits(CONTRE, AVEC)) and b > 1.12 * a: dit.append("Même programme et même son : c'est donc la radio de la clé qui gêne le Wi-Fi, et l'éloigner est un remède.")
-    else: dit.append("L'éloigner n'y change presque rien : la rallonge est trop courte, ou la cause n'est pas la radio de la clé.")
+    dit = [f"{fr(s)} Mbit/s sans le son, {fr(a)} avec."]
+    if not freine(): return ' '.join(dit + ['Avec cette clé, le son ne freine presque pas le Wi-Fi.'])
+    p = part(MUET)
+    if p is None: return ' '.join(dit + ["L'essai sans la radio n'a pas pu se faire."])
+    dit.append(f"Avec tout le travail du son et de l'USB{'' if travail() > .9 else f' ({100 * travail():.0f} % de ses octets)'}, mais la radio de la clé muette : {fr(moyenne(MUET))}.")
+    if p < .25: dit.append("L'USB et le programme ne sont donc pas en cause : c'est l'émission radio de la clé qui freine le Wi-Fi.")
+    else:
+        dit.append("Le programme de l'écran est donc en cause" + (', pas la radio.' if p > .75 else f' pour {100 * p:.0f} % de la perte, la radio pour le reste.'))
+        q = part(FABRIQUE)
+        if q is not None: dit.append(f"Sans faire travailler l'USB, {fr(moyenne(FABRIQUE))} : " + ("c'est donc le travail de l'USB." if q < p / 2 else "fabriquer le son suffit à freiner, l'USB n'y est pour presque rien."))
+    if any(debits(n) for n in AIR):
+        r = remede()
+        dit.append(f"Remède trouvé : {DIT[r]}. Avec le son, le Wi-Fi passe alors de {fr(a)} à {fr(moyenne(r))}." if r else "Aucun des réglages essayés sur cette clé n'aide vraiment.")
     return ' '.join(dit)
 
 e = etat()
 if not e:
     p = page()
     if not p.startswith('PortallOS '): sys.exit(f"L'écran {ip} ne répond pas comme PortallOS : vérifie qu'il est allumé, sur PortallOS et relié au Wi-Fi. Rien n'est lancé.")
-    if tuple(map(int, re.findall(r'\d+', p.split(',')[0])[:3])) < (0, 1, 2): sys.exit(f"Cet écran a {p.split(',')[0]} : la mesure demande la version 0.1.2. Rien n'est lancé.")
     if 'jeu : ouvert' in p: sys.exit("PortallRetro est ouvert sur l'écran : quitte-le (quatre doigts, puis « Quitter »), puis relance la même commande.")
     sys.exit("Sur l'écran, ouvre « Réglages » et active « Mesures pendant le jeu », puis relance la même commande.")
+if 'choix' not in e: sys.exit(f"Cet écran a PortallOS {e.get('version')} : la mesure demande la version 0.1.4. Rien n'est lancé.")
+if NORMAL:
+    demande('choisi ' + NORMAUX); time.sleep(VITE)
+    d = lien()
+    if encore_faible(d): print("C'est noté. La clé garde sa force réduite tant qu'elle a du courant : débranche-la de l'écran, puis remets-la.")
+    else:
+        try: demande('rappelle')                 # sa force vaut pour la liaison suivante
+        except (OSError, Rate): pass
+        print('La clé Bluetooth est à nouveau réglée comme au début.')
+    sys.exit(0)
 dire(f"PortallOS {e['version']} répond : Wi-Fi sur le canal {e['canal']}, {e['dbm']} dBm ; clé {e['cle']}.")
 code, fin = 1, ''
 try:
-    dire("D'abord, la clé branchée directement sur l'écran : une minute, sans toucher à l'écran. L'enceinte reste muette : elle reçoit du silence, qui prend autant de place que de la musique.")
-    serie(CONTRE)
-    if rallonge():
-        dire("J'attends que l'enceinte revienne, puis je mesure pendant une demi-minute.")
-        time.sleep(3 * VITE)
-        serie(LOIN)
+    dire("Trois minutes, sans toucher à l'écran. L'enceinte reste muette : elle reçoit du silence, qui prend autant de place que de la musique.")
+    enceinte()
+    if e['choix'] != '0,0,0,0': regle(NORMAUX)
+    if encore_faible(lien()): raise Rate("la clé émet encore moins fort que d'habitude. Débranche-la de l'écran, remets-la, attends l'enceinte, puis relance la même commande")
+    dire("D'abord : est-ce le programme et l'USB, ou la radio de la clé ?")
+    serie(SANS, AVEC, MUET, AVEC, MUET, SANS)
+    if freine() and (part(MUET) or 0) >= .25: serie(FABRIQUE, FABRIQUE)
+    if freine() and (part(MUET) or 0) <= .75:
+        forte = liens[-1]['maxi'] is not None
+        dire('Ensuite : une radio plus discrète.' + ('' if forte else ' Cette clé ne laisse pas régler sa force : j’essaie le reste.'))
+        for _ in range(2):
+            for nom in (FAIBLE, TOUT) if forte else (LOIN, LEGER):
+                regle(AIR[nom]); serie(nom)
+        regle(NORMAUX); serie(AVEC)
     code = 0
 except KeyboardInterrupt: fin = 'Arrêt demandé.'
-except Rate as x: fin = f'Arrêt : {x}.'
+except (Rate, OSError) as x: fin = f'Arrêt : {x}.'
 finally:
     try: demande('fin')
     except (OSError, Rate): pass
-print('\n--- Résultat (à copier en entier)', f"PortallOS {e['version']}, canal {e['canal']}, {e['dbm']} dBm, clé {e['cle']}", *tableau(), *([fin] if fin else []), sep='\n')
+print('\n--- Résultat (à copier en entier)', f"PortallOS {e['version']}, canal {e['canal']}, {e['dbm']} dBm, clé {e['cle']}, réglage gardé {e['choix']}", *tableau(), *([fin] if fin else []), sep='\n')
 print('CONCLUSION :', conclure(), flush=True)
+r = remede() if not code else None
+if r:
+    print(f'\n>>> Garder ce réglage sur l\'écran ({DIT[r]}) ? Tape 1 et Entrée pour le garder, 0 et Entrée pour ne rien changer.', flush=True)
+    for ligne in sys.stdin:                      # une ligne vide, comme un copier-coller en laisse une, ne compte pas
+        if ligne.strip() == '0': break
+        if ligne.strip() == '1':
+            try:
+                demande('choisi ' + AIR[r]); demande('rappelle')
+                print("C'est gardé, même après un redémarrage. Lance un jeu et écoute : si le son coupe, la même commande suivie du mot normal remet tout comme avant.", flush=True)
+                sys.exit(0)
+            except (OSError, Rate) as x: sys.exit(f"L'écran n'a pas répondu : {x}.")
 print("L'écran a repris ses réglages (ou les reprend tout seul dans une minute).")
 sys.exit(code)
 PY
@@ -200,4 +259,4 @@ PY
 chmod 755 "$W"; chmod 644 "$W/debit.py"
 # Ctrl+C : la mesure s'arrête et donne ce qu'elle sait, ce script l'attend
 trap : INT
-docker run --rm -i --network host -e PYTHONUTF8=1 -v "$W:/w:ro" --entrypoint python3 "$image" -B -u /w/debit.py "$ip" 2>&1
+docker run --rm -i --network host -e PYTHONUTF8=1 -v "$W:/w:ro" --entrypoint python3 "$image" -B -u /w/debit.py "$ip" ${2:+normal} 2>&1
