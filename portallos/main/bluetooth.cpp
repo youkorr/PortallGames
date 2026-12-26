@@ -159,7 +159,7 @@ void lance(bool coupe) {
   moteur->set_speaker_follows(true);
   for (const auto &r : firmware_rtl) moteur->add_realtek_firmware(r.rom, r.octets, r.n);
   moteur->set_report_hook([](uint8_t i, const InputDevice &d, const uint8_t *r, uint16_t n) { manettes::rapport(i, d, r, n); });
-  xTaskCreate(tache, "bluetooth", 8192, nullptr, 8, nullptr);
+  xTaskCreatePinnedToCore(tache, "bluetooth", 8192, nullptr, 8, nullptr, 1);  // and the USB's interrupt with it, as in Portall
 }
 
 void etat(Etat *e) {

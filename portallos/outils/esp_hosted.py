@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 youkorr
 """Puts Espressif's esp_hosted, with the patches of tiers/correctifs, in tiers/espressif__esp_hosted (not in git).
-Run by CMakeLists.txt; nothing to do when it is there already."""
+Run by CMakeLists.txt; nothing to do when it is there already. esp_hosted.py portall: without our receive engine."""
 from hashlib import sha256
 from pathlib import Path
 import io
 import os
 import shutil
 import subprocess
+import sys
 import urllib.request
 import zipfile
 
@@ -19,7 +20,7 @@ EMPREINTE = "6879c4babc9c1b8888dec9a019c497980f660395950cbb0a342f95d1cbc591f0"
 
 tiers = Path(__file__).resolve().parent.parent / "tiers"
 la, marque = tiers / "espressif__esp_hosted", tiers / "espressif__esp_hosted" / ".portallos"
-correctifs = sorted((tiers / "correctifs").glob("*.patch"))
+correctifs = [p for p in sorted((tiers / "correctifs").glob("*.patch")) if "portall" not in sys.argv[1:] or "ortho-rx" not in p.name]
 voulu = " ".join([VERSION, *(sha256(p.read_bytes()).hexdigest()[:16] for p in correctifs)])
 if not marque.is_file() or marque.read_text() != voulu:
     print(f"esp_hosted {VERSION}")

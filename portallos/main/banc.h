@@ -10,7 +10,7 @@
 //   etat               version, channel, buffers, dongle, speaker, what was sent to the C6
 //   son 0|1            stops the sound at once, or holds it, on silence
 //   air B M E          the sound's bitpool at most, packets of M Mbit/s only, hops E MHz away from the Wi-Fi; 0: as usual
-//   garde 0|1          what the C6 has no room for waits, instead of being dropped after 12 ms
+//   garde 0|1          what the C6 has no room for: dropped after 12 ms, or waits
 //   dbm N              the C6 sends at N dBm at most
 //   recois MS          counts what follows, for that long after a first second
 //   envoie MS          sends for that long

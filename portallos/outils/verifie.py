@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 youkorr
-"""Checks a build. verifie.py reglages <sdkconfig> : every line of sdkconfig.defaults is in it.
-verifie.py image <file.bin> : Gil's launcher will take it (its lx_update.c), and it is the one of version.txt.
+"""Checks a build. verifie.py reglages <sdkconfig> [set] : every line of sdkconfig.defaults, then of sdkconfig.<set>, is in it.
+verifie.py image <file.bin> [set] : Gil's launcher will take it (its lx_update.c), and it is the one of version.txt.
 verifie.py complet <all.bin> <file.bin> : the whole flash, for a USB cable at 0x0: bootloader, table and that same image."""
 from hashlib import md5, sha256
 from pathlib import Path
@@ -13,7 +13,7 @@ ICI = Path(__file__).resolve().parent.parent
 PROJET, PLACE = "launcher_waveshare_p4_7b", 0x680000
 
 
-def reglages(chemin):
+def reglages(chemin, jeu=""):
     eus = {}
     for ligne in Path(chemin).read_text().splitlines():
         if ligne.startswith("CONFIG_"):
@@ -21,18 +21,21 @@ def reglages(chemin):
             eus[nom] = v
         elif ligne.endswith(" is not set"):
             eus[ligne.split()[1]] = "n"
-    voulus = [x.partition("=")[::2] for x in (ICI / "sdkconfig.defaults").read_text().splitlines() if x.startswith("CONFIG_")]
-    faux = [f"{n} : voulu {v}, obtenu {eus.get(n, 'absent')}" for n, v in voulus if eus.get(n, "n") != v]
+    voulus = {}
+    for f in ["sdkconfig.defaults", *([f"sdkconfig.{jeu}"] if jeu else [])]:
+        voulus.update(x.partition("=")[::2] for x in (ICI / f).read_text().splitlines() if x.startswith("CONFIG_"))
+    # A setting that is hidden by another one, or gone with its patch, counts as off.
+    faux = [f"{n} : voulu {v}, obtenu {eus.get(n, 'absent')}" for n, v in voulus.items() if eus.get(n, v if v in ("n", "0") else "") != v]
     if faux:
         raise SystemExit("réglages non pris :\n" + "\n".join(faux))
     print(f"{len(voulus)} réglages pris")
 
 
-def image(chemin):
+def image(chemin, jeu=""):
     b = Path(chemin).read_bytes()
     texte = lambda a, n: b[a:a + n].split(b"\0")[0].decode()
     version, projet = texte(48, 32), texte(80, 32)
-    voulue = "PortallOS-" + (ICI / "version.txt").read_text().split()[0]
+    voulue = "PortallOS-" + (ICI / "version.txt").read_text().split()[0] + (f"-{jeu}" if jeu else "")
     assert b[0] == 0xE9 and int.from_bytes(b[12:14], "little") == 18, "pas une image ESP32-P4"
     assert b[32:36] == bytes.fromhex("3254cdab"), "pas de description"
     assert projet == PROJET, projet

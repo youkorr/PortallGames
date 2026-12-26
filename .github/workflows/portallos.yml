@@ -18,6 +18,10 @@ jobs:
         with: {persist-credentials: false}
       - run: python3 -B portallos/outils/essais.py /tmp/essais
   image:
+    # Our settings, and the same program with Portall's network settings (sdkconfig.portall).
+    strategy:
+      matrix: {reglages: ["", portall]}
+    env: {REGLAGES: "${{ matrix.reglages }}"}
     runs-on: ubuntu-latest
     container: espressif/idf:v5.5.6
     timeout-minutes: 45
@@ -32,11 +36,13 @@ jobs:
           # Cards of 64 GB and more are exFAT, which ESP-IDF turns off without an option for it.
           sed -i 's/^#define FF_FS_EXFAT\s.*/#define FF_FS_EXFAT 1/' $IDF_PATH/components/fatfs/src/ffconf.h
           grep -q '^#define FF_FS_EXFAT 1$' $IDF_PATH/components/fatfs/src/ffconf.h
-          if ! { idf.py reconfigure && python outils/verifie.py reglages sdkconfig; } >config.log 2>&1; then
+          if ! { idf.py ${REGLAGES:+-DPORTALLOS_REGLAGES=$REGLAGES} reconfigure && python outils/verifie.py reglages sdkconfig $REGLAGES; } >config.log 2>&1; then
             tail -80 config.log
             echo "::error title=Configure::$(tail -60 config.log | cut -c1-400 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1
           fi
           tail -5 config.log
+          # What was asked for and what came of it: the network, the C6, Bluetooth, the memory and the processor.
+          grep -E '^(# )?CONFIG_(LWIP|WIFI_RMT|ESP_HOSTED_HOST|EH_|PORTALL|ORTHO|BT_BLUEDROID|BT_A2DP|BT_ALLOC|BT_BLE_DYN|SPIRAM|CACHE|FREERTOS|ESP_WIFI_REMOTE|CHERRYUSB|COMPILER_OPT)' sdkconfig
       - name: Build
         run: |
           . /opt/esp/idf/export.sh >/dev/null
@@ -52,11 +58,11 @@ jobs:
       - name: Check the image
         run: |
           . /opt/esp/idf/export.sh >/dev/null
-          python outils/verifie.py image build/launcher_waveshare_p4_7b.bin | tee image.log
+          python outils/verifie.py image build/launcher_waveshare_p4_7b.bin $REGLAGES | tee image.log
           python -m esp_idf_size build/launcher_waveshare_p4_7b.map | tee taille.log
           echo "::notice title=Image::$(cat image.log taille.log | cut -c1-300 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
           mkdir dist
-          nom="PortallOS-$(head -1 version.txt)-waveshare7b"
+          nom="PortallOS-$(head -1 version.txt)${REGLAGES:+-$REGLAGES}-waveshare7b"
           cp build/launcher_waveshare_p4_7b.bin "dist/$nom.bin"
           # The same with its bootloader and table, for a USB cable: one file at 0x0.
           (cd build && python -m esptool --chip esp32p4 merge_bin -o "../dist/$nom-complet.bin" @flash_args)
@@ -67,7 +73,7 @@ jobs:
             gzip -9n >"dist/$nom.fonctions.gz"
       - uses: actions/upload-artifact@v4
         with:
-          name: portallos
+          name: portallos-${{ matrix.reglages || 'os' }}
           path: portallos/dist/
           if-no-files-found: error
   publie:
@@ -81,13 +87,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: portallos, path: /tmp/portallos}
+        with: {pattern: portallos-*, path: /tmp/portallos}
       - run: |
-          cp /tmp/portallos/PortallOS-*.bin /tmp/portallos/PortallOS-*.fonctions.gz downloads/
-          cp /tmp/portallos/dependencies.lock portallos/
+          cp /tmp/portallos/*/PortallOS-*.bin /tmp/portallos/*/PortallOS-*.fonctions.gz downloads/
+          cp /tmp/portallos/portallos-os/dependencies.lock portallos/
           cd downloads
-          f=$(basename /tmp/portallos/PortallOS-*b.bin .bin)
-          for x in "$f.bin" "$f-complet.bin"; do sha256sum "$x" >"$x.sha256"; git add "$x" "$x.sha256"; done
-          git add "$f.fonctions.gz" ../portallos/dependencies.lock
-          git -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "$f, built by GitHub [skip ci]"
+          for f in $(basename -s .bin /tmp/portallos/*/PortallOS-*b.bin); do
+            for x in "$f.bin" "$f-complet.bin"; do sha256sum "$x" >"$x.sha256"; git add "$x" "$x.sha256"; done
+            git add "$f.fonctions.gz"
+          done
+          git add ../portallos/dependencies.lock
+          git -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "PortallOS-$(head -1 ../portallos/version.txt)-waveshare7b, built by GitHub [skip ci]"
           git push origin "HEAD:${{ github.ref }}"

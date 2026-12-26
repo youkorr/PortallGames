@@ -32,9 +32,10 @@ void discret(bool oui);      // a game runs: the strength is not asked for, it i
 
 // For the measuring bench (banc.h).
 bool puissance(int dbm);     // the C6 sends at that at most, 2 to 20
-void garde(bool oui);        // what the C6 has no room for waits up to 1 s, instead of 12 ms before it is dropped
+void garde(int oui);         // what the C6 has no room for: 1 waits up to 1 s, 0 is dropped after 12 ms, -1 as usual
 struct Envois {              // towards the C6, since the start
   uint32_t paquets, jetes, attendu_ms;
+  bool gardes;               // garde()
 };
 Envois envois();
 }  // namespace reseau

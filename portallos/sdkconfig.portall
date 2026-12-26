@@ -1,0 +1,14 @@
+# On top of sdkconfig.defaults: everything between a socket and the C6 as in Portall (ESPHome 2026.12 and the Guition's
+# YAML), to know whether one of our own settings is what makes the Bluetooth sound slow the Wi-Fi down.
+# Built with -DPORTALLOS_REGLAGES=portall; it calls itself "-portall". What sdkconfig.defaults already has is not
+# repeated: the C6's buffers and windows, the lock of the network's task, the TCP windows, XIP and PERF.
+# Espressif's own receive path: esp_hosted.py leaves our patch out, and its settings with it.
+CONFIG_PORTALL_P4_RX_ENGINE=n
+CONFIG_PORTALL_P4_SDIO_AFFINITY=0
+CONFIG_ORTHO_SDIO_RX_CHAIN=0
+CONFIG_ORTHO_SDIO_RX_LAZY_CLEAR=n
+CONFIG_ORTHO_TX_ACK_BATCH=n
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_STAGING_SLOTS=2
+CONFIG_ESP_HOSTED_HOST_SDIO_TX_Q_SIZE=20
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_Q_SIZE=20
+CONFIG_LWIP_TCP_MSS=1436

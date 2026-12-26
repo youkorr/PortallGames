@@ -732,7 +732,7 @@ def banc():
     c.dit('enceinte 0')
     verifie(b.demande('son 1').startswith('non : pas d'), 'du son sans enceinte')
     c.dit('enceinte 1')
-    for ligne in ('son 1', 'air 35 3 11', 'garde 1', 'dbm 11'):
+    for ligne in ('son 1', 'air 35 3 11', 'garde 0', 'dbm 11'):
         verifie(b.demande(ligne) == 'ok', ligne)
     verifie(c.dit('usuel') == 'non', 'rien n’a change')
     # A game opens in the middle of a measure.

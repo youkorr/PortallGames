@@ -595,7 +595,7 @@ namespace reseau {
 static mutex m;
 static condition_variable c;
 static Etat e;
-static bool garde_;
+static bool garde_ = true;
 static int dbm_ = 20;
 static void met(bool oui) {
   lock_guard<mutex> l(m);
@@ -640,8 +640,8 @@ bool puissance(int dbm) {
   dbm_ = dbm;
   return true;
 }
-void garde(bool oui) { garde_ = oui; }
-Envois envois() { return {(uint32_t)(esp_timer_get_time() / 1000), garde_ ? 0u : (uint32_t)(esp_timer_get_time() / 1000000), 12}; }
+void garde(int oui) { garde_ = oui; }          // -1 as well: as usual
+Envois envois() { return {(uint32_t)(esp_timer_get_time() / 1000), garde_ ? 0u : (uint32_t)(esp_timer_get_time() / 1000000), 12, garde_}; }
 }  // namespace reseau
 
 // ── Bluetooth: a speaker, and an Android pad with its own descriptor ──────
@@ -914,7 +914,7 @@ int main(int, char **v) {
     } else if (c == "usuel") {       // nothing of the bench is left
       lock_guard<mutex> l(bluetooth::m);
       const auto &a = bluetooth::l_air;
-      puts(bluetooth::le_son == bluetooth::Son::LIBRE && !a.bitpool && !a.mbit && !a.ecart && !reseau::garde_ && reseau::dbm_ == 20 ? "oui" : "non");
+      puts(bluetooth::le_son == bluetooth::Son::LIBRE && !a.bitpool && !a.mbit && !a.ecart && reseau::garde_ && reseau::dbm_ == 20 ? "oui" : "non");
     } else if (c == "port") {
       lock_guard<mutex> l(annonce_m);
       printf("%s\n", annonce.empty() ? "aucun" : annonce.c_str());

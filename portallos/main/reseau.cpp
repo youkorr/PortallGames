@@ -32,6 +32,12 @@ static Reception essai;
 static esp_netif_t *sta;
 static bool levee;
 static volatile bool en_silence;
+// esp_hosted 3.1.0 drops what the C6 has no room for; Espressif's next version makes it wait, and so do we.
+#ifdef CONFIG_PORTALL_P4_RX_ENGINE
+static constexpr int GARDE = 1;
+#else                                // sdkconfig.portall: the driver as it is in Portall
+static constexpr int GARDE = 0;
+#endif
 
 // Some C6 firmware says twice that the station started; the default handler would then add the interface twice.
 static void au_depart(void *, esp_event_base_t base, int32_t id, void *) {
@@ -97,7 +103,6 @@ static bool puce() {
   c.pin_d2.pin = 16;
   c.pin_d3.pin = 17;
   c.pin_reset.pin = 54;
-  c.tx_queue_size = c.rx_queue_size = 12;
   if (eh_host_sdio_set_config(&c) != EH_HOST_TRANSPORT_RC_OK) ESP_LOGE(TAG, "wiring refused: the build's is kept");
   return esp_hosted_init() == 0 && esp_hosted_connect_to_slave() == 0;
 }
@@ -187,6 +192,7 @@ static void tache(void *) {
 
 void lance(const char *ssid, const char *secret, const Reception &e) {
   signaux = xEventGroupCreate();
+  garde(-1);
   essai = e;
   strlcpy(le_ssid, ssid, sizeof le_ssid);
   strlcpy(le_secret, secret, sizeof le_secret);
@@ -206,10 +212,10 @@ bool attend(uint32_t ms) {
 void discret(bool oui) { en_silence = oui; }
 
 bool puissance(int dbm) { return esp_wifi_set_max_tx_power((int8_t)(dbm * 4)) == ESP_OK; }
-void garde(bool oui) { pos_tx_keep = oui; }
+void garde(int oui) { pos_tx_keep = oui < 0 ? GARDE : oui; }
 Envois envois() {
   uint32_t s[8];
   pos_tx_stats(s);
-  return {s[2], s[7], s[4]};
+  return {s[2], s[7], s[4], pos_tx_keep != 0};
 }
 }  // namespace reseau

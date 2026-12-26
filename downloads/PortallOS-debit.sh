@@ -96,13 +96,15 @@ def envoie():
 # ── Les essais : réglage du C6 (tampons fixes, tampons prêtés, fenêtre), nom, ce qui change, Kio en route au plus ──
 BON, ANCIEN = (16, 64, 32), (16, 64, 64)
 SANS, AVEC = 'sans le son', 'avec le son'
-ESSAIS = [
+def essais(garde):
+    """garde : 1 si l'écran fait déjà attendre ce que le C6 n'a pas la place de prendre, 0 s'il le jette"""
+    return [
     (BON, SANS, ['son 0'], 0), (BON, AVEC, [], 0),
     (BON, 'son loin du canal du Wi-Fi', ['air 0 0 11'], 0),
     (BON, 'son loin du canal, et allégé', ['air 35 0 11'], 0),
     (BON, "Wi-Fi de l'écran moins fort", ['air 0 0 0', 'dbm 11'], 0),
-    (BON, 'envois gardés (décembre)', ['dbm 20', 'garde 1'], 0),
-    (BON, '64 Kio en route au plus', ['garde 0'], 64),
+    (BON, 'envois jetés' if garde else 'envois gardés', ['dbm 20', f'garde {1 - garde}'], 0),
+    (BON, '64 Kio en route au plus', [f'garde {garde}'], 64),
     (BON, AVEC, [], 0), (BON, SANS, ['son 0'], 0),
     (ANCIEN, SANS, ['son 0'], 0), (ANCIEN, AVEC, [], 0), (ANCIEN, AVEC, [], 0), (ANCIEN, SANS, ['son 0'], 0),
 ]
@@ -168,7 +170,7 @@ code, fin = 1, ''
 try:
     e = attendre("aucune enceinte connectée", lambda e: e['enceinte'] == '1', 180, "Connecte ton enceinte à l'écran (« Enceinte et manettes »). J'attends.", 0)
     dire("C'est parti pour quatre minutes environ. Ne touche pas à l'écran. L'enceinte reste muette : elle reçoit du silence, qui prend autant de place que de la musique.")
-    for reglage, nom, commandes, tampon in ESSAIS:
+    for reglage, nom, commandes, tampon in essais(int(e.get('garde', 0))):
         for fois in range(2):
             try:
                 m = essayer(reglage, nom, commandes, tampon)

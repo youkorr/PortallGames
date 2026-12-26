@@ -79,6 +79,9 @@ CONFIG_WIFI_RMT_AMPDU_RX_ENABLED=y
 CONFIG_WIFI_RMT_RX_BA_WIN=32
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_LWIP_MAX_SOCKETS=16
+# Whoever reads a socket takes the network's lock instead of queueing behind its task (priority 18), which the Bluetooth
+# sound's tasks (19 to 22) pass before. ESPHome does it everywhere, so Portall has it.
+CONFIG_LWIP_TCPIP_CORE_LOCKING=y
 CONFIG_LWIP_TCP_SACK_OUT=y
 CONFIG_LWIP_WND_SCALE=y
 CONFIG_LWIP_TCP_RCV_SCALE=3

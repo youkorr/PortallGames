@@ -161,9 +161,9 @@ static void etat(int c) {
   int la = 0;
   for (int i = 0; i < b.nb_enceintes; i++) la |= b.enceintes[i].la;
   const char *v = strchr(esp_app_get_description()->version, '-');
-  repond(c, "ok version=%s canal=%d dbm=%d reception=%d,%d,%d essai=%d cle=%04x:%04x prete=%d enceinte=%d joue=%d envois=%u jetes=%u attendu=%u",
+  repond(c, "ok version=%s canal=%d dbm=%d reception=%d,%d,%d essai=%d cle=%04x:%04x prete=%d enceinte=%d joue=%d envois=%u jetes=%u attendu=%u garde=%d",
          v ? v + 1 : "?", w.canal, w.rssi, w.reception.fixes, w.reception.dynamiques, w.reception.fenetre, w.d_essai, b.vid,
-         b.pid, b.cle == Cle::PRETE, la, b.joue, (unsigned)e.paquets, (unsigned)e.jetes, (unsigned)e.attendu_ms);
+         b.pid, b.cle == Cle::PRETE, la, b.joue, (unsigned)e.paquets, (unsigned)e.jetes, (unsigned)e.attendu_ms, e.gardes);
 }
 static void son(int c, bool oui) {
   if (oui && !bluetooth::enceinte_la()) return repond(c, "non : pas d'enceinte");
@@ -184,7 +184,7 @@ static void remet() {                            // all that needs no restart
   ESP_LOGI(TAG, "everything as usual again");
   bluetooth::regle_son(bluetooth::Son::LIBRE);
   bluetooth::regle_air({});
-  reseau::garde(false);
+  reseau::garde(-1);
   if (faible) faible = !reseau::puissance(DBM);
   montre("Essai du débit terminé.");
 }

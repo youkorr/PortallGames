@@ -2,7 +2,7 @@ Sending to the C6 (SDIO): what happens to frames it has no room for, as a switch
 
 3.1.0 drops an aggregate after 12 ms without room. Espressif's main keeps it while the C6 answers since a403b89
 (14 Dec 2026, in no numbered version yet): pos_tx_keep = 1 does that, for 1 s at most. Default 0: as 3.1.0.
-pos_tx_stats() gives the bench (main/banc.cpp) what was sent, held and dropped.
+main/reseau.cpp sets it to 1; pos_tx_stats() gives it what was sent, held and dropped.
 
 diff --git a/host/mcu/eh_host_mcu_transport/src/eh_host_bus_sdio.c b/host/mcu/eh_host_mcu_transport/src/eh_host_bus_sdio.c
 index ad99085..0289478 100644
@@ -22,7 +22,7 @@ index ad99085..0289478 100644
  
 +/* Frames the C6 has no room for. pos_tx_keep 0: as 3.1.0 ships, an aggregate is dropped after 12 ms without
 + * room. 1: as Espressif's later fix (a403b89, 14 Dec 2026) it is kept while the C6 answers; here for POS_TX_KEEP_MS at
-+ * most, so that a C6 that hangs behind a live SDIO slave cannot hold lwIP for good. main/banc.cpp sets the switch and
++ * most, so that a C6 that hangs behind a live SDIO slave cannot hold lwIP for good. main/reseau.cpp sets the switch and
 + * reads the counters: pos_tx_stats, out[0] 1 = aggregated sending. */
 +#define POS_TX_KEEP_MS 1000
 +volatile int pos_tx_keep;

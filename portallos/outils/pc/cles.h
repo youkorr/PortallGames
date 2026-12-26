@@ -43,6 +43,9 @@ SemaphoreHandle_t xSemaphoreCreateMutex();
 BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t t);
 BaseType_t xSemaphoreGive(SemaphoreHandle_t s);
 BaseType_t xTaskCreate(void (*f)(void *), const char *nom, uint32_t pile, void *x, UBaseType_t p, TaskHandle_t *h);
+inline BaseType_t xTaskCreatePinnedToCore(void (*f)(void *), const char *nom, uint32_t pile, void *x, UBaseType_t p, TaskHandle_t *h, BaseType_t) {
+  return xTaskCreate(f, nom, pile, x, p, h);
+}
 [[noreturn]] void vTaskDelete(TaskHandle_t h);
 void vTaskDelay(TickType_t t);
 TickType_t xTaskGetTickCount();
