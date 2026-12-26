@@ -151,9 +151,9 @@ def conclure(e):
     a, ia, a0, a1, s, is_, *_ = map(float, m.groups())
     perte = 100 * (1 - a / s) if s else 0
     chiffres = f"avec le son {a:.1f} Mbit/s et {ia:.0f} images/s, sans {s:.1f} et {is_:.0f}"
-    if perte < 20: return f"sur PortallOS, le son Bluetooth ne freine pas le Wi-Fi ({chiffres})."
+    if perte < 20: return f"sur PortallOS, le son Bluetooth ne freine presque pas le Wi-Fi ({chiffres})."
     if max(a0, a1) >= 92: return f"le son fait perdre {perte:.0f} % du débit ({chiffres}), et un cœur du P4 est plein : c'est le travail du launcher, à alléger."
-    return f"le son fait perdre {perte:.0f} % du débit ({chiffres}), alors que le processeur a de la marge ({a0:.0f} et {a1:.0f} %) : la perte vient plutôt de la radio, car la clé et le Wi-Fi partagent la même bande."
+    return f"le son fait perdre {perte:.0f} % du débit ({chiffres}), alors que le processeur a de la marge ({a0:.0f} et {a1:.0f} %) : ce n'est pas lui. Reste un réglage du Wi-Fi, ou la radio, car la clé et le Wi-Fi sont sur la même bande."
 def resultat(e, muet):
     j = [re.sub(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', '**', re.sub(r'\x1b\[[0-9;]*m', '', l))[:170] for l in page('journal').splitlines()]
     j = [l for l in j if re.match(r'[WE] \(', l) or re.search(r'usb_bluetooth|a2dp|carte|reseau|portallos', l)][-30:]

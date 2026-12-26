@@ -469,7 +469,7 @@ void Pages::page_resultat(Toile &t, const Modele &m, const Bouton *, int) const 
   const float perte = e.sans.mbits > 0.1f ? 100 * (1 - e.avec.mbits / e.sans.mbits) : 0;
   pose_carte(t, z, false, false, 20);
   char s[96];
-  if (perte < 20) snprintf(s, sizeof s, "Le son ne freine pas le Wi-Fi");
+  if (perte < 20) snprintf(s, sizeof s, "Le son ne freine presque pas le Wi-Fi");
   else snprintf(s, sizeof s, "Le son fait perdre %.0f %% du débit", (double)perte);
   t.disque(z.x + 38, z.y + 43, 8, teinte(perte < 20 ? MENTHE : perte < 45 ? OR : CORAIL));
   t.texte(police_grande, z.x + 60, z.y + 52, s, teinte(BLANC));
@@ -477,7 +477,7 @@ void Pages::page_resultat(Toile &t, const Modele &m, const Bouton *, int) const 
   t.paragraphe(police_texte, z.x + 32, z.y + 92, z.w - 64, 28,
                perte < 20 ? "Sur ce launcher, l’enceinte et le jeu vont bien ensemble." :
                plein >= 92 ? "Un cœur du processeur est plein pendant le son : c’est du travail du launcher, pas la radio." :
-               "Le processeur a de la marge : la perte vient plutôt de la radio (la clé et le Wi-Fi partagent la même bande).",
+               "Le processeur a de la marge : ce n’est pas lui. Reste un réglage du Wi-Fi, ou la radio : la clé et le Wi-Fi sont sur la même bande.",
                teinte(GRIS));
 }
 
