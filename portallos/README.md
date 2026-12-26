@@ -54,11 +54,13 @@ Avec la 0.1.0, un jeu recevait environ 20 Mbit/s avec le son Bluetooth, et plus 
 
 **Mesuré avec la 0.1.3, dans un jeu** : 46 images/s et 19 Mbit/s avec le son, 49 images/s et 27 Mbit/s sans. Les cœurs du processeur ont de la marge dans les deux cas. Avec le son, le débit est resté à peu près celui de la 0.1.0 : ces trois corrections n'expliquent pas la perte à elles seules. Les 27 Mbit/s sans le son ne sont pas la limite du Wi-Fi, mais celle que Tower donne à une image (65 Kio).
 
-**Ce qui n'est pas encore départagé** : la clé et le Wi-Fi partagent la même bande, et le son donne aussi du travail au programme.
+**Mesuré avec la 0.1.3, sans jeu**, avec une vieille clé (CSR, Bluetooth 2.0) branchée contre l'écran : 37 Mbit/s sans le son, 25 avec, trois fois sur trois. L'ancienne fenêtre de 64 donne 25 aussi : ce réglage n'était donc pas la cause.
+
+**Ce que les mesures désignent** : la radio de la clé. En changeant seulement sa façon d'émettre, le Wi-Fi est passé de 25 à 12–15 Mbit/s, alors que le programme avait autant de travail, ou moins. Le moteur Bluetooth de Portall prévient aussi qu'une recherche d'appareils coupe le Wi-Fi tant qu'elle dure. C'est un indice fort, pas encore une preuve : il reste à mesurer la même clé loin de l'écran.
 
 **Le témoin.** `PortallOS-0.1.3-portall-waveshare7b-complet.bin` est le même launcher, avec exactement les réglages réseau de Portall et le pilote d'Espressif sans notre moteur de réception. Si le son y freine autant le Wi-Fi, la cause n'est pas dans ces réglages.
 
-Pour le mesurer depuis Tower, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En quatre à cinq minutes, il envoie le même son de plusieurs façons : la clé émet plus ou moins vite, ou loin du canal du Wi-Fi. Le programme fait à chaque fois le même travail. Si le débit change, la radio compte ; sinon, la cause est plutôt dans le programme. Il compare aussi l'ancien réglage et le nouveau : pour cela, l'écran redémarre deux fois, puis reprend tous ses réglages.
+Pour le mesurer depuis Tower, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En trois minutes environ, il mesure le Wi-Fi avec la clé contre l'écran, puis au bout d'une rallonge USB (au moins un mètre). Le programme fait à chaque fois le même travail : si le débit remonte, c'est la radio de la clé qui gênait. Il mesure aussi un son allégé (229 kbit/s au lieu de 328). L'écran ne redémarre pas et reprend ses réglages à la fin.
 
 Tant que « Mesures pendant le jeu » est allumé et qu'aucun jeu n'est ouvert, l'écran écoute pour cela sur le port 5030. Un appareil du réseau de la maison peut y lancer une mesure, couper le son ou faire redémarrer l'écran. Il ne peut rien y lire d'autre que des chiffres, et rien de ce qu'il change ne reste.
 

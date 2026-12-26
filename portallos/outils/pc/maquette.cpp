@@ -779,17 +779,15 @@ static void bouton(const string &quoi) {
 }
 }  // namespace bluetooth
 
-// 34 Mbit/s without sound. With it the window of 64, the radio or the program is to blame, as the start's words say.
-static enum { LA_FENETRE, LA_RADIO, LE_PROGRAMME } fautif;
+// 34 Mbit/s without sound, 32 with it. A start's word can make the dongle's radio to blame, which its distance mends, or
+// the program, which nothing but a lighter sound does.
+static enum { PERSONNE, LA_RADIO, LE_PROGRAMME } fautif;
+static atomic<bool> au_loin;
 static double mbits_radio() {
-  reseau::Etat w;
-  reseau::etat(&w);
   lock_guard<mutex> l(bluetooth::m);
   if (!bluetooth::sonne()) return 34;
-  if (fautif == LE_PROGRAMME) return 20;
-  if (fautif == LA_FENETRE) return w.reception.fenetre > 32 ? 20 : 32;
-  const bluetooth::Air &a = bluetooth::l_air;
-  return a.ecart ? a.bitpool ? 30 : 27 : a.mbit == 2 ? 14 : 20;
+  if (fautif == PERSONNE || (fautif == LA_RADIO && au_loin)) return 32;
+  return bluetooth::l_air.bitpool ? 25 : 20;
 }
 
 // ── The diagnostic page ───────────────────────────────────────────────────
@@ -910,6 +908,9 @@ int main(int, char **v) {
     } else if (c == "enceinte" || c == "manette") {
       lock_guard<mutex> l(bluetooth::m);
       (c == "manette" ? bluetooth::manette_ : bluetooth::enceinte_) = x == "1";
+      puts("ok");
+    } else if (c == "loin") {        // the dongle, at the end of a cable
+      au_loin = x == "1";
       puts("ok");
     } else if (c == "cle") {
       bluetooth::met_cle(x);
