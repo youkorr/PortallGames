@@ -56,11 +56,15 @@ jobs:
           python -m esp_idf_size build/launcher_waveshare_p4_7b.map | tee taille.log
           echo "::notice title=Image::$(cat image.log taille.log | cut -c1-300 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
           mkdir dist
-          cp build/launcher_waveshare_p4_7b.bin "dist/PortallOS-$(head -1 version.txt)-waveshare7b.bin"
+          nom="PortallOS-$(head -1 version.txt)-waveshare7b"
+          cp build/launcher_waveshare_p4_7b.bin "dist/$nom.bin"
+          # The same with its bootloader and table, for a USB cable: one file at 0x0.
+          (cd build && python -m esptool --chip esp32p4 merge_bin -o "../dist/$nom-complet.bin" @flash_args)
+          python outils/verifie.py complet "dist/$nom-complet.bin" "dist/$nom.bin"
           cp build/launcher_waveshare_p4_7b.elf sdkconfig dependencies.lock dist/
           # The functions' addresses: enough to read a crash report.
           riscv32-esp-elf-nm -nC --defined-only build/launcher_waveshare_p4_7b.elf | grep -i ' t ' | cut -c1-160 |
-            gzip -9n >"dist/PortallOS-$(head -1 version.txt)-waveshare7b.fonctions.gz"
+            gzip -9n >"dist/$nom.fonctions.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: portallos
@@ -82,8 +86,8 @@ jobs:
           cp /tmp/portallos/PortallOS-*.bin /tmp/portallos/PortallOS-*.fonctions.gz downloads/
           cp /tmp/portallos/dependencies.lock portallos/
           cd downloads
-          f=$(basename /tmp/portallos/PortallOS-*.bin)
-          sha256sum "$f" >"$f.sha256"
-          git add "$f" "$f.sha256" "${f%.bin}.fonctions.gz" ../portallos/dependencies.lock
+          f=$(basename /tmp/portallos/PortallOS-*b.bin .bin)
+          for x in "$f.bin" "$f-complet.bin"; do sha256sum "$x" >"$x.sha256"; git add "$x" "$x.sha256"; done
+          git add "$f.fonctions.gz" ../portallos/dependencies.lock
           git -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "$f, built by GitHub [skip ci]"
           git push origin "HEAD:${{ github.ref }}"

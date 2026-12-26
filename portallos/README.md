@@ -21,9 +21,13 @@ Depuis Tower, `bash PortallOS-essai.sh ADRESSE_DE_L_ECRAN` ([le script](../downl
 2. Redémarrer l'écran, puis toucher « Install » à la question du launcher.
 3. PortallOS démarre et demande s'il faut le garder.
 
-Il lit le Wi-Fi dans `/config/wifi.txt` sur la carte SD (`ssid=…` et `password=…`), et à défaut celui déjà enregistré par l'autre launcher.
+**Par un câble USB** : `PortallOS-0.1.0-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
+
+Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte SD (`ssid=…` et `password=…`), et à défaut celui déjà enregistré par l'autre launcher.
 
 ## Revenir au launcher de Gil
+
+Quand PortallOS est installé à côté de lui :
 
 - **Avant « Garder »** : couper le courant suffit.
 - **Après** : Réglages, « Revenir au launcher de Gil ».
