@@ -247,7 +247,11 @@ static void hid_cb(esp_hidh_cb_event_t event, esp_hidh_cb_param_t *param) {
 // ---------------------------------------------------------------------------
 
 void UsbBluetooth::load_remembered_() {
-  this->remembered_pref_ = global_preferences->make_preference<Remembered>(fnv1_hash("usb_bluetooth_devices"));
+  // PortallOS: each dongle has its own devices, as it has its own pairings (start_host_stack_). One that is
+  // known here and not to this dongle would even be passed over by pair().
+  const uint32_t mine = this->dongle_key_();
+  this->remembered_pref_ =
+      global_preferences->make_preference<Remembered>(fnv1_hash("usb_bluetooth_devices") ^ mine);
   if (!this->remembered_pref_.load(&this->remembered_)) {
     this->remembered_ = Remembered{};
   }
@@ -257,7 +261,7 @@ void UsbBluetooth::load_remembered_() {
      four addresses would have made every panel that has ever paired forget
      what it is paired to, speaker included. */
   this->inputs_pref_ =
-      global_preferences->make_preference<RememberedInputs>(fnv1_hash("usb_bluetooth_inputs"));
+      global_preferences->make_preference<RememberedInputs>(fnv1_hash("usb_bluetooth_inputs") ^ mine);
   const bool had_list = this->inputs_pref_.load(&this->remembered_inputs_);
   if (!had_list) {
     this->remembered_inputs_ = RememberedInputs{};
@@ -277,7 +281,7 @@ void UsbBluetooth::load_remembered_() {
   /* THE SPEAKERS LIST, carried across from the single speaker a board
      remembered before it existed. */
   this->sinks_pref_ =
-      global_preferences->make_preference<RememberedSinks>(fnv1_hash("usb_bluetooth_sinks"));
+      global_preferences->make_preference<RememberedSinks>(fnv1_hash("usb_bluetooth_sinks") ^ mine);
   if (!this->sinks_pref_.load(&this->remembered_sinks_)) {
     this->remembered_sinks_ = RememberedSinks{};
     if (this->remembered_.has_sink) {

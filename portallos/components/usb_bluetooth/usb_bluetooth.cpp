@@ -25,6 +25,8 @@
 #include "usbh_core.h"
 #endif
 
+#include "esp_random.h"
+
 // Only present when host_stack: bluedroid put CONFIG_BT_ENABLED in the
 // sdkconfig. See __init__.py for why that configuration is possible on a chip
 // with no Bluetooth of its own.
@@ -41,6 +43,8 @@
 #include <atomic>
 
 #include "hci_ledger.h"
+#include "hci_quirks.h"
+#include "serial_dongle.h"
 
 namespace esphome {
 namespace usb_bluetooth {
@@ -52,10 +56,23 @@ static const char *const TAG = "usb_bluetooth";
 // one host bus and one component; the schema does not allow a second.
 static UsbBluetooth *g_instance = nullptr;
 
+// What the screen is told about the dongle: written by the probe's task and
+// the loop, read by whoever draws.
+static portMUX_TYPE g_dongle_lock = portMUX_INITIALIZER_UNLOCKED;
+// Around everything Bluedroid and the dongle say to each other: see g_ledger.
+static SemaphoreHandle_t g_ledger_lock = nullptr;
+
 // Milliseconds since boot. It lives up here rather than beside the first
 // function that needed it, because setup() reads it too and C++ will not look
 // ahead.
 static uint32_t now_ms() { return (uint32_t) (xTaskGetTickCount() * portTICK_PERIOD_MS); }
+
+// The time, where 0 stands for none. Never ahead of the clock: a millisecond
+// in the future is seven weeks ago to an unsigned subtraction.
+static uint32_t mark_ms() {
+  const uint32_t at = now_ms();
+  return at != 0 ? at : UINT32_MAX;
+}
 
 // How long an empty socket is given before it is worth a line. A dongle
 // answers in well under a second; ten is generous enough that this can never
@@ -86,6 +103,7 @@ static const char *speed_name(uint8_t speed) {
 
 void UsbBluetooth::setup() {
   g_instance = this;
+  g_ledger_lock = xSemaphoreCreateMutex();
 
   // Which register block is which is CherryUSB's to say. The high-speed one is
   // the default because that is where the sockets are: the Tab5's USB-A host
@@ -152,7 +170,9 @@ void UsbBluetooth::on_usb_event(uint8_t hub_index, uint8_t hub_port, uint8_t eve
   // CONFIGURED rather than CONNECTED: the descriptors are only filled in once
   // the device has been enumerated and a configuration chosen, and the
   // descriptors are the whole point of this firmware.
-  if (event != USBH_EVENT_DEVICE_CONFIGURED) {
+  if (event == USBH_EVENT_DEVICE_DISCONNECTED) {
+    serial_unplugged();  // PortallOS
+  } else if (event != USBH_EVENT_DEVICE_CONFIGURED) {
     return;
   }
 
@@ -162,6 +182,7 @@ void UsbBluetooth::on_usb_event(uint8_t hub_index, uint8_t hub_port, uint8_t eve
   }
   this->queue_[this->head_].hub_index = hub_index;
   this->queue_[this->head_].hub_port = hub_port;
+  this->queue_[this->head_].left = event == USBH_EVENT_DEVICE_DISCONNECTED;
   this->head_ = next;
 }
 
@@ -169,10 +190,20 @@ void UsbBluetooth::loop() {
   while (this->tail_ != this->head_) {
     const Arrival arrival = this->queue_[this->tail_];
     this->tail_ = (uint8_t) ((this->tail_ + 1) % QUEUE);
+    if (arrival.left) {
+      this->left_socket_(arrival.hub_index, arrival.hub_port);
+      continue;
+    }
     this->seen_device_ = true;
     this->report_(arrival.hub_index, arrival.hub_port);
   }
+  if (this->someone_waits_ && !this->probing_) {
+    this->someone_waits_ = false;
+    this->report_(this->waiting_.hub_index, this->waiting_.hub_port);
+  }
   this->say_if_nothing_arrived_();
+  this->serial_tick_();
+  this->start_watch_();
   this->transport_tick_();
   // Both live in hid.cpp. Input reports arrive on Bluedroid's task and an
   // ESPHome automation may not run there, so they are queued and fired from
@@ -236,6 +267,8 @@ void UsbBluetooth::say_if_nothing_arrived_() {
 static constexpr uint16_t HCI_RESET = 0x0C03;
 static constexpr uint16_t HCI_READ_LOCAL_NAME = 0x0C14;
 static constexpr uint16_t HCI_READ_LOCAL_VERSION = 0x1001;
+static constexpr uint16_t HCI_READ_LOCAL_FEATURES = 0x1003;
+static constexpr uint16_t HCI_LE_READ_BUFFER_SIZE = 0x2002;
 static constexpr uint16_t HCI_READ_BD_ADDR = 0x1009;
 
 // Realtek's own, and the one command that says whether a dongle is running
@@ -383,6 +416,12 @@ static uint32_t acl_length(const uint8_t *acl, uint32_t filled) {
 
 static int hci_command(struct usbh_hubport *hport, uint8_t intf, uint16_t opcode,
                        const uint8_t *params, uint8_t len) {
+  if (serial_is_open(hport)) {
+    uint8_t packet[1 + 3 + 255] = {0x01, (uint8_t) (opcode & 0xFF), (uint8_t) (opcode >> 8), len};
+    if (len != 0)
+      memcpy(&packet[4], params, len);
+    return serial_send(packet, (uint16_t) (len + 4));
+  }
   struct usb_setup_packet *setup = hport->setup;
   setup->bmRequestType = USB_REQUEST_DIR_OUT | USB_REQUEST_CLASS | USB_REQUEST_RECIPIENT_DEVICE;
   setup->bRequest = 0x00;
@@ -438,8 +477,20 @@ struct Waited {
 // driver fills its urb with `ep_mps` and accumulates until a short packet, and
 // Linux's btusb reads wMaxPacketSize and reassembles in hci_recv_fragment. A
 // short packet ends the event.
+//
+// No endpoint: the dongle is on a serial line, and its events come whole.
 static int hci_next_event(struct usbh_hubport *hport, struct usb_endpoint_descriptor *ep,
                           uint32_t patience_ms, Waited *saw) {
+  if (ep == nullptr) {
+    const int len = serial_next_event(g_hci_evt, sizeof(g_hci_evt), patience_ms);
+    saw->reads++;
+    if (len > 0) {
+      saw->events++;
+      saw->last_length = len;
+      saw->last_code = g_hci_evt[0];
+    }
+    return len;
+  }
   struct usbh_urb &urb = g_event_urb;
   const uint32_t started = now_ms();
 
@@ -557,6 +608,7 @@ static const char *maker_name(uint16_t id) {
     case 15: return "Broadcom";
     case 70: return "MediaTek";
     case 93: return "Realtek";
+    case 96:  // what an ESP32's own controller answers
     case 741: return "Espressif";
     default: return nullptr;
   }
@@ -751,6 +803,7 @@ struct ProbeRequest {
   uint8_t hub_index;
   uint8_t hub_port;
   uint8_t intf_index;
+  bool serial;
 };
 
 // The task's whole existence is that usbh_submit_urb blocks. ESPHome's loop
@@ -758,7 +811,7 @@ struct ProbeRequest {
 // device either.
 static void hci_probe_task(void *arg) {
   ProbeRequest *request = (ProbeRequest *) arg;
-  request->self->probe_hci(request->hub_index, request->hub_port, request->intf_index);
+  request->self->probe_hci(request->hub_index, request->hub_port, request->intf_index, request->serial);
   delete request;
   vTaskDelete(nullptr);
 }
@@ -839,6 +892,15 @@ void UsbBluetooth::report_(uint8_t hub_index, uint8_t hub_port) {
   ESP_LOGI(TAG, "  no class driver is registered for this, and none is wanted -- it is driven here");
 #endif
 
+  // PortallOS: an ESP32 with a dongle's firmware, behind the USB-serial chip of
+  // its board. Asked in its own way, and left alone if it is anything else.
+  if (hci_interface < 0 && serial_chip(hport->device_desc.idVendor, hport->device_desc.idProduct)) {
+    ESP_LOGI(TAG, "  a USB-serial chip; asking whether an ESP32 behind it is a Bluetooth dongle");
+    this->open_tries_ = 0;
+    this->start_probe_(hub_index, hub_port, 0, true);
+    return;
+  }
+
   if (hci_interface < 0) {
     /* Said, rather than the silence this used to end in: a hub or a USB stick
        in the socket listed its interfaces above and then nothing happened at
@@ -872,20 +934,69 @@ void UsbBluetooth::report_(uint8_t hub_index, uint8_t hub_port) {
     ESP_LOGI(TAG, "  interface %d is a Bluetooth controller; asking it who it is", hci_interface);
   }
 
+  this->start_probe_(hub_index, hub_port, (uint8_t) hci_interface, false);
+}
+
+void UsbBluetooth::start_probe_(uint8_t hub_index, uint8_t hub_port, uint8_t intf_index, bool serial) {
   // One at a time. A second dongle would need a second set of buffers, and
   // there is one socket on the boards this runs on.
+  //
+  // PortallOS: but one swapped for another in a hurry arrives while the first
+  // is still being asked, and it says so only once. It gets its turn.
   if (this->probing_) {
-    ESP_LOGW(TAG, "  already talking to one, leaving this one alone");
+    ESP_LOGW(TAG, "  already talking to one; this one is next");
+    this->waiting_ = {hub_index, hub_port, false};
+    this->someone_waits_ = true;
     return;
   }
+  const struct usbh_hubport *hport = usbh_find_hubport(0, hub_index, hub_port);
+  if (hport == nullptr)
+    return;  // gone again already
+  if (this->runs_elsewhere_(hport)) {
+    ESP_LOGW(TAG, "  Bluetooth is running on another dongle; this one is left alone -- one at a time");
+    return;
+  }
+  if (this->stack_up_)
+    this->unplugged_();  // whatever was here before is not any more, should its leaving have gone unheard
   this->probing_ = true;
+  this->open_again_ms_ = 0;
 
-  auto *request = new ProbeRequest{this, hub_index, hub_port, (uint8_t) hci_interface};  // NOLINT
-  if (xTaskCreate(hci_probe_task, "usb_bluetooth", 4096, request, 5, nullptr) != pdPASS) {
+  taskENTER_CRITICAL(&g_dongle_lock);
+  this->dongle_ = Dongle{};
+  this->dongle_.state = DongleState::ASKING;
+  this->dongle_.serial = serial;
+  this->dongle_.vendor = hport->device_desc.idVendor;
+  this->dongle_.product = hport->device_desc.idProduct;
+  this->dongle_hub_ = hub_index;
+  this->dongle_port_ = hub_port;
+  taskEXIT_CRITICAL(&g_dongle_lock);
+
+  auto *request = new ProbeRequest{this, hub_index, hub_port, intf_index, serial};  // NOLINT
+  if (xTaskCreate(hci_probe_task, "usb_bluetooth", 6144, request, 5, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "  could not start the task that would have asked");
     delete request;
     this->probing_ = false;
+    this->set_dongle_state_(DongleState::SILENT);
   }
+}
+
+void UsbBluetooth::set_dongle_state_(DongleState state) {
+  taskENTER_CRITICAL(&g_dongle_lock);
+  this->dongle_.state = state;
+  taskEXIT_CRITICAL(&g_dongle_lock);
+}
+
+void UsbBluetooth::left_socket_(uint8_t hub_index, uint8_t hub_port) {
+  if (this->someone_waits_ && this->waiting_.hub_index == hub_index && this->waiting_.hub_port == hub_port)
+    this->someone_waits_ = false;
+  if (this->dongle_hub_ != hub_index || this->dongle_port_ != hub_port)
+    return;
+  this->unplugged_();
+  taskENTER_CRITICAL(&g_dongle_lock);
+  // A start that will never finish is not over because the dongle left.
+  if (this->dongle_.state != DongleState::STUCK)
+    this->dongle_.state = DongleState::NONE;
+  taskEXIT_CRITICAL(&g_dongle_lock);
 }
 
 // The major device class, out of the 24-bit Class of Device. Worth decoding
@@ -1179,10 +1290,11 @@ struct HciLink {
   struct usb_endpoint_descriptor *acl_in;
   struct usb_endpoint_descriptor *acl_out;
   uint8_t intf;
-  volatile bool up;
+  bool serial;  // PortallOS: no endpoint of its own, but the line of serial_dongle.h
+  std::atomic<bool> up;
   // Which dongle this is, counted from one. A send or a reader that started on
   // the dongle before cannot end the one after it by failing late.
-  volatile uint32_t generation;
+  std::atomic<uint32_t> generation;
 };
 static HciLink g_link{};
 static const esp_bluedroid_hci_driver_callbacks_t *g_host_cb = nullptr;
@@ -1197,13 +1309,15 @@ static const esp_bluedroid_hci_driver_callbacks_t *g_host_cb = nullptr;
 // to Bluedroid when it returns -- told everything it had been told, so nothing
 // above this line has to know it was ever away.
 static HciLedger g_ledger;
-static SemaphoreHandle_t g_ledger_lock = nullptr;
+// PortallOS: and what a dongle older than Bluedroid does not say, under the
+// same lock.
+static HciQuirks g_quirks;
 // Bluedroid is up and its controller is gone: everything it sends is answered
 // here and nothing reaches a dongle. Only once the stack is UP: during its own
 // startup Bluedroid parses every answer and asserts on one it cannot read, and
 // a panel that reboots is worse than a Bluetooth that waits.
-static volatile bool g_stack_up = false;
-static volatile bool g_away = false;
+static std::atomic<bool> g_stack_up{false};
+static std::atomic<bool> g_away{false};
 static uint32_t g_answered_away = 0;
 static uint32_t g_acl_dropped_away = 0;
 // The readers still running. A dongle that comes back gets new ones, and they
@@ -1313,6 +1427,19 @@ static void controller_lost(uint32_t generation, const char *noticed) {
                   "only a restart of the panel gives it a controller again",
              noticed);
   }
+}
+
+// PortallOS: Bluetooth runs on a dongle, and it is not in this place.
+bool UsbBluetooth::runs_elsewhere_(const struct usbh_hubport *hport) const {
+  return this->stack_up_ && g_link.up && g_link.hport != hport;
+}
+
+// PortallOS: CherryUSB says so at once; the readers find out when their
+// transfer times out, a second later, and by then another dongle could be in
+// the same place and be read by them.
+void UsbBluetooth::unplugged_() {
+  if (g_link.up)
+    controller_lost(g_link.generation, "it was unplugged");
 }
 
 // DMA touches these, so they go where CherryUSB puts its own, exactly like the
@@ -1458,6 +1585,10 @@ static void hci_drv_send(uint8_t *data, uint16_t len) {
   // One look, under the lock, at which dongle this goes to -- or whether it
   // goes to none and is answered here.
   ledger_lock();
+  if (kind == H4_COMMAND && (g_link.up || g_away) && g_quirks.takes(body, body_len, outbox_put, nullptr)) {
+    ledger_unlock();
+    return;
+  }
   if (!g_link.up) {
     if (g_away && kind == H4_COMMAND) {
       g_ledger.answer_for(body, body_len, outbox_put, nullptr);
@@ -1472,6 +1603,15 @@ static void hci_drv_send(uint8_t *data, uint16_t len) {
   if (kind == H4_COMMAND)
     g_ledger.note_sent(body, body_len, now_ms());
   ledger_unlock();
+
+  if (g_link.serial && kind != H4_SCO) {
+    // Whole, as it is. A line that takes nothing more is noticed from the
+    // loop, which is also what opens it again: serial_tick_().
+    const int err = serial_send(data, len);
+    if (err < 0 && g_tx_errors++ == 0)
+      ESP_LOGE(TAG, "the dongle's serial line did not take a packet (%d); further ones are counted only", err);
+    return;
+  }
 
   if (kind == H4_COMMAND) {
     if (body_len > sizeof(g_tx_cmd)) {
@@ -1552,6 +1692,38 @@ static const esp_bluedroid_hci_driver_operations_t g_hci_ops = {
     .register_host_callback = hci_drv_register_host_callback,
 };
 
+// The event of `len` bytes at g_rx_evt_frame[1], from the dongle `generation`
+// names. Noted before it is handed up, so the ledger never shows Bluedroid
+// waiting on a command it has already been answered for. PortallOS: one that
+// was read just before its dongle was declared lost is dropped -- lost() has
+// answered for it, and a link it reports open would never be closed again.
+static void hand_event_up(uint16_t len, uint32_t generation) {
+  ledger_lock();
+  if (!g_link.up || generation != g_link.generation) {
+    ledger_unlock();
+    return;
+  }
+  len = g_quirks.event(&g_rx_evt_frame[1], len, (uint16_t) (sizeof(g_rx_evt_frame) - 1));
+  g_ledger.note_received(&g_rx_evt_frame[1], len);
+  ledger_unlock();
+  g_rx_evt_frame[0] = H4_EVENT;
+  if (g_host_cb != nullptr && g_host_cb->notify_host_recv != nullptr)
+    g_host_cb->notify_host_recv(g_rx_evt_frame, (uint16_t) (len + 1));
+}
+
+// PortallOS: a packet of the serial line, whole and in order, on the task that
+// reads it. Then no reader below is running, so the event's frame is free.
+static void serial_packet(uint8_t *packet, uint16_t len) {
+  if (!g_link.up || !g_link.serial)
+    return;
+  if (packet[0] == H4_EVENT && len >= 3 && len <= sizeof(g_rx_evt_frame)) {
+    memcpy(&g_rx_evt_frame[1], packet + 1, len - 1u);
+    hand_event_up((uint16_t) (len - 1), g_link.generation);
+  } else if (packet[0] == H4_ACL && len >= 5 && g_host_cb != nullptr && g_host_cb->notify_host_recv != nullptr) {
+    g_host_cb->notify_host_recv(packet, len);
+  }
+}
+
 // Events, reassembled a packet at a time exactly the way the probe proved, and
 // handed up with the H4 byte in front. A short packet ends an event.
 //
@@ -1606,15 +1778,7 @@ static void hci_event_task(void *arg) {
     }
 
     say_frame("event", &g_rx_evt_frame[1], want);
-    // Noted before it is handed up, so the ledger never shows Bluedroid
-    // waiting on a command it has already been answered for.
-    ledger_lock();
-    g_ledger.note_received(&g_rx_evt_frame[1], (uint16_t) want);
-    ledger_unlock();
-    g_rx_evt_frame[0] = H4_EVENT;
-    if (g_host_cb != nullptr && g_host_cb->notify_host_recv != nullptr) {
-      g_host_cb->notify_host_recv(g_rx_evt_frame, (uint16_t) (want + 1));
-    }
+    hand_event_up((uint16_t) want, generation);
     filled = 0;
   }
 
@@ -1688,6 +1852,10 @@ static void hci_acl_task(void *arg) {
 // The two readers, for the dongle g_link names now. False when even the event
 // reader could not be started, which leaves nothing to answer Bluedroid.
 static bool start_readers() {
+  if (g_link.serial) {
+    serial_give(serial_packet);  // its reader has been running since it was opened
+    return true;
+  }
   g_readers++;
   if (xTaskCreate(hci_event_task, "usb_bluetooth_evt", 4096, nullptr, 6, nullptr) != pdPASS) {
     g_readers--;
@@ -1708,6 +1876,9 @@ static bool start_readers() {
   return true;
 }
 
+#else
+bool UsbBluetooth::runs_elsewhere_(const struct usbh_hubport *hport) const { return false; }
+void UsbBluetooth::unplugged_() {}
 #endif  // CONFIG_BT_BLUEDROID_ENABLED
 
 // Hands the dongle to Bluedroid, in the one order Espressif's header allows:
@@ -1730,25 +1901,38 @@ void UsbBluetooth::start_host_stack_(struct usbh_hubport *hport, uint8_t intf,
     return;
   }
 #ifdef CONFIG_BT_BLUEDROID_ENABLED
-  if (g_ledger_lock == nullptr)
-    g_ledger_lock = xSemaphoreCreateMutex();
   g_link.hport = hport;
   g_link.intf = intf;
   g_link.events = events;
   g_link.acl_in = acl_in;
   g_link.acl_out = acl_out;
+  g_link.serial = events == nullptr;
   g_link.generation++;
   g_link.up = true;
   g_acl_in_urb = usbh_urb{};
   g_acl_out_urb = usbh_urb{};
+  g_quirks.set_random([]() -> uint32_t { return esp_random(); });
+  // Bluedroid waits for its controller with no way out. Should one answer
+  // never come, start_watch_() says so instead of nobody.
+  this->starting_ms_ = mark_ms();
   // Everything Bluedroid tells this controller from here until it is up is
   // its bring-up, and a controller that comes back is brought up the same way.
   g_ledger.set_recording_startup(true);
+  memcpy(this->stack_addr_, this->probed_addr_, sizeof(this->stack_addr_));
 
-  esp_err_t err = esp_bluedroid_attach_hci_driver(&g_hci_ops);
+  // PortallOS: a pairing is between two radios. Another dongle has pairings of
+  // its own, and finds them again when it is back; load_remembered_() does the
+  // same for this component's list.
+  char keys[16];
+  snprintf(keys, sizeof(keys), "bt_%08x", (unsigned) this->dongle_key_());
+  esp_err_t err = esp_bt_config_file_path_update(keys);
+  if (err != ESP_OK)
+    ESP_LOGW(TAG, "Bluedroid keeps its pairings where it always does (%d)", (int) err);
+
+  err = esp_bluedroid_attach_hci_driver(&g_hci_ops);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Bluedroid would not take the HCI transport (%d)", (int) err);
-    g_link.up = false;
+    g_link.up = false;  // which start_watch_() takes for the end of this start, here and below
     return;
   }
 
@@ -1773,9 +1957,16 @@ void UsbBluetooth::start_host_stack_(struct usbh_hubport *hport, uint8_t intf,
     return;
   }
 
-  this->stack_up_ = true;
+  // The start is over, and it went well: before stack_up_, so that the loop
+  // cannot see one without the other.
+  this->starting_ms_ = 0;
+  this->stack_serial_ = g_link.serial;
+  ledger_lock();
   g_stack_up = true;
-  memcpy(this->stack_addr_, this->probed_addr_, sizeof(this->stack_addr_));
+  if (!g_link.up)
+    g_away = true;  // it left in the very last moment: from here on that is no different from any other
+  ledger_unlock();
+  this->stack_up_ = true;
   ESP_LOGI(TAG, "Bluedroid is ENABLED on a USB dongle -- a Classic host on a chip with no radio");
 
   // The proof, and it costs one line: this address comes out of Bluedroid,
@@ -1799,6 +1990,9 @@ void UsbBluetooth::start_host_stack_(struct usbh_hubport *hport, uint8_t intf,
   ledger_lock();
   g_ledger.set_recording_startup(false);
   ledger_unlock();
+  this->line_up_ms_ = mark_ms();
+  if (g_link.up)
+    this->set_dongle_state_(DongleState::READY);
 #else
   (void) hport;
   (void) intf;
@@ -1851,6 +2045,7 @@ void UsbBluetooth::rejoin_(struct usbh_hubport *hport, uint8_t intf, struct usb_
                   "one's address and every pairing was made with it -- restart the panel to use this "
                   "one, or plug the first one back in",
              now_addr, was_addr);
+    this->set_dongle_state_(DongleState::OTHER);
     return;
   }
 
@@ -1861,6 +2056,7 @@ void UsbBluetooth::rejoin_(struct usbh_hubport *hport, uint8_t intf, struct usb_
   if (g_readers.load() > 0) {
     ESP_LOGE(TAG, "the dongle is back but the tasks reading the one that went have not stopped; "
                   "restart the panel");
+    this->set_dongle_state_(DongleState::STUCK);
     return;
   }
 
@@ -1885,13 +2081,17 @@ void UsbBluetooth::rejoin_(struct usbh_hubport *hport, uint8_t intf, struct usb_
           ESP_LOGW(TAG, "the dongle went again while it was being given its settings back");
           return;
         }
+        if (this->line_failed_again_(events))
+          return;
         continue;
       }
       Waited saw;
       const int got = hci_await(hport, events, opcode, 1500, &saw);
-      if (got < 0)
+      if (got < 0) {
         silent++;
-      else if (got >= 6 && g_hci_evt[5] != 0)
+        if (this->line_failed_again_(events))
+          return;
+      } else if (got >= 6 && g_hci_evt[5] != 0)
         refused++;
       else
         told++;
@@ -1911,9 +2111,12 @@ void UsbBluetooth::rejoin_(struct usbh_hubport *hport, uint8_t intf, struct usb_
     g_link.events = events;
     g_link.acl_in = acl_in;
     g_link.acl_out = acl_out;
+    g_link.serial = events == nullptr;
     g_link.generation++;
     g_acl_in_urb = usbh_urb{};
     g_acl_out_urb = usbh_urb{};
+    if (g_link.serial)
+      serial_give(serial_packet);  // before anything can be sent: an answer waits in no endpoint there
     g_link.up = true;
     g_away = false;
     const uint32_t answered = g_answered_away;
@@ -1921,6 +2124,7 @@ void UsbBluetooth::rejoin_(struct usbh_hubport *hport, uint8_t intf, struct usb_
 
     if (!start_readers()) {
       controller_lost(g_link.generation, "its reader could not be started");
+      this->set_dongle_state_(DongleState::STUCK);
       return;
     }
     if (g_host_cb != nullptr && g_host_cb->notify_host_send_available != nullptr)
@@ -1929,11 +2133,14 @@ void UsbBluetooth::rejoin_(struct usbh_hubport *hport, uint8_t intf, struct usb_
                   "setting(s) again (%u refused, %u unanswered); %u command(s) were answered in its "
                   "place while it was away",
              now_addr, told, refused, silent, (unsigned) answered);
+    this->line_up_ms_ = mark_ms();
+    this->set_dongle_state_(DongleState::READY);
     this->reconnect_soon_();
     return;
   }
   ESP_LOGE(TAG, "the dongle is back, but Bluedroid kept changing its settings while they were being "
                 "given back; it stays unused -- unplug it and plug it in again");
+  this->set_dongle_state_(DongleState::STUCK);
 #else
   (void) hport;
   (void) intf;
@@ -1941,6 +2148,18 @@ void UsbBluetooth::rejoin_(struct usbh_hubport *hport, uint8_t intf, struct usb_
   (void) acl_in;
   (void) acl_out;
 #endif
+}
+
+// PortallOS: a serial line that fails while the dongle is given its settings
+// back, where every one of them would be waited for in vain.
+bool UsbBluetooth::line_failed_again_(const struct usb_endpoint_descriptor *events) {
+  const char *why = events == nullptr ? serial_trouble() : nullptr;
+  if (why == nullptr)
+    return false;
+  ESP_LOGW(TAG, "the dongle's serial line failed again while it was being given its settings back: %s", why);
+  serial_close();
+  this->open_again_later_();
+  return true;
 }
 
 /* A dongle that has stopped answering. With `transport: idf` it is restarted:
@@ -1964,6 +2183,13 @@ void UsbBluetooth::restart_mute_dongle_(uint32_t at) {
   }
 #elif defined(CONFIG_BT_BLUEDROID_ENABLED)
   (void) at;
+  if (g_link.serial) {
+    // PortallOS: this one has a reset within reach, on its serial chip.
+    controller_lost(g_link.generation, "it has stopped answering");
+    serial_close();
+    this->open_again_later_();
+    return;
+  }
   if (!this->said_cannot_restart_) {
     this->said_cannot_restart_ = true;
     ESP_LOGW(TAG, "the dongle has stopped answering, and CherryUSB cannot restart it from here: "
@@ -1985,8 +2211,12 @@ void UsbBluetooth::restart_mute_dongle_(uint32_t at) {
  *    a restart, with nothing in the log after one line about a timeout. */
 void UsbBluetooth::transport_tick_() {
 #ifdef CONFIG_BT_BLUEDROID_ENABLED
-  if (!this->stack_up_)
+  if (!this->stack_up_) {
+    // PortallOS: Bluedroid is starting, or has nothing to start on. What is
+    // answered in an old dongle's place, it waits for now.
+    deliver_outbox();
     return;
+  }
   uint16_t first = 0;
   unsigned late = 0;
   ledger_lock();
@@ -2024,9 +2254,121 @@ void UsbBluetooth::transport_tick_() {
 #endif
 }
 
-void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_index) {
+// How long Bluedroid may take to start. It takes two seconds; an answer that
+// has not come by then never will.
+static constexpr uint32_t START_LIMIT_MS = 20000;
+
+/* PortallOS. Bluedroid's start waits for each of its controller's answers for
+ * as long as it takes (controller.c, AWAIT_COMMAND), and nothing can call it
+ * back: a dongle pulled out in those two seconds, or one that does not answer
+ * one of the thirty commands, is a Bluetooth that never comes. Only a restart
+ * of the panel ends that, so it is said, and whoever has the screen decides. */
+void UsbBluetooth::start_watch_() {
+#ifdef CONFIG_BT_BLUEDROID_ENABLED
+  const uint32_t since = this->starting_ms_;
+  if (since == 0)
+    return;
+  const bool lost = !g_link.up;
+  if (!lost && now_ms() - since < START_LIMIT_MS)
+    return;
+  this->starting_ms_ = 0;
+  this->set_dongle_state_(DongleState::STUCK);
+  ESP_LOGE(TAG, "Bluetooth was starting on the dongle and will not finish: %s. Only a restart of the panel "
+                "gives it another try",
+           lost ? "the dongle went away meanwhile" : "it has left a command unanswered");
+#endif
+}
+
+// A serial line is given up after this much trouble in a row: a reader held up
+// by something else finds its bytes waiting, and catches up.
+static constexpr uint32_t LINE_BAD_MS = 50;
+// One that has carried this long starts counting its failures from none.
+static constexpr uint32_t LINE_GOOD_MS = 60000;
+static constexpr uint32_t OPEN_AGAIN_MS[] = {500, 2000, 5000, 15000, 30000};
+
+void UsbBluetooth::open_again_later_() {
+  constexpr uint8_t last = sizeof(OPEN_AGAIN_MS) / sizeof(OPEN_AGAIN_MS[0]) - 1;
+  const uint8_t tries = this->open_tries_;
+  this->open_again_ms_ = (now_ms() + OPEN_AGAIN_MS[tries < last ? tries : last]) | 1;
+  if (tries < last)
+    this->open_tries_ = (uint8_t) (tries + 1);
+}
+
+/* PortallOS. What a USB dongle tells by leaving the bus, a serial one tells
+ * by falling silent: its chip stays where it is while the ESP32 behind it
+ * restarts, or while more bytes are lost than it can send again. The line is
+ * then closed -- which Bluedroid is answered for, like any unplugging -- and
+ * opened again on the same port, and rejoin_() brings the dongle to where it
+ * was. */
+void UsbBluetooth::serial_tick_() {
+#ifdef CONFIG_BT_BLUEDROID_ENABLED
+  const uint32_t at = now_ms();
+  const char *why = g_link.serial && g_link.up ? serial_trouble() : nullptr;
+  if (why == nullptr) {
+    this->line_bad_ms_ = 0;
+  } else if (this->line_bad_ms_ == 0) {
+    this->line_bad_ms_ = mark_ms();
+  } else if (at - this->line_bad_ms_ >= LINE_BAD_MS) {
+    this->line_bad_ms_ = 0;
+    const uint32_t up = this->line_up_ms_;
+    if (up != 0 && at - up > LINE_GOOD_MS)
+      this->open_tries_ = 0;
+    controller_lost(g_link.generation, why);
+    serial_close();
+    if (this->stack_up_)
+      this->open_again_later_();
+  }
+
+  const uint32_t due = this->open_again_ms_;
+  if (due == 0 || this->probing_ || (int32_t) (at - due) < 0)
+    return;
+  this->open_again_ms_ = 0;
+  const struct usbh_hubport *hport = usbh_find_hubport(0, this->dongle_hub_, this->dongle_port_);
+  if (hport != nullptr && hport->connected &&
+      serial_chip(hport->device_desc.idVendor, hport->device_desc.idProduct))
+    this->start_probe_(this->dongle_hub_, this->dongle_port_, 0, true);
+#endif
+}
+
+void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_index, bool serial) {
   struct usbh_hubport *hport = usbh_find_hubport(0, hub_index, hub_port);
   if (hport == nullptr || !hport->connected) {
+    this->probing_ = false;
+    return;
+  }
+
+#ifdef CONFIG_BT_BLUEDROID_ENABLED
+  // PortallOS: the readers of the dongle before use the same URB and buffer as
+  // what follows, and end when their last transfer does.
+  for (int waited = 0; waited < 300 && !g_link.up && g_readers.load() > 0; waited++)
+    vTaskDelay(pdMS_TO_TICKS(10));
+#endif
+
+  if (serial) {
+    this->probed_addr_ok_ = false;
+    SerialLine::Identity who{};
+    const char *why = serial_open(hport, intf_index, &who);
+    bool good = false;
+    if (why == nullptr) {
+      ESP_LOGI(TAG, "  an ESP32 dongle, firmware %u.%u.%u, at %u baud, its packets numbered", who.version[0],
+               who.version[1], who.version[2], (unsigned) who.baud);
+      taskENTER_CRITICAL(&g_dongle_lock);
+      memcpy(this->dongle_.firmware, who.version, sizeof(this->dongle_.firmware));
+      taskEXIT_CRITICAL(&g_dongle_lock);
+      good = this->question_(hport, 0, nullptr, nullptr, nullptr);
+    } else {
+      ESP_LOGW(TAG, "  no dongle on this serial line: %s", why);
+    }
+    if (!good && hport->connected) {
+      serial_close();
+      // It has a second chance before it is taken for what it seems. After
+      // that, only one Bluetooth was running on is still waited for.
+      const bool first = this->open_tries_ == 0;
+      if (!first)
+        this->set_dongle_state_(why != nullptr ? DongleState::WRONG_FIRMWARE : DongleState::SILENT);
+      if (first || this->stack_serial_)
+        this->open_again_later_();
+    }
     this->probing_ = false;
     return;
   }
@@ -2067,6 +2409,7 @@ void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_i
   }
   if (events == nullptr) {
     ESP_LOGE(TAG, "interface %u has no interrupt endpoint, so events have nowhere to arrive", intf);
+    this->set_dongle_state_(DongleState::SILENT);
     this->probing_ = false;
     return;
   }
@@ -2098,6 +2441,13 @@ void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_i
   // intermittent readiness looks like from here.
   vTaskDelay(pdMS_TO_TICKS(RESET_SETTLE_MS));
 
+  if (!this->question_(hport, intf, events, acl_in, acl_out) && hport->connected)
+    this->set_dongle_state_(DongleState::SILENT);
+  this->probing_ = false;
+}
+
+bool UsbBluetooth::question_(struct usbh_hubport *hport, uint8_t intf, struct usb_endpoint_descriptor *events,
+                             struct usb_endpoint_descriptor *acl_in, struct usb_endpoint_descriptor *acl_out) {
   // And the reset is RETRIED, for the same reason. One attempt turns a
   // controller that was not ready yet into a dongle that does not work, and
   // the two are not the same thing at all. Each attempt says so, so an
@@ -2113,8 +2463,7 @@ void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_i
     }
     if (!hport->connected) {
       ESP_LOGW(TAG, "  the dongle was unplugged; giving up on this one");
-      this->probing_ = false;
-      return;
+      return false;
     }
     if (attempt < RESET_ATTEMPTS) {
       vTaskDelay(pdMS_TO_TICKS(RESET_RETRY_MS));
@@ -2122,8 +2471,7 @@ void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_i
   }
   if (len < 0) {
     ESP_LOGE(TAG, "the dongle did not answer HCI Reset in %u attempts", RESET_ATTEMPTS);
-    this->probing_ = false;
-    return;
+    return false;
   }
   // num_HCI_Command_Packets is how many commands the controller will accept
   // before it says otherwise. Printed because a zero there is the one reason a
@@ -2152,6 +2500,11 @@ void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_i
 
     const char *release = bluetooth_release(lmp_ver);
     const char *maker = maker_name(manufacturer);
+    taskENTER_CRITICAL(&g_dongle_lock);
+    this->dongle_.bluetooth = release;
+    if (maker != nullptr)
+      strlcpy(this->dongle_.name, maker, sizeof(this->dongle_.name));
+    taskEXIT_CRITICAL(&g_dongle_lock);
     // The raw numbers stay on the line. They are what anybody comparing this
     // against the same dongle on a PC will have in front of them, and a name
     // this table has never heard of must not hide them.
@@ -2234,8 +2587,37 @@ void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_i
     name[take] = 0;
     if (name[0] != 0) {
       ESP_LOGI(TAG, "  name \"%s\"", name);
+      taskENTER_CRITICAL(&g_dongle_lock);
+      strlcpy(this->dongle_.name, name, sizeof(this->dongle_.name));
+      taskEXIT_CRITICAL(&g_dongle_lock);
     }
   }
+
+  // PortallOS: which halves of Bluetooth it has. hci_quirks.h says what
+  // Bluedroid does to a panel whose dongle has no LE, or has it and does not
+  // say so; what is asked here decides who answers for that half.
+  uint8_t features[8] = {};
+  len = hci_ask(hport, intf, events, HCI_READ_LOCAL_FEATURES, "Read Local Features", 1500);
+  if (len >= 14)
+    memcpy(features, &g_hci_evt[6], sizeof(features));
+  int le_buffers = -1;
+  if ((features[4] & 0x40) != 0 &&
+      hci_ask(hport, intf, events, HCI_LE_READ_BUFFER_SIZE, "LE Read Buffer Size", 1500) >= 9)
+    le_buffers = g_hci_evt[8];
+  ledger_lock();
+  g_quirks.learn(features);
+  if (le_buffers >= 0)
+    g_quirks.learn_le_buffers((uint8_t) le_buffers);
+  const bool le = g_quirks.has_le(), shares = g_quirks.shares_buffers();
+  ledger_unlock();
+  taskENTER_CRITICAL(&g_dongle_lock);
+  this->dongle_.le = le;
+  taskEXIT_CRITICAL(&g_dongle_lock);
+  ESP_LOGI(TAG, "  features %02x %02x %02x %02x %02x %02x %02x %02x: %s", features[0], features[1], features[2],
+           features[3], features[4], features[5], features[6], features[7],
+           !le       ? "no Bluetooth LE, so Bluedroid's questions about it are answered here"
+           : shares  ? "Classic and LE, out of the same buffers"
+                     : "Classic and LE");
 
   // And the thing this was all for: put the radio to work. An inquiry is
   // Bluetooth CLASSIC, which is precisely what the C6 on these panels cannot
@@ -2245,9 +2627,20 @@ void UsbBluetooth::probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_i
   // And then, if it was asked for, hand the whole dongle to a real host stack.
   // Last on purpose: everything above is this component reading the endpoint
   // for itself, and from here on the reader tasks own it.
+  if (!hport->connected)
+    return false;
   this->start_host_stack_(hport, intf, events, acl_in, acl_out);
+  return true;
+}
 
-  this->probing_ = false;
+UsbBluetooth::Dongle UsbBluetooth::dongle() const {
+  taskENTER_CRITICAL(&g_dongle_lock);
+  Dongle d = this->dongle_;
+  taskEXIT_CRITICAL(&g_dongle_lock);
+  // Between a serial line that failed and the next try at it.
+  if (d.state == DongleState::READY && !this->dongle_there())
+    d.state = DongleState::ASKING;
+  return d;
 }
 
 bool UsbBluetooth::dongle_there() const {

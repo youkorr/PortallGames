@@ -27,6 +27,7 @@ namespace usb_bluetooth {
 struct Arrival {
   uint8_t hub_index;
   uint8_t hub_port;
+  bool left;  // PortallOS: it has gone, rather than come
 };
 
 /// One input report from a paired HID device, on its way to the ESPHome loop.
@@ -486,6 +487,26 @@ class UsbBluetooth : public Component {
 
   /// PortallOS: a dongle is there and Bluetooth runs on it.
   bool dongle_there() const;
+  /// PortallOS: what is in the socket, for somebody in front of the screen.
+  enum class DongleState : uint8_t {
+    NONE,            ///< nothing that concerns Bluetooth
+    ASKING,          ///< being asked who it is, or Bluetooth is starting on it
+    READY,           ///< Bluetooth runs on it
+    OTHER,           ///< Bluetooth was started on another one: only a restart gives it this one
+    STUCK,           ///< Bluetooth began to start on it and will never finish: only a restart helps
+    SILENT,          ///< it does not answer
+    WRONG_FIRMWARE,  ///< an ESP32 board without the dongle's firmware, or with one too old for this
+  };
+  struct Dongle {
+    DongleState state;
+    bool serial;  ///< an ESP32 behind the USB-serial chip of its board
+    uint16_t vendor, product;
+    char name[40];          ///< what it calls itself, or its maker, or nothing
+    const char *bluetooth;  ///< "5.1", or nullptr
+    uint8_t firmware[3];    ///< of an ESP32
+    bool le;                ///< it has Bluetooth LE; without it, hci_quirks.h answers for that half
+  };
+  Dongle dongle() const;
   /// PortallOS: how long a pairing scan still sweeps the air, 0 without one.
   uint32_t scan_left_ms() const;
   /// PortallOS: sound is being sent to the speaker right now.
@@ -741,10 +762,32 @@ class UsbBluetooth : public Component {
 
   // Runs in a task of its own, because every transfer it makes blocks until
   // the dongle answers and the ESPHome loop may not be stopped for that.
-  void probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_index);
+  // `serial`: through the USB-serial chip of an ESP32's board (PortallOS).
+  void probe_hci(uint8_t hub_index, uint8_t hub_port, uint8_t intf_index, bool serial);
 
  private:
   void report_(uint8_t hub_index, uint8_t hub_port);
+  /* PortallOS: dongles that are an ESP32 on a serial line, dongles older than
+   * Bluedroid, and a dongle that is not the one Bluetooth was started on. */
+  void start_probe_(uint8_t hub_index, uint8_t hub_port, uint8_t intf_index, bool serial);
+  // The questions every dongle gets, whatever carries them, and then Bluetooth on it. False: it did not answer.
+  bool question_(struct usbh_hubport *hport, uint8_t intf, struct usb_endpoint_descriptor *events,
+                 struct usb_endpoint_descriptor *acl_in, struct usb_endpoint_descriptor *acl_out);
+  void left_socket_(uint8_t hub_index, uint8_t hub_port);
+  void unplugged_();
+  bool runs_elsewhere_(const struct usbh_hubport *hport) const;
+  void set_dongle_state_(DongleState state);
+  // Tells one dongle's pairings from another's: the end of its address.
+  uint32_t dongle_key_() const {
+    const uint8_t *a = this->stack_addr_;
+    return (uint32_t) a[2] << 24 | (uint32_t) a[3] << 16 | (uint32_t) a[4] << 8 | a[5];
+  }
+  // From the loop: gives up a serial line that no longer carries, and opens it again.
+  void serial_tick_();
+  void open_again_later_();
+  bool line_failed_again_(const struct usb_endpoint_descriptor *events);
+  // From the loop: whether Bluedroid ever finishes starting.
+  void start_watch_();
   void say_if_nothing_arrived_();
   void inquire_(struct usbh_hubport *hport, uint8_t intf, struct usb_endpoint_descriptor *events);
 
@@ -1060,8 +1103,22 @@ class UsbBluetooth : public Component {
   bool show_reports_{false};
   ReportHook report_hook_;
   std::vector<Trigger<std::vector<uint8_t>> *> hid_report_triggers_;
-  bool stack_up_{false};
-  bool probing_{false};
+  std::atomic<bool> stack_up_{false};
+  std::atomic<bool> probing_{false};
+  Dongle dongle_{};
+  uint8_t dongle_hub_{0}, dongle_port_{0};
+  // A device that came while another was being asked: its turn is next.
+  Arrival waiting_{};
+  std::atomic<bool> someone_waits_{false};
+  // Bluedroid is starting since then, 0: it is not.
+  std::atomic<uint32_t> starting_ms_{0};
+  // Bluetooth was started on a serial one.
+  std::atomic<bool> stack_serial_{false};
+  // The serial line: failing since, up since, and when to open it again (0: not).
+  uint32_t line_bad_ms_{0};
+  std::atomic<uint32_t> line_up_ms_{0};
+  std::atomic<uint32_t> open_again_ms_{0};
+  std::atomic<uint8_t> open_tries_{0};
   bool high_speed_{true};
   bool started_{false};
   /* Whether anything has ever enumerated, and when the host came up.
@@ -1085,8 +1142,8 @@ class UsbBluetooth : public Component {
   // event is the one that matters, an enumeration's first one is.
   static constexpr uint8_t QUEUE = 8;
   Arrival queue_[QUEUE];
-  volatile uint8_t head_{0};
-  volatile uint8_t tail_{0};
+  std::atomic<uint8_t> head_{0};
+  std::atomic<uint8_t> tail_{0};
 
   // Input reports and media buttons, filled on Bluedroid's task and emptied by
   // loop().
