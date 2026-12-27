@@ -92,7 +92,7 @@ def controls(mask, axes, platform):
     return struct.pack("<I4h2H", mask, *axes)
 
 
-def config(data, game, core=None, folder=None, wide=False):
+def config(data, game, core=None, folder=None, wide=False, sound=None):
     saves = data / "saves" / game.platform
     saves.mkdir(parents=True, exist_ok=True)
     # PSP assets live in the image. Save files and optional BIOS files live on the host.
@@ -123,6 +123,7 @@ def config(data, game, core=None, folder=None, wide=False):
         chosen = folder / "core-options.cfg"
         chosen.write_text(lines(core))
         options.update(video_smooth="true", global_core_options="true", core_options_path=chosen)
+    options.update(sound or {})
     return lines(options)
 
 
@@ -137,6 +138,7 @@ def field(value):
 class Retro:
     sharp = False   # the "Sharp" video profile (FINE)
     wide = False    # the "Full screen" picture format (WIDE)
+    sound = None    # RetroArch's options for a sound someone hears (salon/sound.py)
 
     def __init__(self, data, size):
         self.data = data
@@ -183,7 +185,7 @@ class Retro:
         name = game.core.name.removesuffix("_libretro.so")
         wide = self.wide and game.platform in TELEVISION
         core = {**(FINE.get(name, {}) if self.sharp else {}), **(WIDE.get(name, {}) if wide else {})}
-        cfg.write_text(config(self.data, game, core, self.folder, wide))
+        cfg.write_text(config(self.data, game, core, self.folder, wide, self.sound))
         if core or wide:
             print("Image •", game.platform, name, "plein écran" if wide else "format d'origine", *core.values(), flush=True)
         mode = os.getenv("PG_RENDER","cpu")

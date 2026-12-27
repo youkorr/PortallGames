@@ -26,8 +26,8 @@ def context():
     for folder, names in [
         (community, 'pad.c probe.py dol.py games.py cards.py ps2card.py diagnostic.py cores.py'),
         (repo/'console', 'app.py ui.py adapters.sh'),
-        (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py test_window.py '
-                'test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
+        (salon, 'salon.py deck.py shelf.py covers.py sound.py transport.py test_stream.py test_salon.py test_sound.py '
+                'test_window.py test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
         (repo/'auto', 'connect.py'), (repo/'client', 'icon.png'),
         (here, 'Dockerfile install.py edition.py extras.py menu.py test_edition.py test_extras.py test_menu.py '
                 'MENTIONS-LEGALES.md LICENCES.md')]:
@@ -114,8 +114,8 @@ def context():
     hall = edition.replace_once(hall, "self.toggle(('small','online','audio')[self.option-2])",
                                 "self.toggle(('small','wide','online','audio','still')[self.option-2])")
     files['salon.py'] = hall.encode()
-    pump = edition.replace_once(files['transport.py'].decode(), "packet=app.picture(im,number,pace.q if live else 91)",
-                                "packet=app.picture(im,number,pace.q if live else getattr(session.view,'quality',91))")
+    pump = edition.replace_once(files['transport.py'].decode(), "packet=app.picture(im,number,pace.q if live else 91,",
+                                "packet=app.picture(im,number,pace.q if live else getattr(session.view,'quality',91),")
     files['transport.py'] = pump.encode()
     check = edition.replace_once(files['test_salon.py'].decode(),
         "            s.action('back')\n            s.action('page_next')\n            self.assertEqual(lib.pos,s.view.slots)\n"

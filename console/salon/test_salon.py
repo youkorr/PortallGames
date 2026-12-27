@@ -283,9 +283,35 @@ class Salon(unittest.TestCase):
         self.assertEqual(p.q,74)
         for _ in range(100):
             p.fit(200*1024,limit)
-        self.assertEqual(p.q,40)
+        self.assertEqual(p.q,25)
         p.fit(200*1024,0)
-        self.assertEqual(p.q,40)
+        self.assertEqual(p.q,25)
+
+    def test_weight_follows_the_wifi(self):
+        from transport import budget
+        limit=budget((1024,600))
+        def play(p,speed,count=400,silence=0):
+            """Pictures of 1 Kio a point of quality, over a Wi-Fi of so many bytes a second."""
+            for n in range(count):
+                length=p.q*1024
+                p.fit(length,limit)
+                p.received(length,1e6*length/speed+(100000 if silence and n%silence==0 else 0),60)
+            return p
+        # Room for all: nothing changes, and a silence of the radio now and then is not a slow Wi-Fi.
+        for p in play(Pace(),8e6),play(Pace(),8e6,silence=12):
+            self.assertEqual((p.q,p.share,p.tight),(68,1.0,False))
+        # 20 Mbit/s: sixty a second still go through, with room for the sound; then the quality comes back.
+        p=play(Pace(),2.5e6)
+        self.assertLess(p.q*1024*60,2.5e6*.9)
+        self.assertGreaterEqual(p.q,25)
+        self.assertTrue(p.tight)
+        self.assertGreater(play(p,8e6,count=900).q*1024,limit*.84)
+        self.assertGreater(p.share,.99)
+        # However slow, a picture keeps a share worth looking at; an app that gives no times keeps the budget.
+        self.assertEqual(play(Pace(),2e5).limit,int(limit*.3))
+        p=Pace()
+        p.fit(60*1024,limit)
+        self.assertEqual(p.limit,limit)
 
 
 if __name__=='__main__':

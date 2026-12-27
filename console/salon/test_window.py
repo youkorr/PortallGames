@@ -151,6 +151,11 @@ class Panel(unittest.TestCase):
         self.assertEqual(JpegImagePlugin.get_sampling(im), 2)
         self.assertGreater(im.convert('RGB').getpixel((4, 4))[0], 200)
 
+    def test_the_menu_has_no_pace_and_gets_its_picture(self):
+        session = Corner()
+        session.game = None
+        self.assertGreater(self.first_picture(session, None).convert('RGB').getpixel((4, 4))[0], 200)
+
     def test_panel_turned_half_way_gets_upside_down_4_2_2(self):
         im = self.first_picture(Corner(), 2)
         self.assertEqual(JpegImagePlugin.get_sampling(im), 1)

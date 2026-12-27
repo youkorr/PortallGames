@@ -1,4 +1,4 @@
-"""PG2 frames in flight (one, or three when the app accepts the window), bounded JPEG feedback, optional client telemetry."""
+"""PG2 frames in flight (one, or three when the app accepts the window), JPEG weight that follows the Wi-Fi, optional client telemetry."""
 from collections import deque
 import math
 import os
@@ -36,7 +36,16 @@ TURNS={1:Image.Transpose.ROTATE_90,2:Image.Transpose.ROTATE_180,3:Image.Transpos
 # at 45-56/s. PORTALL_BUDGET_KIO sets it for every size; 0 turns it off.
 BUDGET_KIO={(816,480):45,(1024,600):65}
 BUDGET_PER_PIXEL=.115
-Q_FLOOR=40
+# The lowest quality a heavy picture may fall to. PORTALL_QUALITE_MIN sets another one: higher keeps finer pictures and
+# shows fewer of them when the Wi-Fi is short.
+Q_FLOOR=os.environ.get('PORTALL_QUALITE_MIN','').strip()
+Q_FLOOR=min(68,max(15,int(Q_FLOOR))) if Q_FLOOR.isdigit() else 25
+# The rate comes first: a picture may weigh what the Wi-Fi carries in SHARE of the time between two pictures, the rest
+# being for the sound and the answers. A Bluetooth dongle beside the board's antenna takes a third to a half of the
+# Wi-Fi away: with a fixed weight the game fell to 30 pictures/s, where Portall keeps its rate by lowering the quality.
+SHARE=.78
+SOUND=3856*50      # bytes a second of sound beside the pictures
+ROOM=.3            # of the budget, at least, however slow the Wi-Fi
 
 
 # Offer of answers by UDP, followed by our port and a token for this session. An app that knows it
@@ -96,14 +105,42 @@ def render_size(panel,small):
 
 
 class Pace:
-    """JPEG quality: top follows the round trip (median of 24), q stays under top and under the budget."""
+    """JPEG quality: q stays under top and under the weight a picture may have. That weight is the budget, or less when
+    the board's own reception times say that the Wi-Fi would not hold the rate with it. top follows the round trip
+    (median of 24), which is all there is to go by with an app that gives no times."""
     def __init__(self):
         self.top=self.q=68
-        self.limit=0
+        self.budget=0         # what a picture of this size may weigh at most, 0 for no limit
+        self.limit=0          # what the last one was allowed
         self.light=0
         self.samples=[]
         self.rows=[]
         self.start=None
+        self.receptions=deque(maxlen=30)
+        self.unread=0
+        self.speed=0          # of the Wi-Fi, bytes a second; 0: not known yet
+        self.share=1.0        # of the budget, what the Wi-Fi leaves a picture
+        self.quiet=0          # blocks of sound lost on Tower at the last report
+
+    def received(self,length,micros,fps):
+        """The board took this long to receive a picture: what may the next ones weigh?"""
+        if not self.budget or length<12288 or micros<=0:
+            return
+        self.receptions.append((micros/length,length))
+        self.unread+=1
+        if len(self.receptions)<20 or self.unread<10:
+            return
+        self.unread=0
+        # Without the slowest: a silence of the radio lasts as long whatever the pictures weigh.
+        usual=sorted(self.receptions)[:len(self.receptions)*9//10]
+        self.speed=1e6*sum(n for _,n in usual)/sum(slow*n for slow,n in usual)
+        wanted=min(1.0,max(ROOM,(self.speed*SHARE-SOUND)/(fps or 60)/self.budget))
+        self.share+=(wanted-self.share)*(.5 if wanted<self.share else .15)
+
+    @property
+    def tight(self):
+        """The weight holds the quality down: worth making the picture's own JPEG tables."""
+        return self.q<self.top
 
     def adapt(self,seconds):
         self.samples.append(seconds)
@@ -117,9 +154,10 @@ class Pace:
                 self.q=min(self.top,self.q+2)
             self.samples.clear()
 
-    def fit(self,length,limit):
+    def fit(self,length,budget):
         """After each picture: too heavy drops the next ones' quality at once, light ones raise it slowly."""
-        self.limit=limit
+        self.budget=budget
+        self.limit=limit=int(budget*self.share)
         if not limit:
             return
         if length>limit*1.08:
@@ -133,7 +171,7 @@ class Pace:
         else:
             self.light=0
 
-    def record(self,stamp,begin,captured,encoded,length,details):
+    def record(self,stamp,begin,captured,encoded,length,details,lost=0):
         self.adapt(stamp-begin)
         if self.start is None:
             self.start=stamp
@@ -149,9 +187,13 @@ class Pace:
             return statistics.mean(vals)*1000
         p95=sorted(cycle)[math.ceil(.95*len(cycle))-1]*1000
         cap=f' (plafond {self.limit//1024} Kio)' if self.limit else ''
+        if self.speed:
+            cap+=f' • Wi-Fi {self.speed*8/1e6:.0f} Mbit/s'
         print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio{cap} '
               f'capture_ms={ms(capture):.1f} jpeg_ms={ms(jpeg):.1f} trajet_ms={ms(trip):.1f} '
-              f'cycle_P95_ms={p95:.1f}'+(f' sautees={len(extra)-len(shown)}' if shown else ''),flush=True)
+              f'cycle_P95_ms={p95:.1f}'+(f' sautees={len(extra)-len(shown)}' if shown else '')
+              +(f' son_perdu_ms={(lost-self.quiet)*20}' if lost>self.quiet else ''),flush=True)
+        self.quiet=lost
         if shown:
             v=tuple(statistics.mean(col)/1000 for col in zip(*shown))
             print('P4 • réception %.2f • file %.2f • JPEG %.2f • attente %.2f • présentation %.2f ms'%v,flush=True)
@@ -313,7 +355,10 @@ def exchange(sock,session,fast):
         start=max(begin,last_ack) if window>1 else begin
         if measure is not None and measure is pace:
             shift=start-begin
-            pace.record(stamp,start,captured+shift,encoded+shift,length,times)
+            if times:
+                pace.received(length,times[0],fps)
+            pace.record(stamp,start,captured+shift,encoded+shift,length,times,
+                        session.retro.audio.lost if session.retro.sound_enabled else 0)
         if measure is not None:
             pauses.answered(stamp,max(start,encoded),fast and fast.heard)
         else:
@@ -337,7 +382,7 @@ def exchange(sock,session,fast):
         if len(flight)<window and (session.dirty or (live and now>=due)):
             im=panel_picture(session.render(),getattr(session,'panel',None),turn)
             captured=CLOCK()
-            packet=app.picture(im,number,pace.q if live else 91)
+            packet=app.picture(im,number,pace.q if live else 91,bool(live and pace.tight))
             if live:
                 packet=packet[:3]+b'\xd1'+packet[4:]
             encoded=CLOCK()

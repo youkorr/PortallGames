@@ -45,11 +45,13 @@ def resolution(hello):
     return w,h
 
 
-def picture(im, n, quality):
+def picture(im, n, quality, tables=False):
+    """tables: the picture's own Huffman tables, 6 to 20 % lighter for 2 ms more. The P4 builds its decoder's from the
+    ones each picture brings, whichever they are."""
     for level in (quality, 42):
         buf = io.BytesIO()
         # 4:2:0 by default; panel pictures ask for 4:2:2 (salon/transport.py).
-        im.save(buf, "JPEG", quality=level, subsampling=im.info.get("pg_subsampling", 2))
+        im.save(buf, "JPEG", quality=level, subsampling=im.info.get("pg_subsampling", 2), optimize=tables)
         if buf.tell() <= 1 << 20:
             return struct.pack("<HBBHHHHI",0,3,0,0,0,*im.size,(buf.tell()<<10)|(n%1024)) + buf.getvalue()
     raise ValueError("JPEG trop grand")
