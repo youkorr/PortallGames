@@ -7,6 +7,7 @@ import sys
 import time
 import app
 import connect
+import speed
 from resources import select_core
 from shelf import Shelf, save
 import language as lang
@@ -240,7 +241,10 @@ def serve(sock,books,covers):
     sock.settimeout(4)
     if sock.family==socket.AF_INET:
         sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
-    panel=logical_size(app.read(sock,7))
+    hello=app.read(sock,7)
+    if hello[:3]==speed.HELLO:
+        return speed.serve(sock)
+    panel=logical_size(hello)
     size=render_size(panel,books.cfg.get('small',False))
     print('Launcher %d × %d • flux %d × %d' % (*panel,*size),flush=True)
     books.reload()
