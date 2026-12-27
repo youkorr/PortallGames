@@ -2,10 +2,11 @@
 
 Notre propre launcher pour l'écran **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (1024×600). Écrit de zéro : ce n'est pas une copie modifiée du [launcher de Gil](https://github.com/giltal/ESP32_P4_Launcher). Il s'installe à côté de lui et sait lui rendre l'écran.
 
-**Version 0.1.5, un essai.** Sur un vrai écran, la 0.1.4 affiche, se connecte au Wi-Fi, lance PortallRetro et joue le son sur une enceinte, avec une vieille clé CSR ou une TP-Link UB500. Deux choses n'ont encore été essayées que sur PC :
+**Version 0.1.6, un essai.** Sur un vrai écran, la 0.1.4 affiche, se connecte au Wi-Fi, lance PortallRetro et joue le son sur une enceinte, avec une vieille clé CSR ou une TP-Link UB500. Trois choses n'ont encore été essayées que sur PC :
 
 - l'Atom Lite ;
-- ce que la 0.1.5 ajoute : une réserve de son qui s'adapte aux silences du Wi-Fi. Voir [Le son Bluetooth et le Wi-Fi](#le-son-bluetooth-et-le-wi-fi).
+- la réserve de son de la 0.1.5, qui s'adapte aux silences du Wi-Fi. Voir [Le son Bluetooth et le Wi-Fi](#le-son-bluetooth-et-le-wi-fi) ;
+- le [test de débit](#le-test-de-débit) de la 0.1.6.
 
 ## Ce qu'il fait
 
@@ -13,6 +14,7 @@ Notre propre launcher pour l'écran **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (1
 - **Enceinte et manettes Bluetooth** par une clé dans la prise USB, avec le moteur de [Portall](https://github.com/youkorr/esphome_esp-video). Voir [Les clés Bluetooth](#les-clés-bluetooth).
 - **Une barre par-dessus le jeu** : reprendre, volume, mesures, essai du son, quitter.
 - **L'essai du son** mesure le débit du même jeu avec et sans le son Bluetooth, deux fois chacun, en une minute et demie environ. Il dit si le son freine le Wi-Fi, et si c'est le processeur.
+- **Un test de débit** entre Tower et l'écran, sans passer par Internet. Voir [Le test de débit](#le-test-de-débit).
 
 ## L'installer
 
@@ -20,13 +22,13 @@ Le launcher de Gil l'installe comme une mise à jour. Le Wi-Fi, les réglages et
 
 Depuis Tower, `bash PortallOS-essai.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-essai.sh)) envoie l'image, puis dit quoi faire à chaque étape de l'essai. À la main :
 
-1. Copier `PortallOS-0.1.5-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
+1. Copier `PortallOS-0.1.6-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
 2. Redémarrer l'écran, puis toucher « Install » à la question du launcher.
 3. PortallOS démarre et demande s'il faut le garder.
 
-**Par un câble USB** : `PortallOS-0.1.5-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
+**Par un câble USB** : `PortallOS-0.1.6-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
 
-Si PortallOS est déjà là par ce chemin, flasher seulement `PortallOS-0.1.5-waveshare7b.bin` à l'adresse `0x20000` garde les réglages.
+Si PortallOS est déjà là par ce chemin, flasher seulement `PortallOS-0.1.6-waveshare7b.bin` à l'adresse `0x20000` garde les réglages.
 
 Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte SD (`ssid=…` et `password=…`), et à défaut celui déjà enregistré par l'autre launcher.
 
@@ -41,6 +43,23 @@ Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte S
 - **Chaque clé a sa propre liste d'appareils.** L'enceinte et la manette s'associent une fois par clé. En remettant une clé, on retrouve sa liste.
 - **Changer de clé** redémarre l'écran tout seul, quelques secondes après un message. Pendant un jeu, il attend la fin de la partie.
 - La page « Enceinte et manettes » donne le nom de la clé. Si elle ne marche pas, elle dit pourquoi et quoi faire.
+
+## Le test de débit
+
+Depuis l'accueil : « Test de débit », puis « Lancer le test ». Il mesure le Wi-Fi entre Tower et l'écran, dans les deux sens, et le temps que met une réponse. Il le fait une fois sans le son Bluetooth et, si l'enceinte est connectée, une fois avec : c'est du silence qui part vers l'enceinte, on n'entend rien. Compter un quart de minute, ou une demi-minute avec l'enceinte.
+
+Il n'y a pas d'adresse à taper. C'est le conteneur PortallRetro de Tower qui répond, par le même chemin qu'un jeu. Il doit être allumé, avec une image qui connaît ce test : `portallretro:essai-debit` ([le script qui la prépare](../downloads/PortallRetro-essai-debit.sh)), ou une plus récente. Avec une image plus ancienne, l'écran le dit.
+
+Le chiffre qui compte pour les jeux est la réception. Ces repères viennent d'une simulation : le vrai serveur et la vraie application, avec un Wi-Fi ralenti, en Natif à 60 images par seconde.
+
+| Réception | Ce que donne un jeu |
+|---|---|
+| 28 Mbit/s et plus | 50 à 60 images par seconde |
+| 18 à 28 Mbit/s | environ 50, un peu plus douces |
+| 11 à 18 Mbit/s | 30 à 45 |
+| moins de 11 Mbit/s | moins de 30 |
+
+La première seconde de chaque transfert n'est pas comptée. Quitter la page ou lancer un jeu arrête le test. Le résultat reste sur la page jusqu'au redémarrage. `docker logs PortallRetro` le garde aussi, avec la force du Wi-Fi, son canal, et la part des paquets que Tower a dû renvoyer.
 
 ## Le son Bluetooth et le Wi-Fi
 
@@ -69,7 +88,7 @@ La ligne des mesures, pendant le jeu, compte les coupures du son et donne l'avan
 - Chaque lecture du réseau attendait la tâche du réseau, qui passe après celles du son Bluetooth. Dans Portall, la lecture se fait sans l'attendre (0.1.3).
 - Quand la puce Wi-Fi n'a plus de place, le pilote d'Espressif jette ce qu'on lui envoie au bout de 12 ms. Leur prochaine version le fait attendre ; PortallOS aussi (0.1.3).
 
-**Le témoin.** `PortallOS-0.1.5-portall-waveshare7b-complet.bin` est le même launcher avec le pilote d'Espressif sans notre moteur de réception, et des réglages réseau repris de Portall.
+**Le témoin.** `PortallOS-0.1.6-portall-waveshare7b-complet.bin` est le même launcher avec le pilote d'Espressif sans notre moteur de réception, et des réglages réseau repris de Portall.
 
 **Pour mesurer, depuis Tower**, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En trois minutes environ :
 
@@ -139,6 +158,7 @@ python3 -B portallos/outils/apercu.py /tmp/apercu         # les pages en images
 | `main/ui/` | les pages et leur dessin |
 | `main/retro.cpp`, `main/papp/` | l'application PortallRetro (`client/main.cpp`), telle quelle, dans le launcher |
 | `main/reseau.cpp`, `bluetooth.cpp`, `son.cpp`, `manettes.cpp` | Wi-Fi, Bluetooth, son, manettes |
+| `main/debit.cpp` | le test de débit de l'accueil ; `console/salon/speed.py` est l'autre bout, sur Tower |
 | `main/banc.cpp` | les mesures de débit demandées par `PortallOS-debit.sh` |
 | `components/usb_bluetooth/` | le moteur Bluetooth de Portall ; `reserve.h`, la réserve de son, est à nous |
 | `tiers/correctifs/` | les corrections apportées à esp_hosted d'Espressif |

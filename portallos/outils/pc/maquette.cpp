@@ -18,6 +18,7 @@
 #include <vector>
 #include "faux.h"
 #include "bluetooth.h"
+#include "debit.h"
 #include "carte.h"
 #include "manettes.h"
 #include "reseau.h"
@@ -575,7 +576,7 @@ ssize_t faux_sendto(int fd, const void *b, size_t n, int drapeaux, const sockadd
   annonce.assign((const char *)b, n);            // and nothing leaves this PC
   return (ssize_t)n;
 }
-// The measuring bench: a port of its own for each board on this PC, and what comes in there comes at the radio's pace.
+// The measuring bench: a port of its own for each board on this PC. There and in the speed test, bytes go at the radio's pace.
 static double mbits_radio();
 static int port_du_banc = 5030;
 int faux_bind(int fd, const sockaddr *a, socklen_t k) {
@@ -588,8 +589,12 @@ ssize_t faux_recv(int fd, void *b, size_t n, int drapeaux) {
   socklen_t k = sizeof a;
   getsockname(fd, (sockaddr *)&a, &k);
   const ssize_t r = recv(fd, b, n, drapeaux);
-  if (ntohs(a.sin_port) == port_du_banc && r > 1000) dors((int64_t)((double)r * 8 / mbits_radio()));
+  if ((ntohs(a.sin_port) == port_du_banc || debit::court()) && r > 1000) dors((int64_t)((double)r * 8 / mbits_radio()));
   return r;
+}
+ssize_t faux_send(int fd, const void *b, size_t n, int drapeaux) {
+  if (debit::court() && n > 1000) dors((int64_t)((double)n * 8 / (.9 * mbits_radio())));
+  return send(fd, b, n, drapeaux);
 }
 namespace reseau {
 static mutex m;

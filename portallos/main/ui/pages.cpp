@@ -72,6 +72,12 @@ static void icone_reglages(Toile &t, float cx, float cy, float s, Couleur c, Cou
     t.arc(x, y, s * 0.105f, e, 0, 360, c);
   }
 }
+static void icone_debit(Toile &t, float cx, float cy, float s, Couleur c) {
+  const float r = s * 0.44f, e = s * 0.085f, y = cy + s * 0.16f;
+  t.arc(cx, y, r, e, 160, 380, c);
+  t.trait(cx, y, cx + s * 0.2f, y - s * 0.24f, e, c);
+  t.disque(cx, y, s * 0.075f, c);
+}
 static void chevron(Toile &t, float x, float y, float s, int sens, Couleur c) {
   t.trait(x - sens * s * 0.25f, y - s * 0.5f, x + sens * s * 0.25f, y, s * 0.16f, c);
   t.trait(x + sens * s * 0.25f, y, x - sens * s * 0.25f, y + s * 0.5f, s * 0.16f, c);
@@ -87,11 +93,20 @@ static int touche_dessin(Toile &t, int x, int y, const char *nom, const char *di
   return x + w + 10 + t.texte(police_petite, x + w + 10, y - 1, dit, teinte(GRIS)) + 26;
 }
 
+static void virgule(char *s) {
+  for (; *s; ++s)
+    if (*s == '.') *s = ',';
+}
 static int niveau_wifi(int rssi) { return rssi == 0 ? 0 : rssi > -58 ? 3 : rssi > -68 ? 2 : 1; }
 static const Appareil *enceinte(const Modele &m) {        // the one the sound goes to
   for (int i = 0; i < m.nb_enceintes; ++i)
     if (m.enceintes[i].choisi) return &m.enceintes[i];
   return m.nb_enceintes ? &m.enceintes[0] : nullptr;
+}
+static bool enceinte_la(const Modele &m) {
+  for (int i = 0; i < m.nb_enceintes; ++i)
+    if (m.enceintes[i].la) return true;
+  return false;
 }
 static int manettes_la(const Modele &m) {
   int n = 0;
@@ -228,9 +243,10 @@ int Pages::boutons(const Modele &m, Bouton *b) const {
   }
   if (page_ == ACCUEIL) {
     un({MARGE, HAUT_PAGE, HEROS_W, HEROS_H}, Action::JOUER);
-    un({660, HAUT_PAGE, 332, 122}, Action::RIEN, 0, BLUETOOTH);
-    un({660, HAUT_PAGE + 139, 332, 122}, Action::RIEN, 1, BLUETOOTH);
-    un({660, HAUT_PAGE + 278, 332, 122}, Action::RIEN, 0, REGLAGES);
+    un({660, HAUT_PAGE, 332, 88}, Action::RIEN, 0, BLUETOOTH);
+    un({660, HAUT_PAGE + 104, 332, 88}, Action::RIEN, 1, BLUETOOTH);
+    un({660, HAUT_PAGE + 208, 332, 88}, Action::RIEN, 0, DEBIT);
+    un({660, HAUT_PAGE + 312, 332, 88}, Action::RIEN, 0, REGLAGES);
     return n;
   }
   un({20, 18, 58, 58}, Action::RIEN, 0, page_ == RESULTAT ? REGLAGES : ACCUEIL);
@@ -250,20 +266,22 @@ int Pages::boutons(const Modele &m, Bouton *b) const {
     un({COL_D, 304, COL_W, 54}, Action::RIEN, 0, RESULTAT);
     un({COL_D, 371, COL_W, 54}, Action::REDEMARRER, 0, NULLE_PART, false, true);
     un({COL_D, 438, COL_W, 54}, Action::AUTRE_LAUNCHER, 0, NULLE_PART, false, true);
+  } else if (page_ == DEBIT) {
+    un({56, 420, 344, 52}, Action::DEBIT, !m.debit.court());
   }
   return n;
 }
 
 // ── Home ──────────────────────────────────────────────────────────────────
 static void petite_carte(Toile &t, const Zone &z, const char *titre, const char *dit, uint32_t point) {
-  const int x = z.x + 104, w = z.w - 104 - 40;
-  t.texte(police_forte, x, z.y + 55, titre, teinte(BLANC), w);
+  const int x = z.x + 92, w = z.w - 92 - 40, y = z.y + z.h / 2;
+  t.texte(police_forte, x, y - 6, titre, teinte(BLANC), w);
   int xd = x;
   if (point) {
-    t.disque(x + 5, z.y + 77, 5, teinte(point));
+    t.disque(x + 5, y + 15, 5, teinte(point));
     xd += 18;
   }
-  t.texte(police_petite, xd, z.y + 82, dit, teinte(GRIS), w - (xd - x));
+  t.texte(police_petite, xd, y + 20, dit, teinte(GRIS), w - (xd - x));
   chevron(t, z.x + z.w - 27, z.y + z.h / 2, 14, 1, teinte(OMBRE));
 }
 
@@ -293,14 +311,14 @@ void Pages::page_accueil(Toile &t, const Modele &m, const Bouton *b, int) const 
   const bool cle = m.cle == Cle::PRETE;
   const Appareil *e = enceinte(m);
   pose_carte(t, b[1].z, vu && vise_ == 1, tenu_ == 1);
-  icone_enceinte(t, b[1].z.x + 54, b[1].z.y + 61, 48, teinte(e && e->la ? CYAN : GRIS));
+  icone_enceinte(t, b[1].z.x + 48, b[1].z.y + 44, 44, teinte(e && e->la ? CYAN : GRIS));
   petite_carte(t, b[1].z, e ? e->nom : "Enceinte",
                !cle ? mot_cle(m.cle) : m.recherche ? "Recherche en cours…" :
                !e ? "Aucune, touche pour associer" : e->la ? "Connectée" : "Éteinte ou trop loin",
                e && cle ? e->la ? MENTHE : OR : 0);
   const int n = manettes_la(m);
   pose_carte(t, b[2].z, vu && vise_ == 2, tenu_ == 2);
-  icone_manette(t, b[2].z.x + 54, b[2].z.y + 61, 46, teinte(n ? CYAN : GRIS));
+  icone_manette(t, b[2].z.x + 48, b[2].z.y + 44, 42, teinte(n ? CYAN : GRIS));
   const Appareil *p = nullptr;
   for (int i = 0; i < m.nb_manettes && !p; ++i)
     if (m.manettes[i].la) p = &m.manettes[i];
@@ -312,8 +330,14 @@ void Pages::page_accueil(Toile &t, const Modele &m, const Bouton *b, int) const 
                 m.nb_manettes ? "Appuie sur un bouton" : "Aucune, touche pour associer");
   petite_carte(t, b[2].z, s, d, n ? MENTHE : m.nb_manettes && cle ? OR : 0);
   pose_carte(t, b[3].z, vu && vise_ == 3, tenu_ == 3);
-  icone_reglages(t, b[3].z.x + 54, b[3].z.y + 61, 46, teinte(GRIS), teinte(0x2a1b47));
-  petite_carte(t, b[3].z, "Réglages", "Lumière, son, mesures", 0);
+  icone_debit(t, b[3].z.x + 48, b[3].z.y + 44, 44, teinte(GRIS));
+  if (m.debit.phase == Debit::FINI) snprintf(d, sizeof d, "Dernier : %.1f Mbit/s", (double)m.debit.sans.recoit);
+  else snprintf(d, sizeof d, "Entre Tower et l’écran");
+  virgule(d);
+  petite_carte(t, b[3].z, "Test de débit", d, 0);
+  pose_carte(t, b[4].z, vu && vise_ == 4, tenu_ == 4);
+  icone_reglages(t, b[4].z.x + 48, b[4].z.y + 44, 42, teinte(GRIS), teinte(0x2a1b47));
+  petite_carte(t, b[4].z, "Réglages", "Lumière, son, mesures", 0);
 }
 
 // ── Bluetooth ─────────────────────────────────────────────────────────────
@@ -439,8 +463,7 @@ static void colonne(Toile &t, const Zone &z, const char *titre, const Mesure &m,
   t.texte(police_forte, z.x + 28, z.y + 42, titre, teinte(c));
   char s[40];
   snprintf(s, sizeof s, m.mbits < 9.95f ? "%.1f" : "%.0f", (double)m.mbits);
-  for (char *p = s; *p; ++p)
-    if (*p == '.') *p = ',';
+  virgule(s);
   const int l = t.texte(police_geante, z.x + 26, z.y + 120, s, teinte(BLANC));
   t.texte(police_grande, z.x + 36 + l, z.y + 120, "Mbit/s", teinte(GRIS));
   snprintf(s, sizeof s, "%.0f images par seconde", (double)m.images);
@@ -480,6 +503,139 @@ void Pages::page_resultat(Toile &t, const Modele &m, const Bouton *, int) const 
                "Le processeur a de la marge : ce n’est pas lui. Sans le son, c’est Tower qui choisit le débit : le Wi-Fi perd peut-être plus. "
                "La commande PortallOS-debit.sh, sur Tower, cherche la cause.",
                teinte(GRIS));
+}
+
+// ── The speed test ────────────────────────────────────────────────────────
+static constexpr Zone JAUGE = {MARGE, 104, 392, 388}, TABLE = {440, 104, 552, 276}, VERDICT = {440, 396, 552, 96};
+static constexpr float PLEIN = 50;               // Mbit/s, more than this Wi-Fi ever gives
+
+static void jauge(Toile &t, float mbits) {
+  const float cx = 228, cy = 252, r = 120, de = 150, tour = 240;
+  t.arc(cx, cy, r, 16, de, de + tour, teinte(0x120a22));
+  if (mbits > 0.05f) t.arc(cx, cy, r, 16, de, de + tour * (mbits > PLEIN ? PLEIN : mbits) / PLEIN, teinte(CYAN));
+  char s[16];
+  for (int i = 0; i <= 5; ++i) {
+    const float a = (de + tour * i / 5) * 3.14159265f / 180;
+    snprintf(s, sizeof s, "%d", 10 * i);
+    t.texte_centre(police_petite, (int)(cx + 91 * cosf(a)), (int)(cy + 91 * sinf(a)) + 6, s, teinte(OMBRE));
+  }
+  snprintf(s, sizeof s, "%.1f", (double)mbits);
+  virgule(s);
+  t.texte_centre(police_geante, (int)cx, (int)cy + 30, s, teinte(BLANC));
+  t.texte_centre(police_texte, (int)cx, (int)cy + 62, "Mbit/s", teinte(GRIS));
+}
+// A figure of the table and its unit, the right edge at xd. vif: being measured, the dial has it.
+static void valeur(Toile &t, int xd, int y, float v, const char *unite, bool vif) {
+  if (v <= 0 || vif) {
+    t.texte_droite(police_grande, xd, y, vif ? "…" : "–", teinte(vif ? CYAN : OMBRE));
+    return;
+  }
+  char s[16];
+  snprintf(s, sizeof s, v < 99.95f ? "%.1f" : "%.0f", (double)v);
+  virgule(s);
+  t.texte_droite(police_petite, xd, y, unite, teinte(GRIS));
+  t.texte_droite(police_grande, xd - Toile::largeur(police_petite, unite) - 6, y, s, teinte(BLANC));
+}
+static void vitesses(Toile &t, const Debit &d) {
+  if (TABLE.plus(20).dans(t.vue).vide()) return;
+  pose_carte(t, TABLE, false, false, 20);
+  const int g = TABLE.x + 24, colonnes[2] = {TABLE.x + TABLE.w - 156, TABLE.x + TABLE.w - 24};
+  t.texte(police_petite, g, TABLE.y + 34, "Bluetooth", teinte(OMBRE));
+  t.texte_droite(police_petite, colonnes[0], TABLE.y + 34, "Sans le son", teinte(GRIS));
+  t.texte_droite(police_petite, colonnes[1], TABLE.y + 34, "Avec le son", teinte(GRIS));
+  static const char *const noms[3][2] = {
+      {"Réception", "De Tower vers l’écran"}, {"Envoi", "De l’écran vers Tower"}, {"Délai", "Une question, sa réponse"}};
+  static const Debit::Phase phases[3] = {Debit::RECOIT, Debit::ENVOIE, Debit::DELAI};
+  for (int i = 0; i < 3; ++i) {
+    const int y = TABLE.y + 52 + i * 72;
+    t.plein({g, y, TABLE.w - 48, 1}, teinte(BLANC, 26));
+    t.texte(police_forte, g, y + 32, noms[i][0], teinte(BLANC));
+    t.texte(police_petite, g, y + 55, noms[i][1], teinte(GRIS));
+    for (int k = 0; k < 2; ++k) {
+      const Vitesse &v = k ? d.avec : d.sans;
+      const bool vif = d.phase == phases[i] && d.son == (k == 1);
+      if (i < 2) {
+        valeur(t, colonnes[k], y + 46, i ? v.envoie : v.recoit, "Mbit/s", vif);
+        continue;
+      }
+      valeur(t, colonnes[k], y + 36, v.delai, "ms", vif);
+      char s[24];
+      snprintf(s, sizeof s, "au pire %.0f", (double)v.pire);
+      if (v.delai > 0) t.texte_droite(police_petite, colonnes[k], y + 57, s, teinte(OMBRE));
+    }
+  }
+}
+// What it means for a game: the real server and the real app, on a Wi-Fi made to go at each speed.
+static void verdict(Toile &t, const Modele &m) {
+  if (VERDICT.plus(20).dans(t.vue).vide()) return;
+  const Debit &d = m.debit;
+  uint32_t point = GRIS;
+  const char *titre, *dit;
+  char s[160];
+  if (d.phase == Debit::FINI) {
+    const bool avec = d.avec.recoit > 0;
+    const float v = avec ? d.avec.recoit : d.sans.recoit;
+    point = v >= 18 ? MENTHE : v >= 11 ? OR : CORAIL;
+    titre = v >= 28 ? "Très bon pour les jeux" : v >= 18 ? "Bon pour les jeux" :
+            v >= 11 ? "Un peu juste pour les jeux" : "Trop faible pour les jeux";
+    const char *jeu = v >= 28 ? "de quoi afficher 50 à 60 images par seconde en Natif." :
+                      v >= 18 ? "environ 50 images par seconde en Natif, un peu plus douces." :
+                      v >= 11 ? "30 à 45 images par seconde en Natif." : "moins de 30 images par seconde en Natif.";
+    const float perte = avec && d.sans.recoit > 0 ? 100 * (1 - d.avec.recoit / d.sans.recoit) : 0;
+    char prend[48] = "";
+    if (perte >= 5) snprintf(prend, sizeof prend, " Le son prend %.0f %% du Wi-Fi.", (double)perte);
+    snprintf(s, sizeof s, "%s : %s%s", avec ? "Avec l’enceinte" : "Sans le son", jeu, avec && !prend[0] ? " Le son ne gêne pas le Wi-Fi." : prend);
+    dit = s;
+  } else if (d.phase == Debit::PERSONNE) {
+    point = CORAIL;
+    titre = "Tower ne répond pas";
+    dit = "Le conteneur PortallRetro doit être allumé, sur le même réseau que cet écran.";
+  } else if (d.phase == Debit::ANCIEN) {
+    point = OR;
+    titre = "Tower répond, mais ne connaît pas ce test";
+    dit = "Son image PortallRetro est trop ancienne : il faut « essai-debit », ou une plus récente.";
+  } else if (d.phase == Debit::COUPE) {
+    point = CORAIL;
+    titre = "La liaison s’est coupée";
+    dit = "Regarde la force du Wi-Fi en haut de l’écran, puis refais le test.";
+  } else {
+    titre = "Sans passer par Internet";
+    dit = enceinte_la(m) ? "Une fois sans le son Bluetooth, une fois avec. L’enceinte reste muette." :
+                           "Tower envoie, l’écran compte, puis l’inverse. Connecte ton enceinte pour comparer avec le son.";
+  }
+  pose_carte(t, VERDICT, false, false, 20);
+  t.disque(VERDICT.x + 32, VERDICT.y + 29, 7, teinte(point));
+  t.texte(police_forte, VERDICT.x + 52, VERDICT.y + 36, titre, teinte(BLANC), VERDICT.w - 76);
+  t.paragraphe(police_petite, VERDICT.x + 24, VERDICT.y + 62, VERDICT.w - 48, 21, dit, teinte(GRIS));
+}
+
+void Pages::page_debit(Toile &t, const Modele &m, const Bouton *b, int) const {
+  bandeau(t, m, "Test de débit");
+  const Debit &d = m.debit;
+  const bool court = d.court();
+  if (!JAUGE.plus(20).dans(t.vue).vide()) {
+    pose_carte(t, JAUGE, false, false, 20);
+    jauge(t, d.phase == Debit::RECOIT || d.phase == Debit::ENVOIE ? d.direct : court ? 0 : d.sans.recoit);
+    const int cx = JAUGE.x + JAUGE.w / 2;
+    const bool la = d.sans.recoit > 0;
+    const char *quoi = d.phase == Debit::CHERCHE ? "Je cherche Tower…" : d.phase == Debit::DELAI ? "Délai d’une réponse" :
+                       d.phase == Debit::RECOIT ? "Tower → écran" : d.phase == Debit::ENVOIE ? "Écran → Tower" :
+                       d.phase == Debit::ENCEINTE ? "L’enceinte se prépare…" : la ? "Réception" : d.phase == Debit::REPOS ? "Prêt" : "Pas de mesure";
+    const char *dit = d.phase == Debit::CHERCHE ? "Quelques secondes" : court && d.son ? "Avec le son Bluetooth" :
+                      court || la ? "Sans le son Bluetooth" : enceinte_la(m) ? "Une demi-minute environ" : "Un quart de minute environ";
+    const int y = court ? 354 : 366;
+    t.texte_centre(police_forte, cx, y, quoi, teinte(BLANC));
+    t.texte_centre(police_petite, cx, y + 24, dit, teinte(GRIS));
+    if (court) {
+      const int x0 = b[1].z.x + 4, x1 = b[1].z.x + b[1].z.w - 4;
+      t.trait(x0, 400, x1, 400, 6, teinte(0x120a22));
+      if (d.avance) t.trait(x0, 400, x0 + (x1 - x0) * d.avance / 100.f, 400, 6, teinte(CYAN));
+    }
+    bouton_plein(t, b[1].z, court ? "Arrêter" : d.phase == Debit::REPOS ? "Lancer le test" : "Refaire le test", manette_ && vise_ == 1,
+                 tenu_ == 1, !court);
+  }
+  vitesses(t, d);
+  verdict(t, m);
 }
 
 // ── First start ───────────────────────────────────────────────────────────
@@ -527,6 +683,7 @@ void Pages::dessine(Toile &t, const Modele &m) {
     if (page_ == BLUETOOTH) page_bluetooth(t, m, b, n);
     if (page_ == REGLAGES) page_reglages(t, m, b, n);
     if (page_ == RESULTAT) page_resultat(t, m, b, n);
+    if (page_ == DEBIT) page_debit(t, m, b, n);
   }
   aides(t, m);
 }
@@ -690,7 +847,7 @@ void Pages::suit(const Modele &a, const Modele &m) {
   if (a.reseau != m.reseau || strcmp(a.message, m.message) || strcmp(a.ip, m.ip) || strcmp(a.ssid, m.ssid))
     sale_ = sale_.avec(bas);
   if (bt || a.recherche != m.recherche) {
-    if (page_ == ACCUEIL) sale_ = sale_.avec({640, HAUT_PAGE - 20, 384, 300});
+    if (page_ == ACCUEIL) sale_ = sale_.avec({640, HAUT_PAGE - 20, 384, 232});
     if (page_ == BLUETOOTH) sale_ = sale_.avec(milieu);
   }
   if (page_ == REGLAGES && (a.luminosite != m.luminosite || a.volume != m.volume || a.auto_retro != m.auto_retro ||
@@ -698,6 +855,12 @@ void Pages::suit(const Modele &a, const Modele &m) {
     sale_ = sale_.avec(milieu);
   if (page_ == RESULTAT && memcmp(&a.essai, &m.essai, sizeof m.essai)) sale_ = sale_.avec(milieu);
   if (page_ == ACCUEIL && a.deja_joue != m.deja_joue) sale_ = sale_.avec(milieu);
+  if (memcmp(&a.debit, &m.debit, sizeof m.debit)) {
+    if (page_ == ACCUEIL) sale_ = sale_.avec({640, HAUT_PAGE + 188, 384, 128});
+    // While a measure runs, the dial and the bar under it are all that moves: drawing takes processor from what is measured.
+    if (page_ == DEBIT) sale_ = sale_.avec(a.debit.phase != m.debit.phase || a.debit.son != m.debit.son ? milieu : Zone{56, 116, 344, 292});
+  }
+  if (page_ == DEBIT && bt) sale_ = sale_.avec(VERDICT.plus(20));
 }
 
 // ── The bar over a game ───────────────────────────────────────────────────

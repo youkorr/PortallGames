@@ -24,7 +24,7 @@ la = Path(sys.argv[1]).resolve()
 # ── Build ─────────────────────────────────────────────────────────────────
 def fabrique():
     faux = la / 'faux'
-    main = [OS / 'main' / n for n in ('app_main.cpp', 'banc.cpp', 'ecran.cpp', 'essai.cpp', 'etat.cpp', 'image.cpp', 'jpeg.cpp',
+    main = [OS / 'main' / n for n in ('app_main.cpp', 'banc.cpp', 'debit.cpp', 'ecran.cpp', 'essai.cpp', 'etat.cpp', 'image.cpp', 'jpeg.cpp',
                                       'manettes.cpp', 'pad.cpp', 'reglages.cpp', 'retro.cpp', 'son.cpp', 'ui/pages.cpp',
                                       'ui/polices.cpp', 'ui/toile.cpp')]
     dossiers = [OS / 'main', OS / 'components/usb_bluetooth', OS / 'components/esphome/include', DEPOT / 'client']
@@ -66,7 +66,7 @@ if len(sys.argv) == 2:
     la.mkdir(parents=True, exist_ok=True)
     fabrique()
     noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt', 'cles', 'plantages',
-            'banc', 'debit', 'debit_autre', 'debit_usb', 'debit_programme', 'debit_court', 'oublie']
+            'banc', 'debit', 'debit_autre', 'debit_usb', 'debit_programme', 'debit_court', 'oublie', 'vitesse']
     t = time.monotonic()
     courent = [(n, subprocess.Popen([sys.executable, '-B', __file__, str(la), n])) for n in noms]
     rates = [n for n, p in courent if p.wait()]
@@ -78,6 +78,7 @@ sys.path.insert(0, str(la / 'serveur'))
 from PIL import Image, ImageChops, ImageDraw  # noqa: E402
 import app  # noqa: E402
 import salon  # noqa: E402
+import speed  # noqa: E402
 import transport  # noqa: E402
 from covers import Covers  # noqa: E402
 from shelf import Shelf  # noqa: E402
@@ -185,7 +186,7 @@ def verifie(oui, quoi):
 
 class Carte:
     def __init__(self, *mots, wifi='ssid=Maison\r\npassword=un secret \r\n', garde=False):
-        self.d = la / f'carte-{sys.argv[2]}'
+        self.d, self.verrou = la / f'carte-{sys.argv[2]}', threading.Lock()
         (self.d / 'sd/config').mkdir(parents=True, exist_ok=True)
         if not garde:
             for f in [*self.d.glob('nvs.*'), *self.d.glob('rtc.bin')]:
@@ -196,9 +197,10 @@ class Carte:
                                   stderr=self.journal, text=True)
 
     def dit(self, ordre):
-        self.p.stdin.write(ordre + '\n')
-        self.p.stdin.flush()
-        return self.p.stdout.readline().strip()
+        with self.verrou:                        # a scenario may have a thread of its own for Tower
+            self.p.stdin.write(ordre + '\n')
+            self.p.stdin.flush()
+            return self.p.stdout.readline().strip()
 
     def photo(self, nom):
         self.dernier = self.dit(f'photo {nom}').split()
@@ -837,6 +839,112 @@ def oublie():
     verifie(t and 55 < t < 70, f'au bout de {t} s')
     c = b.carte()
     verifie('fenetre 32 ;' in c.dit('page /etat') and c.dit('usuel') == 'oui', 'pas comme d’habitude')
+    c.ferme()
+
+
+def vitesse():
+    """The speed test: whole, without a speaker, an older Tower, nobody, stopped, left, and a game right behind it."""
+    c, dits = Carte('radio'), []
+    speed.print = lambda *a, **k: dits.append(' '.join(map(str, a)))
+
+    def tower(ancien=False):
+        """One visit, as Tower makes when it hears the screen"""
+        fin = time.monotonic() + 6
+        while True:
+            try:
+                prise = socket.create_connection(('127.0.0.1', c.port()), 3)
+                break
+            except OSError:
+                if time.monotonic() > fin:
+                    return dits.append('personne')
+                time.sleep(.1)
+        with prise:
+            app.read(prise, 7) if ancien else salon.serve(prise, None, None)
+
+    def bouton(**k):
+        c.touche(228, 446)
+        fil = threading.Thread(target=tower, kwargs=k, daemon=True)
+        fil.start()
+        return fil
+
+    def trouve(mot):
+        x = re.search(f'test de debit : {mot} le son ([0-9.]+) Mbit/s recus, ([0-9.]+) envoyes, delai ([0-9.]+) ms', c.dit('page /etat'))
+        return list(map(float, x.groups())) if x else []
+
+    accueil(c)
+    avant = c.compte()
+    c.touche(826, 344)
+    time.sleep(.3)
+    c.photo('page')
+    fil = bouton()
+    time.sleep(.2)
+    c.photo('cherche')
+    time.sleep(5)
+    c.photo('recoit')
+    a, t = c.compte(), time.monotonic()
+    time.sleep(2)
+    images = (c.compte()[0] - a[0]) / (time.monotonic() - t)
+    verifie(2 < images < 5, f'{images:.1f} images/s pendant la mesure')      # enough for a dial, and drawing has a cost
+    c.attend('la mesure avec le son', lambda: trouve('avec'), 40)
+    fil.join(3)
+    time.sleep(.5)
+    c.photo('fini')
+    sans, avec = trouve('sans'), trouve('avec')
+    verifie(31 < sans[0] < 35 and 27 < sans[1] < 32 and sans[2] < 20, f'sans {sans}')
+    verifie(17 < avec[0] < 20 and 15 < avec[1] < 18 and avec[2] < 20, f'avec {avec}')
+    verifie(len(dits) == 1 and 'avec le son Bluetooth' in dits[0] and 'canal 13' in dits[0], f'Tower : {dits}')
+    print('  vitesse :', dits[0], flush=True)
+    verifie(c.dit('usuel') == 'oui', 'le son pas comme d’habitude apres')
+    apres = c.compte()
+    verifie(apres[3:] == avant[3:], f'restes : {avant} puis {apres}')
+    # No speaker: one column, half the time.
+    c.dit('enceinte 0')
+    dits.clear()
+    fil, t = bouton(), time.monotonic()
+    time.sleep(1)
+    verifie(not trouve('sans'), 'les chiffres d’avant sont restes')
+    c.attend('sans enceinte', lambda: trouve('sans') and not fil.is_alive(), 25)
+    verifie(not trouve('avec') and 'avec le son' not in dits[0] and time.monotonic() - t < 18, f'sans enceinte : {dits}, {time.monotonic() - t:.0f} s')
+    time.sleep(.4)
+    c.photo('seul')
+    c.dit('enceinte 1')
+    # An older Tower hangs up; the test can be stopped at any moment, and leaving its page stops it.
+    bouton(ancien=True).join(5)
+    time.sleep(.8)
+    c.photo('ancien')
+    for attente in (0, 1.5, 4, 9):
+        fil = bouton()
+        time.sleep(attente)
+        c.touche(228, 446)
+        fil.join(8)
+        verifie(not fil.is_alive(), f'pas arrete apres {attente} s')
+        verifie(c.dit('usuel') == 'oui', f'le son pas comme d’habitude apres {attente} s')
+        time.sleep(.4)                           # the button does what it says: until the page is drawn again, stop
+    c.photo('arrete')
+    fil = bouton()
+    time.sleep(4)
+    c.touche(49, 47)
+    c.touche(300, 400)                           # at once
+    fil.join(3)
+    verifie(not fil.is_alive(), 'le test continue sans sa page')
+    s = c.sert(False, jeu=False)
+    c.photo('jeu')
+    c.dit('doigts 200 300 400 300 600 300')
+    c.attend('trois doigts', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    c.dit('doigts')
+    s.coupe()
+    time.sleep(.5)
+    # Nobody comes.
+    c.touche(826, 344)
+    c.touche(228, 446)
+    time.sleep(21)
+    c.photo('personne')
+    c.bouton('b')
+    c.touche(826, 430)
+    time.sleep(.3)
+    c.photo('reglages')
+    fin = c.compte()
+    verifie(fin[4:] == avant[4:], f'files et taches : {avant} puis {fin}')
     c.ferme()
 
 

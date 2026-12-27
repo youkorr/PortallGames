@@ -42,6 +42,23 @@ struct Essai {
   Mesure avec, sans;
 };
 
+// The speed test, with Tower at the other end. 0: not measured.
+struct Vitesse {
+  float recoit, envoie;  // Mbit/s, for the screen
+  float delai, pire;     // ms until Tower's answer, as a rule and at worst
+};
+struct Debit {
+  enum Phase : uint8_t {
+    REPOS, CHERCHE, DELAI, RECOIT, ENVOIE, ENCEINTE, FINI,
+    PERSONNE, ANCIEN, COUPE,         // no Tower; one that does not know the test; the link broke
+  } phase;
+  bool son;              // with the Bluetooth sound, at this moment
+  uint8_t avance;        // percent of it all
+  float direct;          // Mbit/s at this moment
+  Vitesse sans, avec;
+  bool court() const { return phase > REPOS && phase < FINI; }
+};
+
 struct Modele {
   Reseau reseau;
   char ssid[33], ip[16];
@@ -60,11 +77,13 @@ struct Modele {
   char version[24];
   char message[120];     // a line at the bottom for a few seconds
   Essai essai;
+  Debit debit;
 };
 
 enum class Action : uint8_t {
   RIEN, JOUER, GARDER, ASSOCIER, CHOISIR_ENCEINTE, OUBLIER_ENCEINTE, OUBLIER_MANETTE,
   LUMINOSITE, VOLUME, AUTO_RETRO, MESURES, REDEMARRER, AUTRE_LAUNCHER,
+  DEBIT,                 // valeur: 1 starts the speed test, 0 stops it
   // of the bar over a game
   REPRENDRE, ESSAI, QUITTER,
 };
@@ -88,9 +107,10 @@ class Pages {
   void tout() { sale_ = {0, 0, LARGEUR, HAUTEUR}; }
   // The model changed: the parts that show it.
   void suit(const Modele &avant, const Modele &m);
+  bool sur_debit() const { return page_ == DEBIT; }          // the speed test's page is open
 
  private:
-  enum Page : uint8_t { ACCUEIL, BLUETOOTH, REGLAGES, RESULTAT };
+  enum Page : uint8_t { ACCUEIL, BLUETOOTH, REGLAGES, RESULTAT, DEBIT };
   struct Bouton {
     Zone z;
     Action action;
@@ -112,11 +132,12 @@ class Pages {
   void page_bluetooth(Toile &t, const Modele &m, const Bouton *b, int n) const;
   void page_reglages(Toile &t, const Modele &m, const Bouton *b, int n) const;
   void page_resultat(Toile &t, const Modele &m, const Bouton *b, int n) const;
+  void page_debit(Toile &t, const Modele &m, const Bouton *b, int n) const;
   void confirmation(Toile &t, const Modele &m, const Bouton *b, int n) const;
 
   const uint32_t *heros_ = nullptr;
   Page page_ = ACCUEIL;
-  uint8_t retour_[4] = {};   // the button left on each page
+  uint8_t retour_[5] = {};   // the button left on each page
   int vise_ = 0;
   int arme_ = -1;            // a dangerous button pressed once
   int tenu_ = -1;            // the one under the finger

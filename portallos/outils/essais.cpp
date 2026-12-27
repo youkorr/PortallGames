@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "essai.h"
+#include "../main/compteur.h"
 #include "../main/image.h"
 #include "../main/pad.h"
 #include "../main/rythme.h"
@@ -369,6 +370,33 @@ static void essai_pads() {
   delete m;
 }
 
+// ── The speed test's counter ──────────────────────────────────────────────
+static void essai_compteur() {
+  // 30 Mbit/s in pieces of 16 KB, after a first second four times slower.
+  Compteur c;
+  VERIFIE(c.total() == 0 && c.direct(5000000) == 0, "rien n'est passe : %.2f", (double)c.total());
+  double t = 7300000;
+  const double debut = t;
+  float bas = 1e9f, haut = 0;
+  for (; t < debut + 6e6; t += 16384 * 8 / (t < debut + 1e6 ? 7.5 : 30)) {
+    c.passe((int64_t)t, 16384);
+    if (t < debut + 2e6) continue;
+    const float d = c.direct((int64_t)t);
+    if (d < bas) bas = d;
+    if (d > haut) haut = d;
+  }
+  VERIFIE(fabsf(c.total() - 30) < 0.1f, "%.2f Mbit/s", (double)c.total());
+  VERIFIE(bas > 28.5f && haut < 31.5f, "en direct %.1f a %.1f", (double)bas, (double)haut);
+  // A silence: it is felt at once on the dial, and it counts in the whole.
+  VERIFIE(c.direct((int64_t)t + 300000) < 15 && c.direct((int64_t)t + 700000) == 0, "%.1f", (double)c.direct((int64_t)t + 700000));
+  c.passe((int64_t)debut + 11000000, 1);
+  VERIFIE(fabsf(c.total() - 15) < 0.1f, "%.2f apres un silence", (double)c.total());
+  // Too short a measure says nothing, and time that starts at 0 is a time like another.
+  Compteur court;
+  for (int i = 0; i < 9; i++) court.passe(i * 100000, 1000);
+  VERIFIE(court.total() == 0 && fabsf(court.direct(800000) - 0.08f) < 0.001f, "%.3f %.3f", (double)court.total(), (double)court.direct(800000));
+}
+
 // ── The pages: every button by finger and by pad ──────────────────────────
 static Modele modele() {
   Modele m{};
@@ -424,6 +452,10 @@ static void essai_pages() {
         case Action::AUTO_RETRO: m.auto_retro = d.valeur; break;
         case Action::MESURES: m.mesures = d.valeur; break;
         case Action::ASSOCIER: m.recherche = m.recherche ? 0 : 10; break;
+        case Action::DEBIT:
+          VERIFIE(d.valeur == !m.debit.court() && p.sur_debit(), "test de debit %d, phase %d", d.valeur, m.debit.phase);
+          m.debit.phase = d.valeur ? Debit::CHERCHE : Debit::REPOS;
+          break;
         case Action::CHOISIR_ENCEINTE:
           VERIFIE(d.valeur >= 0 && d.valeur < m.nb_enceintes, "enceinte %d", d.valeur);
           for (int i = 0; i < m.nb_enceintes; i++) m.enceintes[i].choisi = m.enceintes[i].la = i == d.valeur;
@@ -450,6 +482,14 @@ static void essai_pages() {
       m.cle = tour % 90 ? Cle::PRETE : (Cle)(rand() % 8);
       snprintf(m.cle_dite, sizeof m.cle_dite, "%s", rand() % 3 ? "CSR, Bluetooth 2.0 + EDR" : "");
     }
+    if (tour % 7 == 0 && m.debit.phase != Debit::REPOS) {                  // the test goes on, and ends in every way
+      const auto v = [] { return (float)(rand() % 420) / 10; };
+      if (rand() % 3 == 0) m.debit.phase = (Debit::Phase)(1 + rand() % 9);
+      m.debit.son = rand() & 1;
+      m.debit.avance = (uint8_t)(rand() % 100);
+      m.debit.direct = v();
+      (m.debit.son ? m.debit.avec : m.debit.sans) = Vitesse{v(), v(), v(), v() * 9};
+    }
     p.suit(avant, m);
     const Zone z = p.change();
     if (!z.vide()) {
@@ -472,7 +512,7 @@ static void essai_pages() {
   }
   for (const Action a : {Action::JOUER, Action::ASSOCIER, Action::CHOISIR_ENCEINTE, Action::OUBLIER_ENCEINTE,
                          Action::OUBLIER_MANETTE, Action::LUMINOSITE, Action::VOLUME, Action::AUTO_RETRO,
-                         Action::MESURES, Action::REDEMARRER, Action::AUTRE_LAUNCHER})
+                         Action::MESURES, Action::REDEMARRER, Action::AUTRE_LAUNCHER, Action::DEBIT})
     VERIFIE(vues >> (unsigned)a & 1, "action %u jamais obtenue", (unsigned)a);
   VERIFIE(!(vues >> (unsigned)Action::GARDER & 1), "GARDER hors du premier demarrage");
   printf("  pages : %d demandes, actions vues %05x\n", gestes, vues);
@@ -932,6 +972,7 @@ int main() {
   essai_ecoute();
   essai_couture();
   essai_pads();
+  essai_compteur();
   essai_pages();
   printf("%d verifications, %d ratees\n", faits, rates);
   return rates != 0;

@@ -8,6 +8,7 @@
 #include "banc.h"
 #include "bluetooth.h"
 #include "carte.h"
+#include "debit.h"
 #include "ecran.h"
 #include "essai.h"
 #include "esp_app_desc.h"
@@ -126,6 +127,7 @@ static void regarde() {              // everything the pages show
   m.heure = heure ? (int8_t)h.tm_hour : -1;
   m.minute = heure ? (int8_t)h.tm_min : -1;
   essai.dit(&m.essai);
+  debit::etat(&m.debit);
   if (m.message[0] && passe(message_fin)) m.message[0] = 0;
 }
 static void dessine_pages(const Modele &avant) {
@@ -224,6 +226,7 @@ static void compte() {               // once a second
   esp_restart();
 }
 static void joue() {
+  debit::arrete(true);
   if (!r.deja_joue) {
     r.deja_joue = true;
     reglage_change();
@@ -270,6 +273,11 @@ static void fais(const Demande &d) {
       range();
       if (!autre_launcher()) dit("L’autre launcher n’est plus dans la mémoire de l’écran.");
       return;
+    case Action::DEBIT:
+      if (!d.valeur) return debit::arrete();
+      if (m.reseau != Reseau::CONNECTE) return dit("Pas encore de Wi-Fi : l’écran cherche ton réseau.");
+      if (m.recherche) return dit("La recherche Bluetooth coupe le Wi-Fi : attends qu’elle finisse.");
+      return debit::commence();
     case Action::REPRENDRE: return ferme_barre();
     case Action::ESSAI:
       if (d.valeur) essai.commence();
@@ -392,13 +400,14 @@ static void tache(void *) {
       compte_a = ms() + 1000;
       compte();
     }
+    if (debit::court() && !pages.sur_debit()) debit::arrete();
     if (!frais || passe(vu)) {
       vu = ms() + 250;
       regarde();
     }
     if (a_ecrire && passe(ecrit_a)) range();
     // The measuring bench: somebody at the screen turned the measures on, and nothing else is going on.
-    banc::permet(r.mesures && !jeu && !m.provisoire && m.reseau == Reseau::CONNECTE);
+    banc::permet(r.mesures && !jeu && !m.provisoire && m.reseau == Reseau::CONNECTE && !debit::court());
     if (banc::mot(m.message, sizeof m.message)) message_fin = ms() + 12000;
     if (banc::choix()) {
       r.air = bluetooth::choix();

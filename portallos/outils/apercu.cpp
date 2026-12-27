@@ -68,8 +68,7 @@ int main(int argc, char **argv) {
     p.dessine(t, m);
     ecrit(ou + "/3-bluetooth.ppm", t);
     p.touche(Touche::RETOUR, m);
-    p.touche(Touche::BAS, m);
-    p.touche(Touche::BAS, m);
+    for (int i = 0; i < 3; ++i) p.touche(Touche::BAS, m);
     p.touche(Touche::VALIDE, m);
     p.dessine(t, m);
     ecrit(ou + "/4-reglages.ppm", t);
@@ -112,6 +111,34 @@ int main(int argc, char **argv) {
     v.essai = {false, 2, 6, 14, true, {}, {}};
     dessine_ligne(b, "38 images/s     41 Mbit/s     décodage 11 ms     cœurs 55 % et 49 %     enceinte connectée", v);
     ecrit(ou + "/9-ligne.ppm", b);
+  }
+  {
+    // The speed test, from the home's third card.
+    using D = Debit;
+    const Vitesse sans = {33.5f, 31.2f, 4.1f, 31}, avec = {24.9f, 12.4f, 9.2f, 84}, rien = {};
+    static const struct { const char *nom; Debit d; } vues[] = {
+        {"debit-1", {}}, {"debit-2-cherche", {D::CHERCHE, false, 0, 0, rien, rien}},
+        {"debit-3-recoit", {D::RECOIT, false, 24, 34.2f, {0, 0, 4.1f, 31}, rien}},
+        {"debit-4-avec", {D::RECOIT, true, 71, 22.7f, sans, {0, 0, 9.2f, 84}}}, {"debit-5-fini", {D::FINI, true, 100, 0, sans, avec}},
+        {"debit-6-sans-enceinte", {D::FINI, false, 100, 0, {15.2f, 104, 4.1f, 131}, rien}},
+        {"debit-7-personne", {D::PERSONNE, false, 0, 0, rien, rien}}, {"debit-8-ancien", {D::ANCIEN, false, 0, 0, rien, rien}},
+        {"debit-9-coupe", {D::COUPE, false, 30, 0, {0, 0, 4.1f, 31}, rien}}};
+    for (const auto &v : vues) {
+      Pages p;
+      p.heros(heros.data());
+      Modele x = m;
+      x.debit = v.d;
+      if (!strcmp(v.nom, "debit-6-sans-enceinte")) x.nb_enceintes = 0;
+      if (v.d.phase == D::FINI && v.d.son) {
+        p.dessine(t, x);
+        ecrit(ou + "/debit-0-accueil.ppm", t);
+      }
+      p.doigt(800, 344, true, x);
+      p.doigt(800, 344, false, x);
+      if (v.d.phase == D::RECOIT && v.d.son) p.touche(Touche::HAUT, x);
+      p.dessine(t, x);
+      ecrit(ou + "/" + v.nom + ".ppm", t);
+    }
   }
   // Every state of the dongle, on the two pages that show it.
   static const struct { Cle c; const char *dite, *nom; } cles[] = {
