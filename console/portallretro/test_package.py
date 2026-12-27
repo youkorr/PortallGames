@@ -1,6 +1,7 @@
 """Repository checks for the PortallRetro installer. No network, no Docker."""
 import base64
 import io
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,7 +14,8 @@ repo = here.parents[1]
 sys.path.insert(0, str(here))
 import edition  # noqa: E402
 
-SCRIPT = repo/'downloads/PortallRetro.sh'
+# INSTALLER: a version being tried, before it takes the public name.
+SCRIPT = repo/os.environ.get('INSTALLER', 'downloads/PortallRetro.sh')
 
 
 def payload():
@@ -86,9 +88,9 @@ class Package(unittest.TestCase):
         self.assertIn('aucun jeu, BIOS', out)
 
     def test_reproducible(self):
-        files = SCRIPT, SCRIPT.with_name('PortallRetro.sh.sha256')
+        files = SCRIPT, SCRIPT.with_name(SCRIPT.name + '.sha256')
         before = [f.read_bytes() for f in files]
-        subprocess.run([sys.executable, '-B', str(here/'package.py')], check=True)
+        subprocess.run([sys.executable, '-B', str(here/'package.py'), str(SCRIPT)], check=True)
         self.assertEqual(before, [f.read_bytes() for f in files])
 
 

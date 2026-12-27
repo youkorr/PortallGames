@@ -1,6 +1,7 @@
 """Build downloads/PortallRetro.sh, the public edition installer, from the shared sources.
 
 python3 -B console/portallretro/package.py            write the installer and its SHA-256
+python3 -B console/portallretro/package.py F.sh       the same under another name, to try a version before it is public
 python3 -B console/portallretro/package.py --stage D  write the build context to D, for local tests
 """
 import base64
@@ -159,8 +160,11 @@ def archive(files):
 
 
 def main(args):
+    stage = args[:1] == ['--stage'] and len(args) == 2
+    if args and not stage and (len(args) > 1 or not args[0].endswith('.sh')):
+        sys.exit(__doc__)
     files = context()
-    if args[:1] == ['--stage']:
+    if stage:
         target = Path(args[1])
         target.mkdir(parents=True, exist_ok=True)
         for name, data in files.items():
@@ -169,9 +173,10 @@ def main(args):
     payload = base64.encodebytes(archive(files)).decode().strip()
     template = (here/'installer.sh').read_text()
     template = edition.replace_once(template, '@ARCHIVE@', payload)
-    (repo/'downloads/PortallRetro.sh').write_text(template)
+    script = Path(args[0]) if args else repo/'downloads/PortallRetro.sh'
+    script.write_text(template)
     digest = hashlib.sha256(template.encode()).hexdigest()
-    (repo/'downloads/PortallRetro.sh.sha256').write_text(f'{digest}  PortallRetro.sh\n')
+    script.with_name(script.name + '.sha256').write_text(f'{digest}  {script.name}\n')
 
 
 if __name__ == '__main__':

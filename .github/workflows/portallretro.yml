@@ -2,10 +2,13 @@ name: PortallRetro, as a new user
 on:
   push:
     branches: [claude/eloquent-wright-8rxrli, main]
-    paths: [downloads/PortallRetro.sh, client/main.cpp, client/pc/**, .github/workflows/portallretro.yml]
+    paths: [downloads/PortallRetro.sh, downloads/PortallRetro-1.4-essai.sh, client/main.cpp, client/pc/**, .github/workflows/portallretro.yml]
   workflow_dispatch:
 permissions:
   contents: read
+# downloads/PortallRetro.sh, or the version being tried before it takes that name.
+env:
+  INSTALLER: downloads/PortallRetro-1.4-essai.sh
 jobs:
   screens:
     # The app itself, on every screen size of the P4 Launcher's boards.
@@ -27,12 +30,12 @@ jobs:
       - run: bash client/pc/build.sh /tmp/pc address,undefined
       - name: Install
         run: |
-          (cd downloads && sha256sum -c PortallRetro.sh.sha256)
+          (cd downloads && sha256sum -c "$(basename "$INSTALLER").sha256")
           set -o pipefail
-          if ! sudo bash downloads/PortallRetro.sh installer 2>&1 | tee install.log; then
+          if ! sudo bash "$INSTALLER" installer 2>&1 | tee install.log; then
             echo "::error title=Install::$(tail -25 install.log | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1
           fi
-          echo "::notice title=Install::$(grep -E '^OK|Autotest|PortallRetro prêt|^Image|RÉG|Réglage' install.log | sed ':a;N;$!ba;s/\n/%0A/g') • $(sudo docker image inspect -f '{{.Size}}' portallretro:1.3) bytes"
+          echo "::notice title=Install::$(grep -E '^OK|Autotest|PortallRetro prêt|^Image|RÉG|Réglage' install.log | sed ':a;N;$!ba;s/\n/%0A/g') • $(sudo docker image inspect -f '{{.Size}}' "$(sed -n 's/^image=//p' "$INSTALLER")") bytes"
       - name: Start, play on four screens, restart, play again
         run: |
           sudo sed -i 's/^PG_SCREEN=.*/PG_SCREEN=12131415/' /opt/portallretro/.env
@@ -49,5 +52,5 @@ jobs:
       - name: Update keeps the container and names the way back
         run: |
           before=$(sudo docker container inspect -f '{{.Image}}' PortallRetro)
-          sudo bash downloads/PortallRetro.sh preparer | tail -6
+          sudo bash "$INSTALLER" preparer | tail -6
           test "$before" = "$(sudo docker container inspect -f '{{.Image}}' PortallRetro)"

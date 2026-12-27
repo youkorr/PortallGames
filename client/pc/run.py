@@ -12,6 +12,7 @@ from covers import Covers
 from shelf import Shelf
 class Audio:
     n = 0
+    lost = 0                    # blocks that waited too long: none here
     def pop(self):
         now = time.monotonic()
         if now < self.n: return None

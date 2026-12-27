@@ -1,9 +1,21 @@
-# Pull request pour le Store de Gil (giltal/ESP32_P4_Launcher)
+# Pull requests pour le dépôt de Gil (giltal/ESP32_P4_Launcher)
 
-La 1.1.0 est dans le Store depuis la [PR 171](https://github.com/giltal/ESP32_P4_Launcher/pull/171). La mise à jour 1.1.5 est
-sur la branche `portallretro-1.1.5` du fork youkorr/ESP32_P4_Launcher, par-dessus la version du 23 décembre 2026 de Gil.
+Déjà dans son dépôt : PortallRetro 1.1.0 ([PR 171](https://github.com/giltal/ESP32_P4_Launcher/pull/171)) et 1.1.5
+([PR 173](https://github.com/giltal/ESP32_P4_Launcher/pull/173)).
 
-1. Connecte-toi à GitHub et [ouvre la PR pré-remplie](https://github.com/giltal/ESP32_P4_Launcher/compare/main...youkorr:ESP32_P4_Launcher:portallretro-1.1.5?quick_pull=1&title=PortallRetro+1.1.5%3A+no+pause+when+the+Wi-Fi+loses+a+few+packets&body=%2A%2ACommunity+app%3A%2A%2A+%60community%2Fportallretro%2F%60+%28update%2C+1.1.0+%E2%86%92+1.1.5%29%0A%0A-+%5Bx%5D+The+folder+holds+the+%60.papp%60+%28or+%60url%60%2C+%60sha256%60%2C+%60size%60+in+%60app.json%60%29%2C+%60icon.png%60+and+%60app.json%60%0A-+%5Bx%5D+%60python+tools%2Fcommunity.py%60+passes%0A-+%5Bx%5D+I+tried+the+app+on+a+board+%28which+one%3F%29%3A+Waveshare+ESP32-P4-WIFI6-Touch-LCD-7B+and+M5Stack+Tab5%0A-+%5Bx%5D+I+wrote+it%2C+or+I+may+share+it%3B+the+licence+is+in+%60app.json%60%0A-+%5Bx%5D+If+it+is+built+on+GPL+code%2C+its+source+is+published+and+linked+in+%60source%60+%28it+is+not+built+on+GPL+code%3B+the+source+is+linked+all+the+same%29%0A-+%5Bx%5D+An+update+has+a+higher+version+than+the+one+it+replaces%0A%0A%2A%2AWhat+changes%2A%2A%0A%0A-+%2A%2ANo+more+pauses+when+the+Wi-Fi+loses+a+few+packets.%2A%2A+Each+picture+is+answered+by+the+board%3B+a+lost+answer+held+back+all+that+followed+it%2C+and+the+game+stood+still+for+one+second+or+more.+The+answers+and+the+gamepad+now+go+by+UDP%2C+each+datagram+repeating+the+last+ones.+This+needs+the+server+1.3%3B+with+an+older+server%2C+or+a+network+that+blocks+UDP%2C+the+app+answers+by+TCP+as+before.%0A-+%2A%2AThe+game+no+longer+ends+by+itself%2A%2A%3A+1.1.0+closed+the+session+when+an+answer+waited+for+more+than+0.2+s%2C+and+could+wrongly+believe+that+the+server+had+been+silent+for+30+s.%0A-+%2A%2AM5Stack+Tab5%2A%2A%3A+pictures+are+decoded+straight+into+the+panel%27s+framebuffers+when+the+launcher+offers+it+%28DISP+v6%29.%0A%0A%2A%2ATested%2A%2A%0A%0A-+Played+on+a+Waveshare+7B+and+on+a+Tab5%2C+both+with+test+builds+of+the+launcher+%280.52.0+and+0.52.1+with+changes+of+mine%29%2C+not+with+the+released+0.52.1.%0A-+800%C3%97480%2C+480%C3%97320+and+a+launcher+without+panel+surfaces%3A+the+same+app+source+on+a+PC%2C+against+the+real+server.+%2A%2ANot+run+on+those+boards.%2A%2A%0A-+On+the+PC%2C+with+everything+the+board+sends+lost+for+0.4+s%3A+the+longest+wait+between+two+pictures+is+about+0.4+s%2C+where+1.1.4+stood+still+for+about+2+s.%0A%0ANothing+else+in+the+repository+changes.+The+app+still+includes+no+game%2C+BIOS%2C+key+or+game+licence%2C+and+does+nothing+without+the+user%27s+own+server+%28%5Bguide%5D%28https%3A%2F%2Fgithub.com%2Fyoukorr%2FPortallGames%2Fblob%2Fclaude%2Feloquent-wright-8rxrli%2Fconsole%2Fportallretro%2FINSTALL.md%29%29.%0A%0A%F0%9F%A4%96+Generated+with+%5BClaude+Code%5D%28https%3A%2F%2Fclaude.com%2Fclaude-code%29%0A%0Ahttps%3A%2F%2Fclaude.ai%2Fcode%2Fsession_01TUymkKUisR6ULg2D425VJu%0A).
-2. Relis le texte, puis clique **Create pull request**.
+En préparation, par-dessus son lanceur 0.53.0 du 24 décembre 2026. Une PR par sujet, pour qu’il puisse les relire et les
+accepter séparément.
 
-Le contrôle automatique de Gil s’affiche ensuite sur la PR. Le texte complet est dans [PR-GIL-body.md](PR-GIL-body.md).
+| Ordre | Sujet | Branche du fork | Texte | État |
+|---|---|---|---|---|
+| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr1 |
+| 2 | Enceinte Bluetooth : deuxième enceinte, clé refusée, premier appel | `bt-speaker` | [PR-GIL-2-bluetooth.md](PR-GIL-2-bluetooth.md) | même image |
+| 3 | PortallRetro : fiche du Store pour le serveur 1.4 | `portallretro-server-1.4` | [PR-GIL-3-portallretro.md](PR-GIL-3-portallretro.md) | après la sortie du serveur 1.4 |
+| 4 | Clé Bluetooth perdue pendant le démarrage | à faire | | bogue toujours présent dans la 0.53.0 |
+
+Chaque texte dit ce qui a été essayé et sur quelle carte : les lignes `@@…@@` se remplissent après l’essai. Le lien
+pré-rempli vient ensuite de :
+
+```bash
+python3 -B console/portallretro/store/lien.py tab5-power "Tab5: charge only with a battery fitted, USB power once the USB host listens" console/portallretro/store/PR-GIL-1-tab5.md
+```
