@@ -216,7 +216,10 @@ void joue(const int16_t *trames, size_t n) {
   if (moteur) moteur->feed_audio((const uint8_t *)trames, (uint32_t)(n * 4));
 }
 bool enceinte_la() { return moteur && moteur->speaker_connected(); }
-uint32_t attente() { return moteur ? moteur->pcm_queued() : 0; }
+Attente attente() {
+  if (!moteur) return {};
+  return {moteur->pcm_queued(), moteur->reserve().aim(), moteur->reserve().breaks()};
+}
 
 void regle_son(Son s) { demande(Ordre::SON, (int)s); }
 void regle_air(const Air &a) {

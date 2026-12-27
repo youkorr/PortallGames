@@ -32,7 +32,11 @@ void oublie_manette(int i);
 // 44.1 kHz stereo, for the speaker.
 void joue(const int16_t *trames, size_t n);
 bool enceinte_la();
-uint32_t attente();                  // bytes not played yet
+struct Attente {
+  uint32_t la, voulu;                // bytes not played yet, and how many there should be
+  uint32_t coupures;                 // times there were none while a sound played, since the start
+};
+Attente attente();
 
 // The sound's bitpool at most; packets of 2 or 3 Mbit/s only; hops this many MHz away from the Wi-Fi; a dongle that
 // sends at this many dBm at most, if it lets itself be told (a CSR's). 0: as usual.

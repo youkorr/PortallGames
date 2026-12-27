@@ -339,7 +339,7 @@ def partie():
     c.dit('son')
     time.sleep(3)
     son = list(map(int, c.dit('son').split()))
-    verifie(son[0] > 500000 and son[1:3] == [0, 0] and 6000 < son[3] < 17000, f'son {son}')
+    verifie(son[0] > 500000 and son[1:3] == [0, 0] and 14000 < son[3] < 30000 and son[5] == 17640, f'son {son}')
     # Tower goes away: the app waits again, and the next session is a small one.
     s.coupe()
     time.sleep(1.2)

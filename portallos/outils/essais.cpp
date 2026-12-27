@@ -14,6 +14,7 @@
 #include "aside.h"
 #include "hci_quirks.h"
 #include "radio.h"
+#include "reserve.h"
 #include "serial_line.h"
 #include "usb_bluetooth.h"
 
@@ -113,7 +114,7 @@ static void essai_son() {
     in[2 * i + 1] = (int16_t)lround(12000 * sin(2 * M_PI * 5000 * i / 48000.));
   }
   Rythme r;
-  const float pas = Rythme::pas(48000, 12000, 12000);
+  const float pas = r.pas(48000, 240, 12000, 12000);
   int16_t bloc[2 * 700];
   for (int i = 0; i < 48000;) {
     int n = 1 + rand() % 512;
@@ -145,7 +146,11 @@ static void essai_son() {
     VERIFIE(bruit < (c ? -30 : -55), "voie %d : bruit %.0f dB", c, bruit);
     printf("  son %.0f Hz : amplitude %.3f, reste %.0f dB\n", f, a / amp, bruit);
   }
-  VERIFIE(Rythme::pas(48000, 24000, 12000) > pas && Rythme::pas(48000, 0, 12000) < pas, "sens de la correction");
+  VERIFIE(pas == 48000 / 44100.f, "%f", pas);
+  Rythme plein, vide;
+  float p = 0, v = 0;
+  for (int i = 0; i < 2000; i++) p = plein.pas(48000, 240, 24000, 12000), v = vide.pas(48000, 240, 0, 12000);
+  VERIFIE(fabsf(p / pas - 1.005f) < 1e-4f && fabsf(v / pas - 0.95f) < 1e-4f, "corrections %f et %f", p / pas, v / pas);
   // The gain, and no wrap at full scale.
   Rythme g;
   int16_t fort[] = {32767, -32768, 32767, -32768, 32767, -32768, 32767, -32768, 32767, -32768, 32767, -32768}, o2[40];
@@ -153,6 +158,153 @@ static void essai_son() {
   VERIFIE(n == 6 && o2[10] == 32767 && o2[11] == -32768, "pleine echelle %d %d", o2[10], o2[11]);
   g.passe(fort, 6, o2, 1.0f, 0.25f);
   VERIFIE(abs(o2[10] - 8192) <= 1, "gain %d", o2[10]);
+}
+
+// What waits before the speaker, 512 bytes at a time as Bluedroid asks for it.
+using esphome::usb_bluetooth::Reserve;
+using esphome::usb_bluetooth::Seam;
+static constexpr uint32_t MS = Reserve::MS_10 / 10;                      // 176 bytes: near enough to count with
+static void essai_reserve() {
+  const auto dure = [](Reserve &r, uint32_t &la, uint32_t octets) {     // returns the bytes of silence
+    uint32_t vide = 0;
+    for (; octets >= 512; octets -= 512) {
+      const Reserve::Part p = r.take(la, 512);
+      VERIFIE(p.skip + p.play <= la && p.play <= 512 && p.skip % 4 == 0, "%u + %u de %u", p.skip, p.play, la);
+      la -= p.skip + p.play;
+      vide += 512 - p.play;
+    }
+    return vide;
+  };
+  Reserve r;
+  uint32_t la = 0;
+  VERIFIE(dure(r, la, 300 * MS) >= 299 * MS && r.breaks() == 0, "rien n'est attendu : pas de coupure");
+  la = 99 * MS;
+  dure(r, la, 30 * MS);
+  VERIFIE(la == 99 * MS, "il attend d'en avoir assez : %u", la);
+  la = 180 * MS;                                                          // while the stream was being set up
+  VERIFIE(dure(r, la, 512) == 0 && la == Reserve::FIRST - 512, "commence par le plus recent : %u", la);
+  // Fed as it is taken: nothing is lost and nothing is missing.
+  for (int i = 0; i < 1000; i++) {
+    la += 1024;
+    VERIFIE(dure(r, la, 1024) == 0 && la == Reserve::FIRST - 512, "tour %d : %u", i, la);
+  }
+  // Nothing comes for 136 ms, then all of it at once: one hole, and it learns.
+  uint32_t vide = dure(r, la, 136 * MS);
+  VERIFIE(vide > 30 * MS && vide < 45 * MS, "trou de %u ms", vide / MS);
+  la += 136 * MS;
+  VERIFIE(dure(r, la, 512) == 0 && r.breaks() == 1, "%u coupures", r.breaks());
+  VERIFIE(r.aim() >= 134 * MS && r.aim() < 145 * MS, "vise %u ms", r.aim() / MS);
+  VERIFIE(la + 1024 >= r.aim() && la <= r.aim(), "rien de jete : %u pour %u", la, r.aim());
+  for (int i = 0; i < 20; i++) {                                          // the same silence again and again
+    VERIFIE(dure(r, la, 130 * MS) == 0, "encore un trou au tour %d", i);
+    la += 130 * MS;
+  }
+  VERIFIE(r.breaks() == 1, "%u coupures", r.breaks());
+  // What trickles in after a break waits until it is worth it.
+  dure(r, la, 400 * MS);
+  la = 20 * MS;
+  VERIFIE(dure(r, la, 10 * MS) > 5 * MS && la == 20 * MS, "ne repart pas pour si peu : %u", la);
+  la = Reserve::AGAIN;
+  VERIFIE(dure(r, la, 512) == 0 && r.breaks() == 2 && r.aim() == Reserve::MOST, "vise %u ms", r.aim() / MS);
+  // The game has stopped: what was left of it is not played when the next one starts, and a little less is aimed at.
+  dure(r, la, 700 * MS);
+  VERIFIE(r.aim() == Reserve::MOST - 20 * MS - 8, "vise %u", r.aim());
+  la = 30 * MS;
+  VERIFIE(dure(r, la, 1200 * MS) > 1190 * MS && la == 0 && r.breaks() == 2, "reste %u", la);
+  // Far too much: one jump.
+  la = r.aim();
+  dure(r, la, 512);
+  la = r.aim() + 200 * MS;
+  const Reserve::Part saut = r.take(la, 512);
+  VERIFIE(saut.skip == 200 * MS && saut.play == 512, "saute %u", saut.skip);
+  // Anything, for a long time.
+  Reserve q;
+  for (int i = 0; i < 200000; i++) {
+    la = (uint32_t)rand() % (Reserve::RING / 4 >> rand() % 12) * 4;
+    dure(q, la, 512 * (1 + rand() % 80));
+    VERIFIE(q.aim() >= Reserve::FIRST && q.aim() <= Reserve::MOST, "vise %u", q.aim());
+  }
+}
+// The whole way: a block every 20 ms, a Wi-Fi that falls silent for 57 to 136 ms every two seconds or so, the pace, the
+// reserve. A minute and a half; returns the holes a minute.
+static float ecoute(float vitesse, float *hauteur) {
+  Reserve r;
+  Rythme rythme;
+  static int16_t bloc[2 * 960], sortie[2 * 600];
+  uint32_t la = 0, demande = 0;
+  double silence = 700, reprise = 700, dernier = 0, somme = 0;
+  int n = 0;
+  size_t passes = 0;
+  std::vector<double> arrive;
+  for (double fait = 20 / vitesse; fait < 90000; fait += 20 / vitesse) {
+    double t = fmax(fait, dernier + 10);
+    while (t > reprise) silence = reprise + 100 + rand() % 4000, reprise = silence + 57 + rand() % 80;
+    if (t > silence) t = reprise;
+    arrive.push_back(dernier = t);
+  }
+  for (double t = 0; t < 90000; t += 30) {
+    for (; passes < arrive.size() && arrive[passes] <= t; passes++)
+      for (int i = 0; i < 4; i++) {
+        const float pas = rythme.pas(48000, 240, la, r.aim());
+        la += (uint32_t)rythme.passe(bloc, 240, sortie, pas, 1) * 4;
+        somme += pas / (48000 / 44100.f), n++;
+      }
+    for (demande += 5292; demande >= 512; demande -= 512) {
+      const Reserve::Part p = r.take(la, 512);
+      la -= p.skip + p.play;
+    }
+  }
+  *hauteur = (float)(somme / n);
+  return (float)r.breaks() / 1.5f;
+}
+static void essai_ecoute() {
+  float h, lent;
+  const float normal = ecoute(1, &h), ralenti = ecoute(58 / 60.f, &lent);
+  printf("  avec un Wi-Fi qui se tait : %.1f coupures par minute, %.1f si le jeu tourne a 58 images\n", (double)normal, (double)ralenti);
+  VERIFIE(normal < 3 && ralenti < 5, "%.1f et %.1f coupures par minute", (double)normal, (double)ralenti);
+  VERIFIE(fabsf(h - 1) < 0.002f && fabsf(lent - 58 / 60.f) < 0.004f, "joue a %.4f et %.4f", (double)h, (double)lent);
+}
+// No step where the sound stops, starts again or jumps.
+static void essai_couture() {
+  Seam s;
+  int16_t b[2 * 128];
+  int avant[2] = {0, 0}, pire = 0;
+  long total = 0;
+  double phase = 0;
+  const auto passe = [&](uint32_t sound, bool saut) {
+    if (saut) phase += 2;
+    for (uint32_t i = 0; i < 128; i++) {
+      b[2 * i] = i < sound ? (int16_t)lround(32767 * sin(phase)) : 77;          // the rest is whatever was there
+      b[2 * i + 1] = (int16_t)-b[2 * i];
+      phase += 2 * M_PI * 200 / 44100;
+    }
+    s.close(b, sound, 128, saut);
+    for (uint32_t i = 0; i < 128; i++)
+      for (int c = 0; c < 2; c++) {
+        const int e = abs(b[2 * i + c] - avant[c]);
+        if (e > pire) pire = e;
+        avant[c] = b[2 * i + c];
+      }
+    total += b[255];
+  };
+  // 200 Hz at full scale moves by 934 a sample; 3 ms to go from one edge to the other adds 512 at most.
+  for (int i = 0; i < 400; i++) {
+    passe(128, i % 7 == 3);
+    if (i % 11 == 5) {
+      passe((uint32_t)rand() % 128, false);
+      passe(0, false);
+      VERIFIE(b[254] == 0 && b[255] == 0, "le silence n'est pas du silence : %d", b[254]);
+    }
+  }
+  VERIFIE(pire < 1600, "saut de %d", pire);
+  // Alone, it changes nothing.
+  Seam seul;
+  int16_t un[256], deux[256];
+  for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < 256; i++) un[i] = deux[i] = (int16_t)rand();
+    seul.close(un, 128, 128, false);
+  }
+  VERIFIE(!memcmp(un, deux, sizeof un), "un son sans trou est change");
 }
 
 // ── The pads, from their own descriptors ──────────────────────────────────
@@ -776,6 +928,9 @@ int main() {
   essai_ligne();
   essai_image();
   essai_son();
+  essai_reserve();
+  essai_ecoute();
+  essai_couture();
   essai_pads();
   essai_pages();
   printf("%d verifications, %d ratees\n", faits, rates);

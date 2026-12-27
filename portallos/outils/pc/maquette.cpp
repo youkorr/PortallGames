@@ -678,43 +678,45 @@ Trafic trafic() {
   debite();
   return donne;
 }
-static double attente_;              // bytes
+using esphome::usb_bluetooth::Reserve;
+static Reserve reserve;
+static uint32_t attente_, coupures_vues;           // bytes
 static int64_t quand, dernier_son;
-static uint64_t recus;
-static int vides, pleins, plus_haut;
-static bool amorce;
-static void coule() {                // the speaker takes 176 400 bytes a second
+static uint64_t recus, jetes;
+static int plus_haut;
+static void coule() {                // as Bluedroid asks the engine: 10 or 11 times 512 bytes, every 30 ms
+  static uint32_t reste;
   const int64_t t = esp_timer_get_time();
-  if (amorce) {
-    attente_ -= (double)(t - quand) * 0.1764;
-    if (attente_ < 0) {
-      attente_ = 0;
-      if (t - dernier_son < 1000000) vides++;
-      amorce = false;
+  if (t - quand > 5000000) quand = t - 5000000;
+  for (; t - quand >= 30000; quand += 30000)
+    for (reste += 5292; reste >= 512; reste -= 512) {
+      const Reserve::Part p = reserve.take(attente_, 512);
+      attente_ -= p.skip + p.play;
+      jetes += p.skip;
     }
-  }
-  quand = t;
 }
 void joue(const int16_t *trames, size_t n) {
   lock_guard<mutex> l(m);
   volatile int16_t lu = trames[2 * n - 1];
   (void)lu;
   coule();
-  dernier_son = quand;
+  dernier_son = esp_timer_get_time();
   recus += n * 4;
-  attente_ += (double)(n * 4);
-  if (attente_ > 8820) amorce = true;            // it starts with 50 ms in hand
-  if (attente_ > 17640) attente_ = 17640, pleins++;
-  if (attente_ > plus_haut) plus_haut = (int)attente_;
+  attente_ += (uint32_t)n * 4;
+  if (attente_ > Reserve::RING - 4) {
+    jetes += attente_ - (Reserve::RING - 4);
+    attente_ = Reserve::RING - 4;
+  }
+  if ((int)attente_ > plus_haut) plus_haut = (int)attente_;
 }
 bool enceinte_la() {
   lock_guard<mutex> l(m);
   return cle() && enceinte_;
 }
-uint32_t attente() {
+Attente attente() {
   lock_guard<mutex> l(m);
   coule();
-  return (uint32_t)attente_;
+  return {attente_, reserve.aim(), reserve.breaks()};
 }
 void etat(Etat *e) {
   *e = {};
@@ -983,11 +985,13 @@ int main(int, char **v) {
       printf("%s\n", annonce.empty() ? "aucun" : annonce.c_str());
     } else if (c == "compte") {      // pictures on the glass, decoded, changes of format, blocks, queues, tasks
       printf("%d %d %d %d %d %d\n", montres.load(), jpegs.load(), formats.load(), blocs.load(), files.load(), fils.load());
-    } else if (c == "son") {         // bytes, empty, full, highest, waiting
-      const uint32_t a = bluetooth::attente();
+    } else if (c == "son") {         // bytes, holes, bytes thrown away, highest, waiting, aimed at
+      const bluetooth::Attente a = bluetooth::attente();
       lock_guard<mutex> l(bluetooth::m);
-      printf("%llu %d %d %d %u\n", (unsigned long long)bluetooth::recus, bluetooth::vides, bluetooth::pleins, bluetooth::plus_haut, a);
-      bluetooth::vides = bluetooth::pleins = bluetooth::plus_haut = 0;
+      printf("%llu %u %llu %d %u %u\n", (unsigned long long)bluetooth::recus, a.coupures - bluetooth::coupures_vues,
+             (unsigned long long)bluetooth::jetes, bluetooth::plus_haut, a.la, a.voulu);
+      bluetooth::coupures_vues = a.coupures;
+      bluetooth::jetes = bluetooth::plus_haut = 0;
     } else if (c == "page") {
       printf("%s\n", page_web(x).c_str());
     } else if (c == "piles") {

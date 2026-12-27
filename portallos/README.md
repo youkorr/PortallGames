@@ -2,10 +2,10 @@
 
 Notre propre launcher pour l'écran **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (1024×600). Écrit de zéro : ce n'est pas une copie modifiée du [launcher de Gil](https://github.com/giltal/ESP32_P4_Launcher). Il s'installe à côté de lui et sait lui rendre l'écran.
 
-**Version 0.1.4, un essai.** Sur un vrai écran, la 0.1.3 affiche, se connecte au Wi-Fi, lance PortallRetro et joue le son sur une enceinte avec une vieille clé CSR ; la 0.1.0 le faisait déjà avec une TP-Link UB500. Le reste n'a encore été essayé que sur PC :
+**Version 0.1.5, un essai.** Sur un vrai écran, la 0.1.4 affiche, se connecte au Wi-Fi, lance PortallRetro et joue le son sur une enceinte, avec une vieille clé CSR ou une TP-Link UB500. Deux choses n'ont encore été essayées que sur PC :
 
-- la 0.1.1 ajoute l'Atom Lite ;
-- la 0.1.4 cherche ce qui freine le Wi-Fi pendant le son Bluetooth : le travail de l'USB ou la radio de la clé. Elle sait aussi demander à une clé CSR d'émettre moins fort. Voir [Le son Bluetooth et le Wi-Fi](#le-son-bluetooth-et-le-wi-fi).
+- l'Atom Lite ;
+- ce que la 0.1.5 ajoute : une réserve de son qui s'adapte aux silences du Wi-Fi. Voir [Le son Bluetooth et le Wi-Fi](#le-son-bluetooth-et-le-wi-fi).
 
 ## Ce qu'il fait
 
@@ -20,13 +20,13 @@ Le launcher de Gil l'installe comme une mise à jour. Le Wi-Fi, les réglages et
 
 Depuis Tower, `bash PortallOS-essai.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-essai.sh)) envoie l'image, puis dit quoi faire à chaque étape de l'essai. À la main :
 
-1. Copier `PortallOS-0.1.4-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
+1. Copier `PortallOS-0.1.5-waveshare7b.bin` sur la carte SD sous le nom `/update/launcher.bin`.
 2. Redémarrer l'écran, puis toucher « Install » à la question du launcher.
 3. PortallOS démarre et demande s'il faut le garder.
 
-**Par un câble USB** : `PortallOS-0.1.4-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
+**Par un câble USB** : `PortallOS-0.1.5-waveshare7b-complet.bin` contient tout, chargeur compris. Il se flashe à l'adresse `0x0` avec [l'outil d'Espressif](https://espressif.github.io/esptool-js/), dans Chrome ou Edge. Il efface les réglages gardés dans l'écran (appairages Bluetooth, DevLink) et prend la place du launcher de Gil. Pour revenir à celui-ci, flasher son fichier complet de la même façon.
 
-Si PortallOS est déjà là par ce chemin, flasher seulement `PortallOS-0.1.4-waveshare7b.bin` à l'adresse `0x20000` garde les réglages.
+Si PortallOS est déjà là par ce chemin, flasher seulement `PortallOS-0.1.5-waveshare7b.bin` à l'adresse `0x20000` garde les réglages.
 
 Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte SD (`ssid=…` et `password=…`), et à défaut celui déjà enregistré par l'autre launcher.
 
@@ -44,29 +44,34 @@ Dans tous les cas, PortallOS lit le Wi-Fi dans `/config/wifi.txt` sur la carte S
 
 ## Le son Bluetooth et le Wi-Fi
 
-Avec la 0.1.0, un jeu recevait environ 20 Mbit/s avec le son Bluetooth, et plus de 30 sans.
+**La cause : la radio de la clé.** Elle émet sur la même bande que le Wi-Fi, à quelques centimètres de son antenne. Mesuré le 27 décembre 2026 avec la 0.1.4 et une TP-Link UB500, sans jeu, trois minutes d'affilée :
 
-**Ce qui est sûr**, en comparant tous nos réglages avec ceux de Portall, où la perte ne se voit pas :
+| Pendant la mesure | Wi-Fi reçu |
+|---|---|
+| sans le son | 33,5 Mbit/s |
+| avec le son | 24,9 Mbit/s |
+| le même son fabriqué, les mêmes octets sur l'USB, mais la radio muette | 34,0 Mbit/s |
 
-- La puce Wi-Fi de l'écran (ESP32-C6) prend ses réglages de réception dans notre programme. L'un d'eux, la fenêtre de réception, était à 64. Pour les tampons qu'elle a, le guide d'Espressif donne 32 au plus, et Portall a 32. Corrigé dans la 0.1.2.
-- Chaque lecture du réseau attendait la tâche du réseau, qui passe après celles du son Bluetooth. Dans Portall, la lecture se fait sans l'attendre. Corrigé dans la 0.1.3.
-- Quand la puce Wi-Fi n'a plus de place, le pilote d'Espressif jette ce qu'on lui envoie au bout de 12 ms. Leur prochaine version le fait attendre ; la 0.1.3 aussi.
+L'USB, le programme et le processeur sont donc hors de cause. Avec le son, le Wi-Fi se tait aussi par moments, de 57 à 136 ms d'affilée.
 
-**Mesuré avec la 0.1.3, dans un jeu** : 46 images/s et 19 Mbit/s avec le son, 49 images/s et 27 Mbit/s sans. Les cœurs du processeur ont de la marge dans les deux cas. Avec le son, le débit est resté à peu près celui de la 0.1.0 : ces trois corrections n'expliquent pas la perte à elles seules. Les 27 Mbit/s sans le son ne sont pas la limite du Wi-Fi, mais celle que Tower donne à une image (65 Kio).
+Rendre la clé plus discrète (loin du canal du Wi-Fi, son allégé) réduisait la perte à 12 % dans cette mesure, mais n'a pas donné un jeu plus fluide. Les deux corrections utiles sont ailleurs :
 
-**Mesuré avec la 0.1.3, sans jeu**, avec une vieille clé (CSR, Bluetooth 2.0) branchée contre l'écran : de 37 à 40 Mbit/s sans le son. Avec le son, 25 ou 26 le plus souvent, mais parfois 13 à 15 avec le même programme et les mêmes réglages. L'ancienne fenêtre de 64 donne 25 aussi : ce réglage n'était donc pas la cause.
+- **Les images, sur Tower.** Le serveur de PortallRetro règle maintenant leur poids sur le débit réel. Quand le Wi-Fi baisse, elles deviennent plus douces au lieu de devenir plus rares. L'application Portall fait déjà ainsi.
+- **Le son, dans PortallOS.** Jusqu'à la 0.1.4, il ne gardait que 68 ms de son d'avance : chaque silence plus long s'entendait. La 0.1.5 commence avec 100 ms et ajoute, après chaque coupure, ce qui a manqué, jusqu'à 250 ms. Le prix : le son arrive un peu plus tard sur l'enceinte, de 30 à 180 ms selon le Wi-Fi.
 
-**Ce qui reste possible : l'USB ou la radio de la clé.**
+Avec la 0.1.5, un jeu un peu trop lourd pour Tower garde aussi un son continu : s'il tourne à 58 images sur 60, le son est joué un peu plus lentement, sans trou. En dessous de 57 images, il reste des trous. Leurs bords sont adoucis, sans claquement.
 
-- Le programme USB n'est pas le même partout. Le launcher de Gil a celui d'Espressif, et perd le même débit avec la même clé. Portall a CherryUSB 1.6.1, comme PortallOS, et la perte ne s'y voit pas. CherryUSB seul n'explique donc pas la différence.
-- Le son occupe moins de 3 % de l'USB (328 kbit/s sur 12 Mbit/s).
-- La clé émet à quelques centimètres de l'antenne Wi-Fi, sur la même bande. Le moteur Bluetooth de Portall prévient qu'une recherche d'appareils coupe le Wi-Fi tant qu'elle dure.
+La ligne des mesures, pendant le jeu, compte les coupures du son et donne l'avance visée.
 
-Ce sont des indices, pas une preuve. La 0.1.4 permet de trancher.
+**Corrigé en chemin**, en comparant tous nos réglages avec ceux de Portall :
 
-**Le témoin.** `PortallOS-0.1.4-portall-waveshare7b-complet.bin` est le même launcher, avec exactement les réglages réseau de Portall et le pilote d'Espressif sans notre moteur de réception. Si le son y freine autant le Wi-Fi, la cause n'est pas dans ces réglages.
+- La puce Wi-Fi de l'écran (ESP32-C6) prend ses réglages de réception dans notre programme. L'un d'eux, la fenêtre de réception, était à 64. Pour les tampons qu'elle a, le guide d'Espressif donne 32 au plus, et Portall a 32 (0.1.2).
+- Chaque lecture du réseau attendait la tâche du réseau, qui passe après celles du son Bluetooth. Dans Portall, la lecture se fait sans l'attendre (0.1.3).
+- Quand la puce Wi-Fi n'a plus de place, le pilote d'Espressif jette ce qu'on lui envoie au bout de 12 ms. Leur prochaine version le fait attendre ; PortallOS aussi (0.1.3).
 
-**Pour trancher, depuis Tower**, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En trois minutes environ :
+**Le témoin.** `PortallOS-0.1.5-portall-waveshare7b-complet.bin` est le même launcher avec le pilote d'Espressif sans notre moteur de réception, et des réglages réseau repris de Portall.
+
+**Pour mesurer, depuis Tower**, sans jeu et avec l'enceinte connectée : allumer « Mesures pendant le jeu » dans Réglages, puis `bash PortallOS-debit.sh ADRESSE_DE_L_ECRAN` ([le script](../downloads/PortallOS-debit.sh)). En trois minutes environ :
 
 1. Il mesure le Wi-Fi sans le son, avec le son, puis avec **tout sauf la radio** : l'écran fabrique le son et envoie autant d'octets à la clé par l'USB, mais dans des commandes qui n'émettent rien. Si le Wi-Fi reste rapide, l'USB et le programme ne sont pas en cause. S'il ralentit autant qu'avec le son, ce sont eux, et une mesure de plus sans l'USB les sépare.
 2. Si c'est la radio, il essaie de la rendre plus discrète : la clé émet moins fort (clés CSR seulement), évite le canal du Wi-Fi, et le son est allégé (229 kbit/s au lieu de 328).
@@ -135,7 +140,7 @@ python3 -B portallos/outils/apercu.py /tmp/apercu         # les pages en images
 | `main/retro.cpp`, `main/papp/` | l'application PortallRetro (`client/main.cpp`), telle quelle, dans le launcher |
 | `main/reseau.cpp`, `bluetooth.cpp`, `son.cpp`, `manettes.cpp` | Wi-Fi, Bluetooth, son, manettes |
 | `main/banc.cpp` | les mesures de débit demandées par `PortallOS-debit.sh` |
-| `components/usb_bluetooth/` | le moteur Bluetooth de Portall |
+| `components/usb_bluetooth/` | le moteur Bluetooth de Portall ; `reserve.h`, la réserve de son, est à nous |
 | `tiers/correctifs/` | les corrections apportées à esp_hosted d'Espressif |
 | `sdkconfig.defaults`, `sdkconfig.portall` | nos réglages, et ceux du témoin par-dessus |
 | `outils/` | essais, aperçus et vérification de l'image |

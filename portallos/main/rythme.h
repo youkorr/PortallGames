@@ -33,15 +33,21 @@ class Rythme {
     return o;
   }
 
-  // The step that keeps `attente` bytes near `but`: the speaker's clock and Tower's never quite agree.
-  static float pas(unsigned rate, uint32_t attente, uint32_t but) {
-    float ecart = ((float)attente - (float)but) / (float)but * 0.01f;
-    if (ecart > 0.005f) ecart = 0.005f;
-    if (ecart < -0.005f) ecart = -0.005f;
-    return (float)rate / 44100.0f * (1.0f + ecart);
+  // The step for the next `n` frames: over two seconds or so, it brings `attente` bytes back to `but`.
+  // The speaker's clock and Tower's never quite agree. And a game that runs at 58 of its 60 pictures makes that much
+  // less sound: played that much slower, nobody hears it; as it is, there would be a hole every two seconds.
+  float pas(unsigned rate, size_t n, uint32_t attente, uint32_t but) {
+    float e = (float)attente / (float)but - 1.0f;
+    if (e > 1.0f) e = 1.0f;                      // what piles up while the speaker gets ready does not count
+    ecart_ += (e - ecart_) * (float)n / (2.0f * (float)rate);
+    float x = ecart_ * (ecart_ < 0 ? 0.08f : 0.01f);
+    if (x > 0.005f) x = 0.005f;
+    if (x < -0.05f) x = -0.05f;
+    return (float)rate / 44100.0f * (1.0f + x);
   }
 
  private:
+  float ecart_ = 0;
   float h_[2][4] = {};
   float phase_ = 0;
 };

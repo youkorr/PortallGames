@@ -166,6 +166,7 @@ static void virgule(char *s) {
 }
 static void compte() {               // once a second
   static uint32_t o0, i0, t0;
+  static uint32_t coupures;          // before this game
   static bool ligne;
   uint8_t c[2];
   etat::coeurs(c);
@@ -194,17 +195,21 @@ static void compte() {               // once a second
   son::coupe(essai.coupe());
   essai.dit(&m.essai);
   etat::note(m, mbits, images);
+  const bluetooth::Attente a = bluetooth::attente();
   if (!jeu) {
     ligne = false;
+    coupures = a.coupures;
     return;
   }
   const bool mot = ligne_dit[0] && !passe(ligne_fin);
   if (!mot) ligne_dit[0] = 0;
   const bool voulue = mot || r.mesures || essai.court();
   if (voulue) {
-    char s[140];
+    char s[160], au_son[64] = "pas de son";
+    const unsigned n = (unsigned)(a.coupures - coupures);
+    if (b.joue) snprintf(au_son, sizeof au_son, "son : %u coupure%s, %u ms d’avance", n, n > 1 ? "s" : "", (unsigned)(a.voulu * 10 / 1764));
     snprintf(s, sizeof s, "%.0f images/s   ·   %.1f Mbit/s   ·   processeur %d %% et %d %%   ·   %s", (double)images,
-             (double)mbits, c[0], c[1], b.joue ? "son sur l’enceinte" : "pas de son");
+             (double)mbits, c[0], c[1], au_son);
     virgule(s);
     dessine_ligne(ecran::bande(ecran::LIGNE), mot ? ligne_dit : s, m);
   }

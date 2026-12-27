@@ -52,6 +52,7 @@
 
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
+#include "esp_attr.h"
 
 #include <algorithm>
 #include <cmath>
@@ -106,13 +107,13 @@ static UsbBluetooth *g_a2dp = nullptr;
  * producer only refuses what genuinely will not fit, as a backstop.
  *
  * The sizes follow from that. The consumer is a real-time clock: it takes
- * exactly 44100 frames a second whatever anybody upstream does, so occupancy
- * parks at the high-water mark and that mark IS the added latency. A tenth of
- * a second of latency with another tenth of headroom above it for a Wi-Fi
- * hiccup on the producer's side. */
-static constexpr uint32_t PCM_HIGH_WATER = 17640;  // 0.1 s at 44100 x 4 bytes
-static constexpr uint32_t PCM_RING = 35280;        // twice that, so there is room above it
-static uint8_t g_pcm[PCM_RING];
+ * exactly 44100 frames a second whatever anybody upstream does, so what it
+ * keeps waiting IS the added latency.
+ *
+ * PortallOS: how much that is, reserve.h finds out by itself -- a tenth of a
+ * second, and more where the Wi-Fi falls silent for longer than that. */
+static constexpr uint32_t PCM_RING = Reserve::RING;
+EXT_RAM_BSS_ATTR static uint8_t g_pcm[PCM_RING];
 static volatile uint32_t g_pcm_head = 0;
 static volatile uint32_t g_pcm_tail = 0;
 
@@ -339,26 +340,21 @@ uint32_t UsbBluetooth::fill_pcm(uint8_t *buf, uint32_t len) {
   uint32_t written = 0;
   uint32_t tail = g_pcm_tail;
 
-  /* Catch up first, because this is the side that may. Everything above the
-   * high-water mark is sound that has been waiting longer than the latency
-   * this path is willing to add, so it is skipped -- in whole frames, from
-   * the index this task owns. The producer never touches it. */
-  uint32_t used = pcm_used(g_pcm_head, tail);
-  uint32_t skipped = 0;
-  if (used > PCM_HIGH_WATER) {
-    const uint32_t skip = (used - PCM_HIGH_WATER) / A2DP_BYTES_PER_FRAME * A2DP_BYTES_PER_FRAME;
-    tail = (tail + skip) % PCM_RING;
-    this->pcm_dropped_ += skip;
-    skipped = skip;
-    used -= skip;
-  }
-
-  /* Whatever has been fed in, in whole frames. `len` is Bluedroid's own
+  /* Catch up first, because this is the side that may. Sound that has been
+   * waiting for much longer than the latency this path is willing to add is
+   * skipped -- in whole frames, from the index this task owns. The producer
+   * never touches it.
+   *
+   * Then whatever has been fed in, in whole frames. `len` is Bluedroid's own
    * buffer and is always a whole number of frames; taking a part of one from
    * the ring would leave the tail off the frame grid, which is the fault this
-   * file's header is about. */
-  uint32_t take = used < len ? used : len;
-  take = take / A2DP_BYTES_PER_FRAME * A2DP_BYTES_PER_FRAME;
+   * file's header is about.
+   *
+   * PortallOS: both are the reserve's to say. */
+  const Reserve::Part part = this->reserve_.take(pcm_used(g_pcm_head, tail), len);
+  const uint32_t skipped = part.skip, take = part.play;
+  tail = (tail + skipped) % PCM_RING;
+  this->pcm_dropped_ += skipped;
   while (written < take) {
     const uint32_t run = std::min(take - written, PCM_RING - tail);
     memcpy(buf + written, g_pcm + tail, run);
@@ -388,14 +384,12 @@ uint32_t UsbBluetooth::fill_pcm(uint8_t *buf, uint32_t len) {
     g_tone_at += frames;
   }
 
-  if (written < len) {
-    // Silence rather than a short answer: see this file's header. Counted so
-    // a starved stream says so instead of merely sounding wrong.
-    memset(buf + written, 0, len - written);
-    this->pcm_starved_ += len - written;
-    written = len;
-  }
-  return written;
+  // Silence rather than a short answer: see this file's header. Counted so
+  // a starved stream says so instead of merely sounding wrong.
+  this->pcm_starved_ += len - written;
+  if (this->test_tone_hz_ == 0)
+    this->seam_.close((int16_t *) buf, take / A2DP_BYTES_PER_FRAME, len / A2DP_BYTES_PER_FRAME, skipped != 0);
+  return len;
 #else
   memset(buf, 0, len);
   (void) this;
@@ -496,14 +490,14 @@ void UsbBluetooth::feed_audio(const uint8_t *data, uint32_t len) {
 
 uint32_t UsbBluetooth::pcm_room() const {
 #if defined(CONFIG_BT_BLUEDROID_ENABLED) && defined(CONFIG_BT_A2DP_ENABLE)
-  /* Up to the high-water mark and no further. The mark is the latency this
-   * path is willing to add, so filling past it only hands the consumer
-   * sound to skip; stopping here is what makes a caller that waits lose
-   * nothing at all. Whole frames, like everything else in the ring. */
-  const uint32_t used = pcm_used(g_pcm_head, g_pcm_tail);
-  if (used >= PCM_HIGH_WATER)
+  /* Up to the latency this path is willing to add and no further: filling
+   * past it only hands the consumer sound to skip; stopping here is what
+   * makes a caller that waits lose nothing at all. Whole frames, like
+   * everything else in the ring. */
+  const uint32_t used = pcm_used(g_pcm_head, g_pcm_tail), aim = this->reserve_.aim();
+  if (used >= aim)
     return 0;
-  return (PCM_HIGH_WATER - used) / A2DP_BYTES_PER_FRAME * A2DP_BYTES_PER_FRAME;
+  return (aim - used) / A2DP_BYTES_PER_FRAME * A2DP_BYTES_PER_FRAME;
 #else
   // Nothing is built to drain it, so nothing should ever wait on it.
   return UINT32_MAX / 2;

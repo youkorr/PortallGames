@@ -1043,6 +1043,7 @@ static struct {
   bool la = false, joue = false, raccrochee = false;
   int refus = 0, demandes = 0, departs = 0, arrets = 0, tirets = 0;      // tirets: 30 ms of sound sent
   bool du_son = false;                                                   // something else than silence in the last one
+  int saut = 0;                                                          // the largest step from a sample to the next
   uint8_t bitpool = 0;                                                   // what the encoder was told last
   uint16_t paquets = 0;
   Octets sauts;
@@ -1092,6 +1093,7 @@ esp_err_t esp_a2d_source_register_data_callback(int32_t (*f)(uint8_t *, int32_t)
 }
 esp_err_t esp_a2d_source_init() {
   thread([] {                        // Bluedroid's own task: what was promised, in order, and the sound every 30 ms
+    int reste = 0;
     for (double son = 0;; dors(1)) {
       function<void()> f;
       {
@@ -1103,10 +1105,20 @@ esp_err_t esp_a2d_source_init() {
       }
       if (f) f();
       if (!enceinte.joue || temps() - son < 30) continue;
-      son = temps();
-      uint8_t b[5292];
-      if (enceinte.donne(b, sizeof b) != (int32_t)sizeof b) tombe("le son est coupé court");
-      enceinte.du_son = count(b, b + sizeof b, 0) != (long)sizeof b;
+      son = temps() - son > 200 ? temps() : son + 30;
+      bool du_son = false;
+      for (reste += 5292; reste >= 512; reste -= 512) {          // ten or eleven SBC frames
+        alignas(4) uint8_t b[512];
+        if (enceinte.donne(b, sizeof b) != (int32_t)sizeof b) tombe("le son est coupé court");
+        du_son |= count(b, b + sizeof b, 0) != (long)sizeof b;
+        for (size_t i = 0; i < sizeof b; i += 4) {
+          static int dernier;
+          const int v = (int16_t)(b[i] | b[i + 1] << 8);
+          if (abs(v - dernier) > enceinte.saut) enceinte.saut = abs(v - dernier);
+          dernier = v;
+        }
+      }
+      enceinte.du_son = du_son;
       enceinte.tirets++;
     }
   }).detach();
@@ -1577,6 +1589,20 @@ static void son() {
   static const int16_t trames[882] = {1, -1, 2, -2};
   for (int i = 0; i < 100; i++, dors(10)) bluetooth::joue(trames, 441);
   VERIFIE(joue(true, 0) >= 0 && enceinte.du_son, "le jeu a son son");
+  // The Wi-Fi falls silent for 180 ms, then for 120: one hole, without a click, and enough in hand the next time.
+  static int16_t la[2 * 882];                    // 20 ms of 200 Hz, as loud as can be
+  for (int i = 0; i < 882; i++) la[2 * i] = la[2 * i + 1] = (int16_t)lround(32767 * sin(2 * M_PI * 4 * i / 882));
+  const uint32_t trous = bluetooth::attente().coupures;
+  enceinte.saut = 0;
+  const double debut = temps();
+  for (int i = 0; i < 110; i++) {
+    const double quand = debut + 20 * (i >= 40 && i < 48 ? 48 : i >= 80 && i < 85 ? 85 : i);
+    while (temps() < quand) dors(0.5);
+    bluetooth::joue(la, 882);
+  }
+  const bluetooth::Attente a = bluetooth::attente();
+  VERIFIE(a.coupures - trous == 1 && a.voulu > 26000 && a.voulu < 44101, "%u coupures, %u octets d'avance", a.coupures - trous, a.voulu);
+  VERIFIE(enceinte.saut > 800 && enceinte.saut < 1600, "un claquement : %d", enceinte.saut);
   t = joue(false, 14000);
   VERIFIE(t > 9000 && t < 11500, "se tait au bout de %.0f ms", t);
   // Held: longer than that, on silence.
@@ -1749,7 +1775,7 @@ static void sans() {
   VERIFIE(!bluetooth::lien(&l) && !bluetooth::trafic().usb, "personne à qui demander");
   static const int16_t silence[64] = {};
   bluetooth::joue(silence, 32);
-  VERIFIE(!bluetooth::enceinte_la() && !bluetooth::attente(), "pas d'enceinte");
+  VERIFIE(!bluetooth::enceinte_la() && !bluetooth::attente().voulu, "pas d'enceinte");
   VERIFIE(vu().cle == Cle::COUPEE && !vu().nb_enceintes && !vu().nb_manettes, "%s", vu().cle_dite);
   VERIFIE(!usb.dit && !taches, "rien n'est lancé");
 }

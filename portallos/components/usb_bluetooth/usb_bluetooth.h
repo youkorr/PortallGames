@@ -6,6 +6,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/preferences.h"
+#include "reserve.h"
 
 #include <atomic>
 #include <functional>
@@ -400,12 +401,14 @@ class UsbBluetooth : public Component {
   /// How many bytes are waiting to be encoded. The speaker platform answers
   /// has_buffered_data() with this.
   uint32_t pcm_queued() const;
+  /// PortallOS: how many should be, and how often there were none.
+  const Reserve &reserve() const { return this->reserve_; }
   /* The two halves an ESPHome speaker owes its caller, and the reason both
    * exist is an answer that played too fast and a media player that never
    * left "playing".
    *
-   * pcm_room() is how many bytes may be added before the ring passes its
-   * high-water mark, so the speaker can refuse the rest and let its caller
+   * pcm_room() is how many bytes may be added before the ring holds all it
+   * should, so the speaker can refuse the rest and let its caller
    * wait -- the way every ESPHome speaker applies back-pressure. Without it an
    * announcement, which a FLAC decoder produces far faster than real time,
    * was accepted whole and then mostly thrown away above the mark, and what
@@ -932,6 +935,8 @@ class UsbBluetooth : public Component {
   uint16_t test_tone_hz_{0};
   uint32_t pcm_starved_{0};
   uint32_t pcm_dropped_{0};
+  Reserve reserve_;
+  Seam seam_;
   // Written on Bluedroid's A2DP task, read on the ESPHome loop.
   std::atomic<uint32_t> pcm_played_frames_{0};
   float media_volume_{1.0f};

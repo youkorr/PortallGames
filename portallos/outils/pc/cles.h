@@ -81,6 +81,7 @@ esp_err_t nvs_set_blob(nvs_handle_t h, const char *nom, const void *v, size_t n)
 #define ESP_USB_HS0_BASE 1
 #define ESP_USB_FS0_BASE 2
 #define USB_NOCACHE_RAM_SECTION
+#define EXT_RAM_BSS_ATTR
 #define USB_MEM_ALIGNX __attribute__((aligned(64)))
 enum { USB_ERR_NOMEM = 1, USB_ERR_INVAL, USB_ERR_NODEV, USB_ERR_NOTCONN, USB_ERR_NOTSUPP, USB_ERR_BUSY, USB_ERR_RANGE,
        USB_ERR_STALL, USB_ERR_BABBLE, USB_ERR_NAK, USB_ERR_DT, USB_ERR_IO, USB_ERR_SHUTDOWN, USB_ERR_TIMEOUT };

@@ -166,6 +166,9 @@ static esp_err_t page_etat(httpd_req_t *r) {
                                      "muette", "sans programme de cle", "coupee apres trois plantages"};
   dit("Bluetooth : cle %s, son %s\n", cles[(int)b.cle], b.joue ? "envoye" : "arrete");
   const bluetooth::Air x = bluetooth::choix();
+  const bluetooth::Attente a = bluetooth::attente();
+  dit("  avance du son : %u ms sur %u, %u coupure(s) depuis l'allumage\n", (unsigned)(a.la * 10 / 1764), (unsigned)(a.voulu * 10 / 1764),
+      (unsigned)a.coupures);
   if (!(x == bluetooth::Air{})) dit("  reglage garde : bitpool %d, %d Mbit/s, %d MHz d'ecart, %d dBm\n", x.bitpool, x.mbit, x.ecart, x.force);
   if (b.vid) dit("  cle %04x:%04x%s%s%s\n", b.vid, b.pid, b.cle_dite[0] ? ", " : "", b.cle_dite, b.le ? ", avec LE" : b.cle == Cle::PRETE ? ", sans LE" : "");
   if (b.serie) dit("  sa ligne : %u trou(s) rattrape(s), %u trame(s) abimee(s), %u debordement(s)\n", (unsigned)b.trous, (unsigned)b.abimees, (unsigned)b.debords);

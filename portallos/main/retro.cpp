@@ -180,7 +180,7 @@ struct papp_audio_stream_t {
 papp_audio_stream_t *papp_audio_open(const papp_audio_cfg_t *c) {
   static papp_audio_stream_t s;
   if (c->format != PAPP_AUDIO_S16 || c->channels != 2) return nullptr;
-  s = {c->rate, c->channels};
+  s = {c->rate, c->channels};                    // not c->latency_ms: the engine finds out how much it needs (reserve.h)
   return &s;
 }
 void papp_audio_close(papp_audio_stream_t *) {}
