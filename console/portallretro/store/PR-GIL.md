@@ -8,18 +8,39 @@ accepter séparément.
 
 | N° | Sujet | Branche du fork | Texte | État |
 |---|---|---|---|---|
-| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr3 |
+| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr3-xip |
 | 2 | Enceinte Bluetooth : deuxième enceinte, clé refusée, premier appel | `bt-speaker` | [PR-GIL-2-bluetooth.md](PR-GIL-2-bluetooth.md) | même image |
 | 3 | PortallRetro : fiche du Store pour le serveur 1.4 | `portallretro-server-1.4` | [PR-GIL-3-portallretro.md](PR-GIL-3-portallretro.md) | après la sortie du serveur 1.4 |
 | 4 | Clé Bluetooth perdue pendant le démarrage : Bluetooth et DevLink ne restent plus bloqués | `bt-dongle-lost` | [PR-GIL-4-dongle.md](PR-GIL-4-dongle.md) | même image que 1 et 2 |
-| 5 | Wi-Fi : la puce C6 ne s’endort plus entre deux paquets | `wifi-speed` | [PR-GIL-5-wifi.md](PR-GIL-5-wifi.md) | à essayer avec l’image 0.53.0-pr3 |
+| 5 | Wi-Fi : la puce C6 ne s’endort plus entre deux paquets | `wifi-speed` | [PR-GIL-5-wifi.md](PR-GIL-5-wifi.md) | même image |
 | 6 | Affichage : une appli dessine droit dans l’écran, sans copie (s’appuie sur la [PR 150](https://github.com/giltal/ESP32_P4_Launcher/pull/150)) | `panel-surfaces` | [PR-GIL-6-affichage.md](PR-GIL-6-affichage.md) | même image |
+| 7 ? | Le programme du lanceur en PSRAM au lieu de la mémoire flash | à créer | à écrire | seulement si l’essai montre un vrai gain |
 
 Les PR 1, 2, 4 et 5 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
 publique du serveur 1.4, et la 6 contient la PR 150, déjà ouverte chez Gil.
 
-L’image 0.53.0-pr3 réunit les PR 1, 2, 4, 5 et 6 et allume en plus le moteur de réception RX6 (déjà dans le code de Gil,
-éteint). 0.53.0-pr3-rx0 est la même sans RX6 : la comparaison des deux dira s’il mérite sa propre PR.
+## Les trois images d’essai
+
+Toutes réunissent les PR 1, 2, 4, 5 et 6 par-dessus 0.53.0, pour le Tab5 et le Waveshare 7B.
+
+| Image | En plus | Ce que sa comparaison dit |
+|---|---|---|
+| `0.53.0-pr3-rx0` | rien | le point de départ |
+| `0.53.0-pr3` | le moteur de réception RX6, déjà dans le code de Gil mais éteint | si RX6 mérite sa PR |
+| `0.53.0-pr3-xip` | RX6, et le programme copié en PSRAM au démarrage (`CONFIG_SPIRAM_XIP_FROM_PSRAM`) | si la mémoire flash freine le Wi-Fi : la PR 7 |
+
+Pourquoi la mémoire flash est soupçonnée :
+
+- Le lanceur de Gil plafonne à 19–22 Mbit/s, il l’a mesuré lui-même sur sa carte (`boards/sdio_network.defaults`), et RX6
+  n’y change rien (19 contre 21). Sur le Tab5 : 21,3 Mbit/s avec RX6.
+- PortallOS (33 à 40 Mbit/s) et Portall (30 à 36, sans RX6) exécutent leur programme depuis la PSRAM. Celui de Gil le lit
+  dans la mémoire flash, par deux fils à 80 MHz, à travers le même cache que les images et les paquets du Wi-Fi.
+- Ce n’est pas encore une preuve : PortallOS a d’autres réglages à lui (`CONFIG_COMPILER_OPTIMIZATION_PERF`,
+  `CONFIG_LWIP_TCPIP_CORE_LOCKING`, que le test de vitesse d’Espressif utilise aussi), et le Tab5 a une puce C6 plus
+  ancienne et une puissance d’émission réduite.
+
+Ce que cela coûte, lu dans les images : 3,4 Mio de PSRAM et 10 Kio de mémoire interne. Il reste 82 Kio de mémoire interne
+avant le démarrage des tâches, contre 92 ; PortallOS démarre avec 64 sur la même puce.
 
 Chaque texte dit ce qui a été essayé et sur quelle carte : les lignes `@@…@@` se remplissent après l’essai. Le lien
 pré-rempli vient ensuite de :
