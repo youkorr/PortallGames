@@ -2,7 +2,7 @@ One fix for USB Bluetooth dongles: a dongle lost while the Bluetooth stack start
 
 **What happens on 0.53.0**
 
-Bluedroid asks the dongle some thirty questions when it starts. It waits for each answer without a time limit, and only a Command Complete event ends the wait. If the dongle is unplugged, restarts by itself or goes silent at that moment, the `lx_bt` task waits for good, and so does everything that asks that task something: Settings → Bluetooth and the Bluetooth commands of DevLink. I first met it with an ESP32 used as a dongle on a weak USB supply: it restarted when its radio came on, and the board had to be restarted too.
+Bluedroid asks the dongle some thirty questions when it starts. It waits for each answer without a time limit, and only a Command Complete event ends the wait. If the dongle is unplugged, restarts by itself or goes silent at that moment, the `lx_bt` task waits for good, and so does everything that asks that task something: Settings → Bluetooth and the Bluetooth commands of DevLink. I met it on a test build, with an ESP32 used as a dongle that restarted by itself during the start: the board had to be restarted too.
 
 The transport already refuses the commands sent after a loss, which is enough while the stack runs. It did nothing for the command that was waiting, and a refusal is not an answer for Bluedroid's start.
 
