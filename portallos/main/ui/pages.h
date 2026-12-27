@@ -42,20 +42,23 @@ struct Essai {
   Mesure avec, sans;
 };
 
-// The speed test, with Tower at the other end. 0: not measured.
+// The speed tests, with Tower or a public server at the other end. 0: not measured.
 struct Vitesse {
   float recoit, envoie;  // Mbit/s, for the screen
-  float delai, pire;     // ms until Tower's answer, as a rule and at worst
+  float delai, pire;     // ms until an answer, as a rule and at worst
 };
 struct Debit {
   enum Phase : uint8_t {
     REPOS, CHERCHE, DELAI, RECOIT, ENVOIE, ENCEINTE, FINI,
-    PERSONNE, ANCIEN, COUPE,         // no Tower; one that does not know the test; the link broke
+    PERSONNE, ANCIEN, COUPE,         // nobody there; somebody who does not know the test; the link broke
   } phase;
+  bool internet;         // the test that runs, or the last one: with a public server, not with Tower
   bool son;              // with the Bluetooth sound, at this moment
   uint8_t avance;        // percent of it all
   float direct;          // Mbit/s at this moment
-  Vitesse sans, avec;
+  Vitesse sans, avec;    // Tower
+  Vitesse net;
+  const char *serveur;   // the public server's name
   bool court() const { return phase > REPOS && phase < FINI; }
 };
 
@@ -83,7 +86,7 @@ struct Modele {
 enum class Action : uint8_t {
   RIEN, JOUER, GARDER, ASSOCIER, CHOISIR_ENCEINTE, OUBLIER_ENCEINTE, OUBLIER_MANETTE,
   LUMINOSITE, VOLUME, AUTO_RETRO, MESURES, REDEMARRER, AUTRE_LAUNCHER,
-  DEBIT,                 // valeur: 1 starts the speed test, 0 stops it
+  DEBIT,                 // valeur: 1 starts the speed test with Tower, 2 with the Internet, 0 stops it
   // of the bar over a game
   REPRENDRE, ESSAI, QUITTER,
 };

@@ -596,6 +596,45 @@ ssize_t faux_send(int fd, const void *b, size_t n, int drapeaux) {
   if (debit::court() && n > 1000) dors((int64_t)((double)n * 8 / (.9 * mbits_radio())));
   return send(fd, b, n, drapeaux);
 }
+// The public servers, all of them on this PC: maquette.py says where they are and how long their name takes to be found.
+struct Nom {
+  int ms;                            // 0: known already
+  uint32_t ip;                       // 0: there is no such name
+};
+static mutex coeur;
+static atomic<bool> coeur_pris{false};
+static map<string, Nom> noms;
+static map<uint32_t, uint16_t> portes;
+void faux_coeur(bool pris) {
+  if (pris) coeur.lock();
+  coeur_pris = pris;
+  if (!pris) coeur.unlock();
+}
+err_t dns_gethostbyname_addrtype(const char *nom, ip_addr_t *a, dns_found_callback trouve, void *x, uint8_t) {
+  if (!coeur_pris) FAUTE("un nom demande sans le verrou de lwIP");
+  if (!noms.count(nom)) FAUTE("nom inattendu : %s", nom);
+  const Nom n = noms[nom];
+  a->ip4.addr = n.ip;
+  if (!n.ms) return ERR_OK;
+  thread([=, dit = string(nom)] {
+    dors(n.ms * 1000LL);
+    const ip_addr_t r = {{n.ip}};
+    faux_coeur(true);
+    trouve(dit.c_str(), n.ip ? &r : nullptr, x);
+    faux_coeur(false);
+  }).detach();
+  return ERR_INPROGRESS;
+}
+int faux_connect(int fd, const sockaddr *a, socklen_t k) {
+  sockaddr_in b = *(const sockaddr_in *)a;
+  faux_coeur(true);
+  if (b.sin_port != htons(80) || !portes.count(b.sin_addr.s_addr)) FAUTE("connexion inattendue");
+  b.sin_port = htons(portes[b.sin_addr.s_addr]);
+  faux_coeur(false);
+  const int place = 32 * 1024;       // Linux doubles it: the board's 64 KB
+  setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &place, sizeof place);
+  return connect(fd, (const sockaddr *)&b, k);
+}
 namespace reseau {
 static mutex m;
 static condition_variable c;
@@ -999,6 +1038,21 @@ int main(int, char **v) {
       bluetooth::jetes = bluetooth::plus_haut = 0;
     } else if (c == "page") {
       printf("%s\n", page_web(x).c_str());
+    } else if (c == "nom") {         // host, ms, address or -, port
+      char h[64], ip[32];
+      Nom n = {};
+      unsigned port = 0;
+      sscanf(x.c_str(), "%63s %d %31s %u", h, &n.ms, ip, &port);
+      n.ip = *ip == '-' ? 0 : inet_addr(ip);
+      faux_coeur(true);
+      noms[h] = n;
+      if (n.ip) portes[n.ip] = (uint16_t)port;
+      faux_coeur(false);
+      puts("ok");
+    } else if (c == "debit") {       // where the speed test is
+      Debit d;
+      debit::etat(&d);
+      printf("%d %d %d\n", d.phase, d.internet, d.son);
     } else if (c == "piles") {
       lock_guard<mutex> l(piles_m);
       for (const auto &v : vivantes) mesure_pile(v.first, *v.second);

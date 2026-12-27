@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
   m.mesures = true;
   m.heure = 21;
   m.minute = 47;
-  strcpy(m.version, "0.1.1");
+  snprintf(m.version, sizeof m.version, "%s", VERSION);
 
   {
     Pages p;
@@ -113,29 +113,44 @@ int main(int argc, char **argv) {
     ecrit(ou + "/9-ligne.ppm", b);
   }
   {
-    // The speed test, from the home's third card.
+    // The speed tests, from the home's third card.
     using D = Debit;
-    const Vitesse sans = {33.5f, 31.2f, 4.1f, 31}, avec = {24.9f, 12.4f, 9.2f, 84}, rien = {};
-    static const struct { const char *nom; Debit d; } vues[] = {
-        {"debit-1", {}}, {"debit-2-cherche", {D::CHERCHE, false, 0, 0, rien, rien}},
-        {"debit-3-recoit", {D::RECOIT, false, 24, 34.2f, {0, 0, 4.1f, 31}, rien}},
-        {"debit-4-avec", {D::RECOIT, true, 71, 22.7f, sans, {0, 0, 9.2f, 84}}}, {"debit-5-fini", {D::FINI, true, 100, 0, sans, avec}},
-        {"debit-6-sans-enceinte", {D::FINI, false, 100, 0, {15.2f, 104, 4.1f, 131}, rien}},
-        {"debit-7-personne", {D::PERSONNE, false, 0, 0, rien, rien}}, {"debit-8-ancien", {D::ANCIEN, false, 0, 0, rien, rien}},
-        {"debit-9-coupe", {D::COUPE, false, 30, 0, {0, 0, 4.1f, 31}, rien}}};
+    const Vitesse sans = {33.5f, 31.2f, 4.1f, 31}, avec = {24.9f, 12.4f, 9.2f, 84}, net = {31.8f, 28.4f, 13.6f, 41}, rien = {};
+    const auto vue = [&](D::Phase p, bool internet, bool son, uint8_t avance, float direct, Vitesse a, Vitesse b, Vitesse c) {
+      return D{p, internet, son, avance, direct, a, b, c, c.delai > 0 ? "Cloudflare" : nullptr};
+    };
+    const struct { const char *nom; D d; } vues[] = {
+        {"debit-1", vue(D::REPOS, false, false, 0, 0, rien, rien, rien)},
+        {"debit-2-cherche", vue(D::CHERCHE, false, false, 0, 0, rien, rien, rien)},
+        {"debit-3-recoit", vue(D::RECOIT, false, false, 24, 34.2f, {0, 0, 4.1f, 31}, rien, rien)},
+        {"debit-4-avec", vue(D::RECOIT, false, true, 71, 22.7f, sans, {0, 0, 9.2f, 84}, net)},
+        {"debit-5-fini", vue(D::FINI, false, true, 100, 0, sans, avec, rien)},
+        {"debit-6-sans-enceinte", vue(D::FINI, false, false, 100, 0, {15.2f, 104, 4.1f, 131}, rien, rien)},
+        {"debit-7-personne", vue(D::PERSONNE, false, false, 0, 0, rien, rien, rien)},
+        {"debit-8-ancien", vue(D::ANCIEN, false, false, 0, 0, rien, rien, rien)},
+        {"debit-9-coupe", vue(D::COUPE, false, false, 30, 0, {0, 0, 4.1f, 31}, rien, rien)},
+        {"net-1-recoit", vue(D::RECOIT, true, false, 40, 30.6f, sans, avec, {0, 0, 13.6f, 41})},
+        {"net-2-fini", vue(D::FINI, true, false, 100, 0, sans, avec, net)},
+        {"net-3-lent", vue(D::FINI, true, false, 100, 0, sans, avec, {12.3f, 0, 213.4f, 1041})},
+        {"net-3-rapide", vue(D::FINI, true, false, 100, 0, {15.2f, 14.1f, 4.1f, 131}, rien, net)},
+        {"net-4-seul", vue(D::FINI, true, false, 100, 0, rien, rien, net)},
+        {"net-5-personne", vue(D::PERSONNE, true, false, 0, 0, sans, avec, rien)},
+        {"net-6-refus", vue(D::ANCIEN, true, false, 0, 0, rien, rien, rien)}};
     for (const auto &v : vues) {
       Pages p;
       p.heros(heros.data());
       Modele x = m;
       x.debit = v.d;
       if (!strcmp(v.nom, "debit-6-sans-enceinte")) x.nb_enceintes = 0;
-      if (v.d.phase == D::FINI && v.d.son) {
+      if (v.d.phase == D::FINI && (v.d.son || v.d.sans.recoit <= 0)) {
         p.dessine(t, x);
-        ecrit(ou + "/debit-0-accueil.ppm", t);
+        ecrit(ou + (v.d.son ? "/debit-0-accueil.ppm" : "/net-0-accueil.ppm"), t);
       }
       p.doigt(800, 344, true, x);
       p.doigt(800, 344, false, x);
       if (v.d.phase == D::RECOIT && v.d.son) p.touche(Touche::HAUT, x);
+      if (!strcmp(v.nom, "net-2-fini"))                   // with a pad: down to Tower, right to the Internet
+        for (Touche k : {Touche::HAUT, Touche::BAS, Touche::DROITE}) p.touche(k, x);
       p.dessine(t, x);
       ecrit(ou + "/" + v.nom + ".ppm", t);
     }

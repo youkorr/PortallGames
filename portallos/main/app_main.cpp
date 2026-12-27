@@ -277,7 +277,7 @@ static void fais(const Demande &d) {
       if (!d.valeur) return debit::arrete();
       if (m.reseau != Reseau::CONNECTE) return dit("Pas encore de Wi-Fi : l’écran cherche ton réseau.");
       if (m.recherche) return dit("La recherche Bluetooth coupe le Wi-Fi : attends qu’elle finisse.");
-      return debit::commence();
+      return debit::commence(d.valeur == 2);
     case Action::REPRENDRE: return ferme_barre();
     case Action::ESSAI:
       if (d.valeur) essai.commence();

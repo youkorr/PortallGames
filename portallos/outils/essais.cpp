@@ -421,6 +421,94 @@ static Modele modele() {
   snprintf(m.version, sizeof m.version, "0.1.1");
   return m;
 }
+// The speed test's page as main/debit.cpp leads it: both tests, by finger and by pad.
+static void essai_page_debit() {
+  std::vector<uint32_t> px(LARGEUR * HAUTEUR), entier(LARGEUR * HAUTEUR);
+  Toile t, e;
+  t.ouvre(px.data(), LARGEUR, HAUTEUR);
+  e.ouvre(entier.data(), LARGEUR, HAUTEUR);
+  Modele m = modele(), avant;
+  Pages p;
+  const auto voit = [&](const char *quand) {     // the parts redrawn give what the whole page would
+    p.suit(avant, m);
+    const Zone z = p.change();
+    if (!z.vide()) {
+      t.limite(z);
+      p.dessine(t, m);
+    }
+    e.limite({0, 0, LARGEUR, HAUTEUR});
+    p.dessine(e, m);
+    VERIFIE(px == entier, "%s, phase %d, internet %d : des pixels en retard", quand, m.debit.phase, m.debit.internet);
+    avant = m;
+  };
+  const auto tape = [&](int x, int y) {
+    p.doigt(x, y, true, m);
+    voit("doigt pose");
+    return p.doigt(x, y, false, m);
+  };
+  avant = m;
+  voit("accueil");
+  tape(826, 344);
+  VERIFIE(p.sur_debit(), "pas la page du test de debit");
+  for (int i = 0; i < 4; i++) {
+    const int quel = 1 + (i & 1), autre = 3 - quel;
+    const bool manette = i & 2;
+    Debit &d = m.debit;
+    Demande r = {};
+    if (manette) {
+      for (Touche k : {Touche::HAUT, Touche::HAUT, Touche::BAS}) p.touche(k, m);
+      if (quel == 2) p.touche(Touche::DROITE, m);
+      voit("croix");
+      r = p.touche(Touche::VALIDE, m);
+    } else {
+      r = tape(quel == 2 ? 317 : 139, 446);
+    }
+    VERIFIE(r.action == Action::DEBIT && r.valeur == quel, "bouton %d : %d, %d", quel, (int)r.action, r.valeur);
+    d.internet = quel == 2;
+    d.phase = Debit::CHERCHE;
+    d.avance = 0;
+    (d.internet ? d.net : d.sans) = d.avec = {};
+    voit("cherche");
+    for (int son = 0; son < 3 - quel; son++) {
+      Vitesse &v = d.internet ? d.net : son ? d.avec : d.sans;
+      const Vitesse tout = {32.5f, 29.1f, 8.4f, 31};
+      for (Debit::Phase f : {Debit::DELAI, Debit::RECOIT, Debit::ENVOIE}) {
+        d.phase = f;
+        d.son = son;
+        voit("etape");
+        for (int k = 0; k < 3; k++) {
+          d.direct = f == Debit::DELAI ? 0 : 20.f + (float)(9 * k);
+          d.avance = (uint8_t)(d.avance + 5);
+          voit("aiguille");
+        }
+        // The button does what it says, whichever was pressed to start.
+        r = manette ? p.touche(Touche::VALIDE, m) : tape(quel == 2 ? 317 : 139, 446);
+        VERIFIE(r.action == Action::DEBIT && !r.valeur, "arreter : %d, %d", (int)r.action, r.valeur);
+        if (f == Debit::DELAI) v.delai = tout.delai, v.pire = tout.pire;
+        if (f == Debit::RECOIT) v.recoit = tout.recoit;
+        if (f == Debit::ENVOIE) v.envoie = tout.envoie;
+        if (d.internet) d.serveur = "Cloudflare";
+        voit("chiffre");                         // written a moment before the next step
+      }
+    }
+    if (!manette) {                              // the finger comes up as the test ends: it wanted to stop, not to start
+      p.doigt(139, 446, true, m);
+      avant = m;
+      d.phase = Debit::FINI;
+      voit("fini sous le doigt");
+      r = p.doigt(139, 446, false, m);
+      VERIFIE(r.action == Action::RIEN, "relance sous le doigt : %d, %d", (int)r.action, r.valeur);
+      continue;
+    }
+    d.phase = Debit::FINI;
+    voit("fini");
+    r = p.touche(Touche::VALIDE, m);             // the same once more
+    VERIFIE(r.action == Action::DEBIT && r.valeur == quel, "encore %d : %d, %d", quel, (int)r.action, r.valeur);
+    p.touche(quel == 2 ? Touche::GAUCHE : Touche::DROITE, m);
+    r = p.touche(Touche::VALIDE, m);
+    VERIFIE(r.action == Action::DEBIT && r.valeur == autre, "l'autre %d : %d, %d", autre, (int)r.action, r.valeur);
+  }
+}
 static void essai_pages() {
   std::vector<uint32_t> px(LARGEUR * HAUTEUR), entier(LARGEUR * HAUTEUR);
   Toile t;
@@ -453,8 +541,9 @@ static void essai_pages() {
         case Action::MESURES: m.mesures = d.valeur; break;
         case Action::ASSOCIER: m.recherche = m.recherche ? 0 : 10; break;
         case Action::DEBIT:
-          VERIFIE(d.valeur == !m.debit.court() && p.sur_debit(), "test de debit %d, phase %d", d.valeur, m.debit.phase);
+          VERIFIE((d.valeur == 1 || d.valeur == 2) == !m.debit.court() && p.sur_debit(), "test de debit %d, phase %d", d.valeur, m.debit.phase);
           m.debit.phase = d.valeur ? Debit::CHERCHE : Debit::REPOS;
+          m.debit.internet = d.valeur == 2;
           break;
         case Action::CHOISIR_ENCEINTE:
           VERIFIE(d.valeur >= 0 && d.valeur < m.nb_enceintes, "enceinte %d", d.valeur);
@@ -488,7 +577,8 @@ static void essai_pages() {
       m.debit.son = rand() & 1;
       m.debit.avance = (uint8_t)(rand() % 100);
       m.debit.direct = v();
-      (m.debit.son ? m.debit.avec : m.debit.sans) = Vitesse{v(), v(), v(), v() * 9};
+      (m.debit.internet ? m.debit.net : m.debit.son ? m.debit.avec : m.debit.sans) = Vitesse{v(), v(), v(), v() * 9};
+      m.debit.serveur = rand() & 1 ? "testdebit.info" : nullptr;
     }
     p.suit(avant, m);
     const Zone z = p.change();
@@ -973,6 +1063,7 @@ int main() {
   essai_couture();
   essai_pads();
   essai_compteur();
+  essai_page_debit();
   essai_pages();
   printf("%d verifications, %d ratees\n", faits, rates);
   return rates != 0;

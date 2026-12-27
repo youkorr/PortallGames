@@ -9,6 +9,7 @@ Needs g++, libjpeg's header and Pillow."""
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -66,7 +67,8 @@ if len(sys.argv) == 2:
     la.mkdir(parents=True, exist_ok=True)
     fabrique()
     noms = ['partie', 'comparaison', 'premier', 'sans_reseau', 'coupures', 'seul', 'doigt', 'cles', 'plantages',
-            'banc', 'debit', 'debit_autre', 'debit_usb', 'debit_programme', 'debit_court', 'oublie', 'vitesse']
+            'banc', 'debit', 'debit_autre', 'debit_usb', 'debit_programme', 'debit_court', 'oublie', 'vitesse', 'internet',
+            'serveurs']
     t = time.monotonic()
     courent = [(n, subprocess.Popen([sys.executable, '-B', __file__, str(la), n])) for n in noms]
     rates = [n for n, p in courent if p.wait()]
@@ -842,6 +844,232 @@ def oublie():
     c.ferme()
 
 
+# The speed test's page: its two buttons, or the one that stops; what it can be up to.
+TOWER, INTERNET, ARRETE = (139, 446), (317, 446), (228, 446)
+REPOS, CHERCHE, DELAI, RECOIT, ENVOIE, ENCEINTE, FINI, PERSONNE, ANCIEN, COUPE = range(10)
+
+
+def mesure(c, mot):
+    """Mbit/s in, out, ms; nothing if there is no such line"""
+    x = re.search(f'test de debit : {mot} ([0-9.]+) Mbit/s recus, ([0-9.]+) envoyes, delai ([0-9.]+) ms', c.dit('page /etat'))
+    return list(map(float, x.groups())) if x else []
+
+
+class Public:
+    """A public test server: what it should be ("tout"), or one that says yes before it has read anything ("presse"),
+    sends to https ("ailleurs"), never answers ("sourd"), has little to give ("avare"), refuses what is sent to it
+    ("lecteur"), or cuts the line ("brusque")."""
+    HOTES = ('speed.cloudflare.com', 'speedtest.tele2.net', 'scaleway.testdebit.info')
+    DEMANDES = (('GET /__down?bytes=50000000', 'POST /__up'), ('GET /10GB.zip', 'PUT /upload.php'), ('GET /10G/10G.iso', 'PUT /'))
+
+    def __init__(self, c, n, comment='tout', mbits=0, ms=15):
+        self.n, self.comment, self.mbits, self.vus, self.ligne = n, comment, mbits, [], threading.Lock()
+        self.prise = socket.socket()
+        self.prise.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32 << 10)       # or a slow one looks fast from here
+        self.prise.bind((f'127.0.1.{n + 1}', 0))
+        self.prise.listen(32)
+        c.dit(f'nom {self.HOTES[n]} {ms} 127.0.1.{n + 1} {self.prise.getsockname()[1]}')
+        threading.Thread(target=self.ecoute, daemon=True).start()
+
+    def ecoute(self):
+        while True:
+            threading.Thread(target=self.sert, args=(self.prise.accept()[0],), daemon=True).start()
+
+    def sert(self, p):
+        with p:
+            try:
+                p.settimeout(15)
+                mot = b''
+                while b'\r\n\r\n' not in mot:
+                    x = p.recv(4096)
+                    if not x:
+                        return                   # called for the delay only
+                    mot += x
+                tete, _, corps = mot.partition(b'\r\n\r\n')
+                self.vus.append(tete.decode())
+                (self.donne if tete.startswith(b'GET') else self.prend)(p, len(corps))
+            except OSError:
+                pass
+
+    def dit(self, p, code, suite=''):
+        p.sendall(f'HTTP/1.1 {code}\r\nServer: faux\r\n{suite}Connection: close\r\n\r\n'.encode())
+
+    def attend(self, n):
+        if self.mbits:
+            with self.ligne:                     # one for all who are there
+                time.sleep(n * 8 / self.mbits / 1e6)
+
+    def donne(self, p, _):
+        if self.comment == 'sourd':
+            return time.sleep(12)
+        if self.comment == 'ailleurs':
+            return self.dit(p, '301 Moved Permanently', f'Location: https://{self.HOTES[self.n]}/\r\nContent-Length: 0\r\n')
+        reste = {'avare': 8 << 20, 'brusque': 1 << 20}.get(self.comment, 50_000_000)
+        self.dit(p, '200 OK', f'Content-Type: application/octet-stream\r\nContent-Length: {reste}\r\n')
+        while reste:
+            n = min(reste, 16 << 10)
+            p.sendall(b'0' * n)
+            self.attend(n)
+            reste -= n
+        if self.comment == 'brusque':
+            p.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+
+    def prend(self, p, n):
+        if self.comment == 'lecteur':
+            return self.dit(p, '403 Forbidden', 'Content-Length: 0\r\n')
+        if self.comment == 'presse':
+            self.dit(p, '200 OK', 'Content-Length: 2\r\n')
+            p.sendall(b'ok')
+        while n < 50_000_000:
+            x = p.recv(16 << 10)
+            if not x:
+                return
+            verifie(not x.strip(b'\0'), f'autre chose que des octets vides : {x[:60]}')
+            n += len(x)
+            self.attend(len(x))
+        self.dit(p, '200 OK', 'Content-Length: 0\r\n')
+
+    def poli(self, quoi):
+        """It was asked for what it has, by its name, and told nothing else."""
+        recoit, envoie = self.DEMANDES[self.n]
+        fin = f' HTTP/1.1\r\nHost: {self.HOTES[self.n]}\r\nUser-Agent: speedtest\r\n'
+        ferme = 'Connection: close'
+        attendu = [recoit + fin + ferme] + 4 * [envoie + fin + 'Content-Type: application/octet-stream\r\nContent-Length: 50000000\r\n' + ferme]
+        verifie(self.vus == attendu, f'{quoi} : {self.vus}')
+
+
+def internet():
+    """The Internet test: beside Tower's figures, with a server in a hurry, elsewhere, on a slow line; stopped, left, and a
+    game right behind it."""
+    c = Carte('radio')
+    accueil(c)
+    avant = c.compte()
+    c.touche(826, 344)
+    ou = lambda: int(c.dit('debit').split()[0])
+
+    def essai(quoi, nom, *serveurs, s=20):
+        c.touche(*INTERNET)
+        t = time.monotonic()
+        time.sleep(1.2)                          # /etat is written once a second
+        verifie(not mesure(c, '.*'), f'{quoi} : les chiffres d’avant sont restes')
+        c.attend(quoi, lambda: ou() >= FINI, s)
+        verifie(ou() == FINI, f'{quoi} : fini en phase {ou()}')
+        verifie(c.dit('usuel') == 'oui', f'{quoi} : le son pas comme d’habitude')
+        t = time.monotonic() - t
+        time.sleep(1.2)
+        c.photo(quoi)
+        r = mesure(c, nom)
+        print(f'  internet : {quoi}, {nom} {r}, {t:.0f} s', flush=True)
+        return r
+
+    a, b, d = Public(c, 0), Public(c, 1), Public(c, 2)
+    r = essai('tout', 'Cloudflare')
+    verifie(31 < r[0] < 35 and 27 < r[1] < 32 and r[2] < 20, f'tout {r}')
+    a.poli('tout')
+    a = Public(c, 0, 'presse', ms=0)
+    r = essai('presse', 'Cloudflare')
+    verifie(31 < r[0] < 35 and 27 < r[1] < 32, f'presse {r}')
+    a.poli('presse')
+    verifie(not b.vus and not d.vus, 'les autres serveurs ont servi pour rien')
+    a = Public(c, 0, 'ailleurs')
+    r = essai('ailleurs', 'Tele2')
+    verifie(31 < r[0] < 35 and 27 < r[1] < 32, f'ailleurs {r}')
+    b.poli('ailleurs')
+    a = Public(c, 0, mbits=12)
+    r = essai('lent', 'Cloudflare')
+    verifie(10.5 < r[0] < 12.5 and 10.5 < r[1] < 12.8, f'lent {r}')
+    # Stopped at any moment, it leaves nothing behind.
+    a = Public(c, 0)
+    for attente in (0, .4, 1.8, 6, 9):
+        c.touche(*INTERNET)
+        time.sleep(attente)
+        phase = ou()
+        c.touche(*ARRETE)
+        t = time.monotonic()
+        c.attend(f'arret apres {attente} s', lambda: ou() == REPOS, 2)
+        verifie(time.monotonic() - t < .7, f'arret apres {attente} s : {time.monotonic() - t:.1f} s')
+        time.sleep(1.2)
+        verifie(not mesure(c, '.*') and c.dit('usuel') == 'oui', f'restes apres {attente} s, phase {phase}')
+    c.photo('arrete')
+    c.touche(*INTERNET)
+    time.sleep(4)
+    c.touche(49, 47)
+    c.touche(300, 400)                           # at once
+    s = c.sert(False, jeu=False)
+    c.photo('jeu')
+    c.dit('doigts 200 300 400 300 600 300')
+    c.attend('trois doigts', lambda: 'jeu : ferme' in c.dit('page /etat'), 8)
+    c.dit('doigts')
+    s.coupe()
+    time.sleep(.5)
+    fin = c.compte()
+    verifie(fin[4:] == avant[4:], f'files et taches : {avant} puis {fin}')
+    c.ferme()
+
+
+def serveurs():
+    """The Internet test when servers do not do as they should, or when there is no Internet."""
+    c = Carte('radio')
+    accueil(c)
+    avant = c.compte()
+    c.touche(826, 344)
+    ou = lambda: int(c.dit('debit').split()[0])
+
+    def essai(quoi, phase, s=25):
+        c.touche(*INTERNET)
+        t = time.monotonic()
+        time.sleep(.2)
+        c.attend(quoi, lambda: ou() >= FINI, s)
+        t = time.monotonic() - t
+        verifie(ou() == phase, f'{quoi} : fini en phase {ou()}')
+        verifie(c.dit('usuel') == 'oui', f'{quoi} : le son pas comme d’habitude')
+        time.sleep(1.2)
+        c.photo(quoi)
+        print(f'  serveurs : {quoi}, {t:.1f} s', flush=True)
+        return t
+
+    # Not one name: no Internet. The box says so at once, or says nothing.
+    for h in Public.HOTES:
+        c.dit(f'nom {h} 15 - 0')
+    verifie(essai('sans-noms', PERSONNE) < 3, 'sans noms : trop long')
+    for h in Public.HOTES:
+        c.dit(f'nom {h} 7000 - 0')
+    verifie(13 < essai('muet', PERSONNE) < 18, 'muet : pas la duree prevue')
+    c.touche(*INTERNET)
+    time.sleep(1)
+    t = time.monotonic()
+    c.touche(*ARRETE)
+    c.attend('arret pendant la recherche', lambda: ou() == REPOS, 2)
+    verifie(time.monotonic() - t < .7, 'arret pendant la recherche : trop long')
+    time.sleep(7)                                # and the answer to that question comes to nobody
+    # The first name comes too late, while the second is asked for: its address is not the second's.
+    a, b, d = Public(c, 0, ms=6000), Public(c, 1, ms=2000), Public(c, 2)
+    essai('tard', FINI)
+    r = mesure(c, 'Tele2')
+    verifie(r and 31 < r[0] < 35 and not a.vus and not d.vus, f'tard {r}, {a.vus}')
+    b.poli('tard')
+    for i in range(3):
+        Public(c, i, 'ailleurs')
+    essai('refus', ANCIEN)
+    verifie(not mesure(c, '.*'), 'refus : des chiffres')
+    # Not one takes what is sent: the first one's figures are worth something.
+    for i in range(3):
+        Public(c, i, 'lecteur')
+    essai('lecteurs', FINI, 40)
+    r = mesure(c, 'Cloudflare')
+    verifie(r and 31 < r[0] < 35 and r[1] == 0, f'lecteurs {r}')
+    Public(c, 0, 'sourd')
+    Public(c, 1, 'brusque')
+    d = Public(c, 2, 'avare')
+    essai('avare', FINI)
+    r = mesure(c, 'testdebit.info')
+    verifie(r and 30 < r[0] < 36 and 27 < r[1] < 32, f'avare {r}')
+    d.poli('avare')
+    fin = c.compte()
+    verifie(fin[3:] == avant[3:], f'restes : {avant} puis {fin}')
+    c.ferme()
+
+
 def vitesse():
     """The speed test: whole, without a speaker, an older Tower, nobody, stopped, left, and a game right behind it."""
     c, dits = Carte('radio'), []
@@ -862,14 +1090,13 @@ def vitesse():
             app.read(prise, 7) if ancien else salon.serve(prise, None, None)
 
     def bouton(**k):
-        c.touche(228, 446)
+        c.touche(*TOWER)
         fil = threading.Thread(target=tower, kwargs=k, daemon=True)
         fil.start()
         return fil
 
     def trouve(mot):
-        x = re.search(f'test de debit : {mot} le son ([0-9.]+) Mbit/s recus, ([0-9.]+) envoyes, delai ([0-9.]+) ms', c.dit('page /etat'))
-        return list(map(float, x.groups())) if x else []
+        return mesure(c, mot + ' le son')
 
     accueil(c)
     avant = c.compte()
@@ -915,7 +1142,7 @@ def vitesse():
     for attente in (0, 1.5, 4, 9):
         fil = bouton()
         time.sleep(attente)
-        c.touche(228, 446)
+        c.touche(*ARRETE)
         fil.join(8)
         verifie(not fil.is_alive(), f'pas arrete apres {attente} s')
         verifie(c.dit('usuel') == 'oui', f'le son pas comme d’habitude apres {attente} s')
@@ -936,7 +1163,7 @@ def vitesse():
     time.sleep(.5)
     # Nobody comes.
     c.touche(826, 344)
-    c.touche(228, 446)
+    c.touche(*TOWER)
     time.sleep(21)
     c.photo('personne')
     c.bouton('b')

@@ -19,7 +19,8 @@ def main():
     with open(os.path.join(out, "heros.rgb"), "wb") as f:
         f.write(Image.open(os.path.join(UI, "heros.jpg")).convert("RGB").tobytes())
     tool = os.path.join(out, "apercu")
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-fsanitize=address,undefined", "-o", tool,
+    version = open(os.path.join(HERE, "..", "version.txt")).read().split()[0]
+    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-fsanitize=address,undefined", f'-DVERSION="{version}"', "-o", tool,
                     os.path.join(HERE, "apercu.cpp")] + [os.path.join(UI, f) for f in ("pages.cpp", "toile.cpp", "polices.cpp")],
                    check=True)
     subprocess.run([tool, out, os.path.join(out, "heros.rgb")], check=True)

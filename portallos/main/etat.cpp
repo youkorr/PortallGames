@@ -182,10 +182,11 @@ static esp_err_t page_etat(httpd_req_t *r) {
     dit("essai du son : avec %.1f Mbit/s, %.1f images/s, coeurs %d et %d %%\n", (double)a.mbits, (double)a.images, a.coeur[0], a.coeur[1]);
     dit("               sans %.1f Mbit/s, %.1f images/s, coeurs %d et %d %%\n", (double)z.mbits, (double)z.images, z.coeur[0], z.coeur[1]);
   }
-  for (const Vitesse *v : {&m->debit.sans, &m->debit.avec})
+  for (const Vitesse *v : {&m->debit.sans, &m->debit.avec, &m->debit.net})
     if (v->recoit > 0)
-      dit("test de debit : %s le son %.1f Mbit/s recus, %.1f envoyes, delai %.1f ms (au pire %.0f)\n", v == &m->debit.sans ? "sans" : "avec",
-          (double)v->recoit, (double)v->envoie, (double)v->delai, (double)v->pire);
+      dit("test de debit : %s %.1f Mbit/s recus, %.1f envoyes, delai %.1f ms (au pire %.0f)\n",
+          v == &m->debit.sans ? "sans le son" : v == &m->debit.avec ? "avec le son" : m->debit.serveur, (double)v->recoit, (double)v->envoie,
+          (double)v->delai, (double)v->pire);
   plantage(r);
   heap_caps_free(m);
   return httpd_resp_sendstr_chunk(r, nullptr);

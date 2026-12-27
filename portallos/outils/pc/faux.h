@@ -159,9 +159,25 @@ esp_err_t httpd_resp_sendstr_chunk(httpd_req_t *r, const char *s);
 esp_err_t httpd_resp_send(httpd_req_t *r, const char *s, ssize_t n);
 esp_err_t httpd_resp_send_500(httpd_req_t *r);
 
+// ── Names: only with lwIP's lock ──────────────────────────────────────────
+typedef signed char err_t;
+enum { ERR_OK = 0, ERR_INPROGRESS = -5 };
+struct ip4_addr_t { uint32_t addr; };
+struct ip_addr_t { ip4_addr_t ip4; };
+#define ip_2_ip4(a) (&(a)->ip4)
+#define ip4_addr_get_u32(a) ((a)->addr)
+enum { LWIP_DNS_ADDRTYPE_IPV4 };
+typedef void (*dns_found_callback)(const char *nom, const ip_addr_t *a, void *x);
+err_t dns_gethostbyname_addrtype(const char *nom, ip_addr_t *a, dns_found_callback trouve, void *x, uint8_t sorte);
+#define LWIP_TCPIP_CORE_LOCKING 1
+void faux_coeur(bool pris);
+#define LOCK_TCPIP_CORE() faux_coeur(true)
+#define UNLOCK_TCPIP_CORE() faux_coeur(false)
+
 // ── Sockets: the PC's own ─────────────────────────────────────────────────
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -172,10 +188,12 @@ ssize_t faux_sendto(int fd, const void *b, size_t n, int drapeaux, const sockadd
 ssize_t faux_recv(int fd, void *b, size_t n, int drapeaux);
 ssize_t faux_send(int fd, const void *b, size_t n, int drapeaux);
 int faux_bind(int fd, const sockaddr *a, socklen_t k);
+int faux_connect(int fd, const sockaddr *a, socklen_t k);
 FILE *faux_fopen(const char *nom, const char *mode);
 #define sendto faux_sendto
 #define recv faux_recv
 #define send faux_send
 #define bind faux_bind
+#define connect faux_connect
 #define fopen faux_fopen
 #endif

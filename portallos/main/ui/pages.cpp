@@ -267,7 +267,12 @@ int Pages::boutons(const Modele &m, Bouton *b) const {
     un({COL_D, 371, COL_W, 54}, Action::REDEMARRER, 0, NULLE_PART, false, true);
     un({COL_D, 438, COL_W, 54}, Action::AUTRE_LAUNCHER, 0, NULLE_PART, false, true);
   } else if (page_ == DEBIT) {
-    un({56, 420, 344, 52}, Action::DEBIT, !m.debit.court());
+    if (m.debit.court()) {
+      un({56, 420, 344, 52}, Action::DEBIT, 0);
+    } else {
+      un({56, 420, 166, 52}, Action::DEBIT, 1);
+      un({234, 420, 166, 52}, Action::DEBIT, 2);
+    }
   }
   return n;
 }
@@ -331,8 +336,8 @@ void Pages::page_accueil(Toile &t, const Modele &m, const Bouton *b, int) const 
   petite_carte(t, b[2].z, s, d, n ? MENTHE : m.nb_manettes && cle ? OR : 0);
   pose_carte(t, b[3].z, vu && vise_ == 3, tenu_ == 3);
   icone_debit(t, b[3].z.x + 48, b[3].z.y + 44, 44, teinte(GRIS));
-  if (m.debit.phase == Debit::FINI) snprintf(d, sizeof d, "Dernier : %.1f Mbit/s", (double)m.debit.sans.recoit);
-  else snprintf(d, sizeof d, "Entre Tower et l’écran");
+  if (m.debit.phase != Debit::FINI) snprintf(d, sizeof d, "Avec Tower ou Internet");
+  else snprintf(d, sizeof d, "%s : %.1f Mbit/s", m.debit.internet ? "Internet" : "Tower", (double)(m.debit.internet ? m.debit.net : m.debit.sans).recoit);
   virgule(d);
   petite_carte(t, b[3].z, "Test de débit", d, 0);
   pose_carte(t, b[4].z, vu && vise_ == 4, tenu_ == 4);
@@ -509,7 +514,7 @@ void Pages::page_resultat(Toile &t, const Modele &m, const Bouton *, int) const 
 static constexpr Zone JAUGE = {MARGE, 104, 392, 388}, TABLE = {440, 104, 552, 276}, VERDICT = {440, 396, 552, 96};
 static constexpr float PLEIN = 50;               // Mbit/s, more than this Wi-Fi ever gives
 
-static void jauge(Toile &t, float mbits) {
+static void jauge(Toile &t, float mbits) {        // under 0: not measured
   const float cx = 228, cy = 252, r = 120, de = 150, tour = 240;
   t.arc(cx, cy, r, 16, de, de + tour, teinte(0x120a22));
   if (mbits > 0.05f) t.arc(cx, cy, r, 16, de, de + tour * (mbits > PLEIN ? PLEIN : mbits) / PLEIN, teinte(CYAN));
@@ -521,87 +526,108 @@ static void jauge(Toile &t, float mbits) {
   }
   snprintf(s, sizeof s, "%.1f", (double)mbits);
   virgule(s);
-  t.texte_centre(police_geante, (int)cx, (int)cy + 30, s, teinte(BLANC));
+  if (mbits < 0) t.texte_centre(police_grande, (int)cx, (int)cy + 18, "–", teinte(OMBRE));
+  else t.texte_centre(police_geante, (int)cx, (int)cy + 30, s, teinte(BLANC));
   t.texte_centre(police_texte, (int)cx, (int)cy + 62, "Mbit/s", teinte(GRIS));
-}
-// A figure of the table and its unit, the right edge at xd. vif: being measured, the dial has it.
-static void valeur(Toile &t, int xd, int y, float v, const char *unite, bool vif) {
-  if (v <= 0 || vif) {
-    t.texte_droite(police_grande, xd, y, vif ? "…" : "–", teinte(vif ? CYAN : OMBRE));
-    return;
-  }
-  char s[16];
-  snprintf(s, sizeof s, v < 99.95f ? "%.1f" : "%.0f", (double)v);
-  virgule(s);
-  t.texte_droite(police_petite, xd, y, unite, teinte(GRIS));
-  t.texte_droite(police_grande, xd - Toile::largeur(police_petite, unite) - 6, y, s, teinte(BLANC));
 }
 static void vitesses(Toile &t, const Debit &d) {
   if (TABLE.plus(20).dans(t.vue).vide()) return;
   pose_carte(t, TABLE, false, false, 20);
-  const int g = TABLE.x + 24, colonnes[2] = {TABLE.x + TABLE.w - 156, TABLE.x + TABLE.w - 24};
-  t.texte(police_petite, g, TABLE.y + 34, "Bluetooth", teinte(OMBRE));
-  t.texte_droite(police_petite, colonnes[0], TABLE.y + 34, "Sans le son", teinte(GRIS));
-  t.texte_droite(police_petite, colonnes[1], TABLE.y + 34, "Avec le son", teinte(GRIS));
-  static const char *const noms[3][2] = {
-      {"Réception", "De Tower vers l’écran"}, {"Envoi", "De l’écran vers Tower"}, {"Délai", "Une question, sa réponse"}};
+  const char *const tetes[3][2] = {
+      {"Tower", "sans le son"}, {"Tower", "avec le son"}, {"Internet", d.serveur ? d.serveur : "serveur public"}};
+  static const char *const noms[3][2] = {{"Réception", "Mbit/s"}, {"Envoi", "Mbit/s"}, {"Délai", "ms"}};
   static const Debit::Phase phases[3] = {Debit::RECOIT, Debit::ENVOIE, Debit::DELAI};
+  const Vitesse *const v[3] = {&d.sans, &d.avec, &d.net};
+  const int g = TABLE.x + 24, bord = TABLE.x + TABLE.w - 24, mesuree = d.internet ? 2 : d.son;
+  for (int k = 0; k < 3; ++k)
+    for (int i = 0; i < 2; ++i)
+      t.texte_droite(police_petite, bord - (2 - k) * 126, TABLE.y + 28 + i * 20, tetes[k][i], teinte(i ? GRIS : BLANC));
   for (int i = 0; i < 3; ++i) {
-    const int y = TABLE.y + 52 + i * 72;
+    const int y = TABLE.y + 60 + i * 71;
     t.plein({g, y, TABLE.w - 48, 1}, teinte(BLANC, 26));
     t.texte(police_forte, g, y + 32, noms[i][0], teinte(BLANC));
-    t.texte(police_petite, g, y + 55, noms[i][1], teinte(GRIS));
-    for (int k = 0; k < 2; ++k) {
-      const Vitesse &v = k ? d.avec : d.sans;
-      const bool vif = d.phase == phases[i] && d.son == (k == 1);
-      if (i < 2) {
-        valeur(t, colonnes[k], y + 46, i ? v.envoie : v.recoit, "Mbit/s", vif);
+    t.texte(police_petite, g, y + 54, noms[i][1], teinte(GRIS));
+    for (int k = 0; k < 3; ++k) {
+      const float x = i == 0 ? v[k]->recoit : i == 1 ? v[k]->envoie : v[k]->delai;
+      const bool vif = d.phase == phases[i] && k == mesuree;                // the dial has it
+      const int xd = bord - (2 - k) * 126, bas = i == 2 && x > 0 && !vif ? y + 36 : y + 46;
+      char s[24];
+      if (vif || x <= 0) {
+        t.texte_droite(police_grande, xd, bas, vif ? "…" : "–", teinte(vif ? CYAN : OMBRE));
         continue;
       }
-      valeur(t, colonnes[k], y + 36, v.delai, "ms", vif);
-      char s[24];
-      snprintf(s, sizeof s, "au pire %.0f", (double)v.pire);
-      if (v.delai > 0) t.texte_droite(police_petite, colonnes[k], y + 57, s, teinte(OMBRE));
+      snprintf(s, sizeof s, x < 99.95f ? "%.1f" : "%.0f", (double)x);
+      virgule(s);
+      t.texte_droite(police_grande, xd, bas, s, teinte(BLANC));
+      if (i < 2) continue;
+      snprintf(s, sizeof s, "au pire %.0f", (double)v[k]->pire);
+      t.texte_droite(police_petite, xd, bas + 21, s, teinte(OMBRE));
     }
   }
 }
 // What it means for a game: the real server and the real app, on a Wi-Fi made to go at each speed.
+static uint32_t pour_les_jeux(const Debit &d, const char **titre, char *dit, size_t n) {
+  const bool avec = d.avec.recoit > 0;
+  const float v = avec ? d.avec.recoit : d.sans.recoit, perte = avec ? 100 * (1 - d.avec.recoit / d.sans.recoit) : 0;
+  *titre = v >= 28 ? "Très bon pour les jeux" : v >= 18 ? "Bon pour les jeux" :
+           v >= 11 ? "Un peu juste pour les jeux" : "Trop faible pour les jeux";
+  const char *jeu = v >= 28 ? "de quoi afficher 50 à 60 images par seconde en Natif." :
+                    v >= 18 ? "environ 50 images par seconde en Natif, un peu plus douces." :
+                    v >= 11 ? "30 à 45 images par seconde en Natif." : "moins de 30 images par seconde en Natif.";
+  char suite[64];
+  if (!avec) snprintf(suite, sizeof suite, "Connecte l’enceinte pour comparer.");
+  else if (perte < 5) snprintf(suite, sizeof suite, "Le son ne gêne pas le Wi-Fi.");
+  else snprintf(suite, sizeof suite, "Le son prend %.0f %% du Wi-Fi.", (double)perte);
+  snprintf(dit, n, "%s : %s %s", avec ? "Avec l’enceinte" : "Sans le son", jeu, suite);
+  return v >= 18 ? MENTHE : v >= 11 ? OR : CORAIL;
+}
 static void verdict(Toile &t, const Modele &m) {
   if (VERDICT.plus(20).dans(t.vue).vide()) return;
   const Debit &d = m.debit;
   uint32_t point = GRIS;
   const char *titre, *dit;
-  char s[160];
-  if (d.phase == Debit::FINI) {
-    const bool avec = d.avec.recoit > 0;
-    const float v = avec ? d.avec.recoit : d.sans.recoit;
-    point = v >= 18 ? MENTHE : v >= 11 ? OR : CORAIL;
-    titre = v >= 28 ? "Très bon pour les jeux" : v >= 18 ? "Bon pour les jeux" :
-            v >= 11 ? "Un peu juste pour les jeux" : "Trop faible pour les jeux";
-    const char *jeu = v >= 28 ? "de quoi afficher 50 à 60 images par seconde en Natif." :
-                      v >= 18 ? "environ 50 images par seconde en Natif, un peu plus douces." :
-                      v >= 11 ? "30 à 45 images par seconde en Natif." : "moins de 30 images par seconde en Natif.";
-    const float perte = avec && d.sans.recoit > 0 ? 100 * (1 - d.avec.recoit / d.sans.recoit) : 0;
-    char prend[48] = "";
-    if (perte >= 5) snprintf(prend, sizeof prend, " Le son prend %.0f %% du Wi-Fi.", (double)perte);
-    snprintf(s, sizeof s, "%s : %s%s", avec ? "Avec l’enceinte" : "Sans le son", jeu, avec && !prend[0] ? " Le son ne gêne pas le Wi-Fi." : prend);
+  char s[176];
+  if (d.court()) {
+    titre = d.internet ? "Avec un serveur public" : "Sans passer par Internet";
+    dit = d.internet ? "L’écran échange des octets vides avec lui, rien d’autre." : enceinte_la(m) ?
+          "Une fois sans le son Bluetooth, une fois avec. L’enceinte reste muette." : "Tower envoie, l’écran compte, puis l’inverse.";
+  } else if (d.phase == Debit::FINI && !d.internet) {
+    point = pour_les_jeux(d, &titre, s, sizeof s);
     dit = s;
+  } else if (d.phase == Debit::FINI) {
+    // Tower's figure is what the Wi-Fi can do.
+    const float tower = d.sans.recoit, net = d.net.recoit;
+    point = net < 0.8f * tower ? OR : MENTHE;
+    if (tower <= 0) {
+      titre = "Internet répond";
+      dit = "Fais aussi le test avec Tower : tu sauras si c’est le Wi-Fi de l’écran ou ta ligne qui limite.";
+    } else if (net < 0.8f * tower) {
+      titre = "Plus lent que Tower";
+      dit = "Le Wi-Fi peut faire mieux : la limite est ta ligne Internet, ou le serveur. Les jeux n’en dépendent pas.";
+    } else if (net > 1.25f * tower) {
+      titre = "Plus rapide que Tower";
+      dit = "Le Wi-Fi peut faire mieux que ta mesure avec Tower : refais-la, elle dira si c’était un mauvais moment.";
+    } else {
+      titre = "Aussi rapide que Tower";
+      dit = "C’est le Wi-Fi de l’écran qui limite, pas ta ligne Internet. Les jeux, eux, viennent de Tower.";
+    }
   } else if (d.phase == Debit::PERSONNE) {
     point = CORAIL;
-    titre = "Tower ne répond pas";
-    dit = "Le conteneur PortallRetro doit être allumé, sur le même réseau que cet écran.";
+    titre = d.internet ? "Internet ne répond pas" : "Tower ne répond pas";
+    dit = d.internet ? "Vérifie que ta box est connectée à Internet, puis refais le test." :
+                       "Le conteneur PortallRetro doit être allumé, sur le même réseau que cet écran.";
   } else if (d.phase == Debit::ANCIEN) {
     point = OR;
-    titre = "Tower répond, mais ne connaît pas ce test";
-    dit = "Son image PortallRetro est trop ancienne : il faut « essai-debit », ou une plus récente.";
+    titre = d.internet ? "Les serveurs de test refusent" : "Tower répond, mais ne connaît pas ce test";
+    dit = d.internet ? "Internet marche, mais aucun serveur public n’a voulu faire la mesure. Réessaie plus tard." :
+                       "Son image PortallRetro est trop ancienne : il faut « essai-debit », ou une plus récente.";
   } else if (d.phase == Debit::COUPE) {
     point = CORAIL;
     titre = "La liaison s’est coupée";
     dit = "Regarde la force du Wi-Fi en haut de l’écran, puis refais le test.";
   } else {
-    titre = "Sans passer par Internet";
-    dit = enceinte_la(m) ? "Une fois sans le son Bluetooth, une fois avec. L’enceinte reste muette." :
-                           "Tower envoie, l’écran compte, puis l’inverse. Connecte ton enceinte pour comparer avec le son.";
+    titre = "Deux tests";
+    dit = "Tower : le chemin des jeux, dans la maison. Internet : ta ligne, vue de cet écran, avec un serveur public.";
   }
   pose_carte(t, VERDICT, false, false, 20);
   t.disque(VERDICT.x + 32, VERDICT.y + 29, 7, teinte(point));
@@ -609,21 +635,24 @@ static void verdict(Toile &t, const Modele &m) {
   t.paragraphe(police_petite, VERDICT.x + 24, VERDICT.y + 62, VERDICT.w - 48, 21, dit, teinte(GRIS));
 }
 
-void Pages::page_debit(Toile &t, const Modele &m, const Bouton *b, int) const {
+void Pages::page_debit(Toile &t, const Modele &m, const Bouton *b, int n) const {
   bandeau(t, m, "Test de débit");
   const Debit &d = m.debit;
   const bool court = d.court();
   if (!JAUGE.plus(20).dans(t.vue).vide()) {
     pose_carte(t, JAUGE, false, false, 20);
-    jauge(t, d.phase == Debit::RECOIT || d.phase == Debit::ENVOIE ? d.direct : court ? 0 : d.sans.recoit);
-    const int cx = JAUGE.x + JAUGE.w / 2;
-    const bool la = d.sans.recoit > 0;
-    const char *quoi = d.phase == Debit::CHERCHE ? "Je cherche Tower…" : d.phase == Debit::DELAI ? "Délai d’une réponse" :
-                       d.phase == Debit::RECOIT ? "Tower → écran" : d.phase == Debit::ENVOIE ? "Écran → Tower" :
-                       d.phase == Debit::ENCEINTE ? "L’enceinte se prépare…" : la ? "Réception" : d.phase == Debit::REPOS ? "Prêt" : "Pas de mesure";
+    const float fait = d.internet ? d.net.recoit : d.sans.recoit;
+    jauge(t, d.phase == Debit::RECOIT || d.phase == Debit::ENVOIE ? d.direct : court ? 0 : fait > 0 ? fait : -1);
+    const int cx = JAUGE.x + JAUGE.w / 2, y = court ? 354 : 366;
+    const char *quoi = d.phase == Debit::CHERCHE ? d.internet ? "Je cherche un serveur…" : "Je cherche Tower…" :
+                       d.phase == Debit::DELAI ? "Délai d’une réponse" :
+                       d.phase == Debit::RECOIT ? d.internet ? "Internet → écran" : "Tower → écran" :
+                       d.phase == Debit::ENVOIE ? d.internet ? "Écran → Internet" : "Écran → Tower" :
+                       d.phase == Debit::ENCEINTE ? "L’enceinte se prépare…" : fait > 0 ? "Réception" :
+                       d.phase == Debit::REPOS ? "Prêt" : "Pas de mesure";
     const char *dit = d.phase == Debit::CHERCHE ? "Quelques secondes" : court && d.son ? "Avec le son Bluetooth" :
-                      court || la ? "Sans le son Bluetooth" : enceinte_la(m) ? "Une demi-minute environ" : "Un quart de minute environ";
-    const int y = court ? 354 : 366;
+                      court ? "Sans le son Bluetooth" : fait <= 0 ? "Moins d’une minute" :
+                      d.internet ? "Depuis Internet" : "Depuis Tower, sans le son";
     t.texte_centre(police_forte, cx, y, quoi, teinte(BLANC));
     t.texte_centre(police_petite, cx, y + 24, dit, teinte(GRIS));
     if (court) {
@@ -631,8 +660,8 @@ void Pages::page_debit(Toile &t, const Modele &m, const Bouton *b, int) const {
       t.trait(x0, 400, x1, 400, 6, teinte(0x120a22));
       if (d.avance) t.trait(x0, 400, x0 + (x1 - x0) * d.avance / 100.f, 400, 6, teinte(CYAN));
     }
-    bouton_plein(t, b[1].z, court ? "Arrêter" : d.phase == Debit::REPOS ? "Lancer le test" : "Refaire le test", manette_ && vise_ == 1,
-                 tenu_ == 1, !court);
+    for (int i = 1; i < n; ++i)
+      bouton_plein(t, b[i].z, court ? "Arrêter" : i == 1 ? "Tester Tower" : "Tester Internet", manette_ && vise_ == i, tenu_ == i, !court);
   }
   vitesses(t, d);
   verdict(t, m);
@@ -857,8 +886,17 @@ void Pages::suit(const Modele &a, const Modele &m) {
   if (page_ == ACCUEIL && a.deja_joue != m.deja_joue) sale_ = sale_.avec(milieu);
   if (memcmp(&a.debit, &m.debit, sizeof m.debit)) {
     if (page_ == ACCUEIL) sale_ = sale_.avec({640, HAUT_PAGE + 188, 384, 128});
-    // While a measure runs, the dial and the bar under it are all that moves: drawing takes processor from what is measured.
-    if (page_ == DEBIT) sale_ = sale_.avec(a.debit.phase != m.debit.phase || a.debit.son != m.debit.son ? milieu : Zone{56, 116, 344, 292});
+    if (page_ == DEBIT) {
+      // While a measure runs, the dial and the bar under it are all that moves: drawing takes processor from what is measured.
+      Debit autre = m.debit;
+      autre.avance = a.debit.avance;
+      autre.direct = a.debit.direct;
+      sale_ = sale_.avec(memcmp(&a.debit, &autre, sizeof autre) ? milieu : Zone{56, 116, 344, 292});
+      if (a.debit.court() != m.debit.court()) {            // two buttons became one, or one became two
+        if (vise_ > 0) vise_ = !m.debit.court() && m.debit.internet ? 2 : 1;
+        if (tenu_ > 0) tenu_ = -2;
+      }
+    }
   }
   if (page_ == DEBIT && bt) sale_ = sale_.avec(VERDICT.plus(20));
 }
