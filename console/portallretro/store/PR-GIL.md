@@ -8,13 +8,18 @@ accepter séparément.
 
 | N° | Sujet | Branche du fork | Texte | État |
 |---|---|---|---|---|
-| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr2 |
+| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr3 |
 | 2 | Enceinte Bluetooth : deuxième enceinte, clé refusée, premier appel | `bt-speaker` | [PR-GIL-2-bluetooth.md](PR-GIL-2-bluetooth.md) | même image |
 | 3 | PortallRetro : fiche du Store pour le serveur 1.4 | `portallretro-server-1.4` | [PR-GIL-3-portallretro.md](PR-GIL-3-portallretro.md) | après la sortie du serveur 1.4 |
 | 4 | Clé Bluetooth perdue pendant le démarrage : Bluetooth et DevLink ne restent plus bloqués | `bt-dongle-lost` | [PR-GIL-4-dongle.md](PR-GIL-4-dongle.md) | même image que 1 et 2 |
+| 5 | Wi-Fi : la puce C6 ne s’endort plus entre deux paquets | `wifi-speed` | [PR-GIL-5-wifi.md](PR-GIL-5-wifi.md) | à essayer avec l’image 0.53.0-pr3 |
+| 6 | Affichage : une appli dessine droit dans l’écran, sans copie (s’appuie sur la [PR 150](https://github.com/giltal/ESP32_P4_Launcher/pull/150)) | `panel-surfaces` | [PR-GIL-6-affichage.md](PR-GIL-6-affichage.md) | même image |
 
-Les PR 1, 2 et 4 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
-publique du serveur 1.4.
+Les PR 1, 2, 4 et 5 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
+publique du serveur 1.4, et la 6 contient la PR 150, déjà ouverte chez Gil.
+
+L’image 0.53.0-pr3 réunit les PR 1, 2, 4, 5 et 6 et allume en plus le moteur de réception RX6 (déjà dans le code de Gil,
+éteint). 0.53.0-pr3-rx0 est la même sans RX6 : la comparaison des deux dira s’il mérite sa propre PR.
 
 Chaque texte dit ce qui a été essayé et sur quelle carte : les lignes `@@…@@` se remplissent après l’essai. Le lien
 pré-rempli vient ensuite de :
