@@ -711,10 +711,11 @@ try:
     print(f'Appli {version(app)} en place et relue. Ouvre PortallRetro sur la carte.')
 except DevLinkError as e:
     sys.exit(f'DevLink refuse ou ne répond pas ({e}).\n'
-             'Sur la carte : Settings → Wi-Fi → DevLink doit être activé et affiche le PIN. Vérifie aussi l’adresse IP.')
+             'Sur la carte, Settings → Wi-Fi : le bouton indique « DevLink: on », et la ligne « DevLink » donne l’adresse et le PIN.')
 PG_APPLI
     chmod 755 "$work" "$work/appli"; chmod 644 "$work/appli"/*        # the image's user is not root
-    echo "Sur la carte : l'accueil du launcher, puis Settings → Wi-Fi → DevLink pour lire le PIN."
+    echo 'Sur la carte : accueil du launcher → Settings → Wi-Fi. Le bouton doit indiquer « DevLink: on ».'
+    echo 'Le PIN à taper est celui de la ligne « DevLink … PIN », pas celui de « File manager ».'
     read -rsp 'PIN DevLink de la carte (rien ne s affiche) : ' PAPP_DEVLINK_TOKEN; echo; export PAPP_DEVLINK_TOKEN
     docker run --rm --init --network host --read-only --tmpfs /tmp:rw,nosuid,nodev,size=16m,mode=1777 --cap-drop=ALL \
         --security-opt=no-new-privileges -e PAPP_DEVLINK_TOKEN -v "$work/appli:/w:ro" \
