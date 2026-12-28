@@ -290,12 +290,12 @@ class Salon(unittest.TestCase):
     def test_weight_follows_the_wifi(self):
         from transport import budget
         limit=budget((1024,600))
-        def play(p,speed,count=400,silence=0):
+        def play(p,speed,count=400,silence=0,rate=60,sound=True,plain=False,dense=1):
             """Pictures of 1 Kio a point of quality, over a Wi-Fi of so many bytes a second."""
             for n in range(count):
-                length=p.q*1024
-                p.fit(length,limit)
-                p.received(length,1e6*length/speed+(100000 if silence and n%silence==0 else 0),60)
+                length=p.q*1024*dense
+                p.fit(length,limit,rate,plain)
+                p.received(length,1e6*length/speed+(100000 if silence and n%silence==0 else 0),sound)
             return p
         # Room for all: nothing changes, and a silence of the radio now and then is not a slow Wi-Fi.
         for p in play(Pace(),8e6),play(Pace(),8e6,silence=12):
@@ -315,6 +315,28 @@ class Salon(unittest.TestCase):
         p=Pace()
         p.fit(60*1024,limit)
         self.assertEqual(p.limit,limit)
+        # A game of 30 pictures a second leaves room for heavier ones, up to twice the budget, and no more than the Wi-Fi carries.
+        p=play(Pace(),4e6,rate=34,dense=1.5)
+        self.assertGreater(p.limit,limit*1.2)
+        self.assertLess(p.limit*34,4e6*.75)
+        self.assertGreater(p.q*1.5*1024,limit*1.1)
+        self.assertEqual(play(Pace(),4e7,rate=34).limit,int(limit*60/34))
+        # Without sound its share is theirs.
+        self.assertGreater(play(Pace(),4e6,rate=34,sound=False).limit,p.limit+4096)
+        # The game goes to 60: the next picture's limit already says so. A slow Wi-Fi keeps its share worth looking at.
+        p.fit(1024,limit)
+        self.assertLess(p.limit*60,4e6*.75)
+        self.assertEqual(play(play(Pace(),2e5,rate=34),2e5,count=1).limit,int(limit*.3))
+        # The pictures of before, and an app that gives no times, never weigh more than the budget.
+        self.assertEqual(play(Pace(),4e7,rate=40,plain=True).limit,limit)
+        p=Pace()
+        p.fit(60*1024,limit,30)
+        self.assertEqual(p.limit,limit)
+        # Longer on their way because they are heavier: no reason to lower the best quality.
+        p=play(Pace(),4e6,rate=34)
+        for _ in range(24*6):
+            p.adapt(.040)
+        self.assertEqual(p.top,78)
 
 
 if __name__=='__main__':

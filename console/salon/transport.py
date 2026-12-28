@@ -40,6 +40,8 @@ TURNS={1:Image.Transpose.ROTATE_90,2:Image.Transpose.ROTATE_180,3:Image.Transpos
 # Waveshare 7B (816x480, Q78): heavy scenes' pictures of 62-71 Kio ran at 38-40/s, the P4's
 # PPA copy slowed from 15 to 23 ms by the PSRAM traffic, while pictures of 45 Kio or less ran
 # at 45-56/s. PORTALL_BUDGET_KIO sets it for every size; 0 turns it off.
+# That is at 60 pictures a second. A game that shows 30 leaves twice the time for each, and its pictures may weigh as much
+# more: held to 65 Kio they used 16 of the 33 Mbit/s of a good Wi-Fi, where the same board had shown 30 of 110 Kio.
 BUDGET_KIO={(816,480):45,(1024,600):65}
 BUDGET_PER_PIXEL=.115
 # The lowest quality a heavy picture may fall to. PORTALL_QUALITE_MIN sets another one: higher keeps finer pictures and
@@ -197,7 +199,8 @@ class Pace:
         """known: the pace of the game before the pause, on the same Wi-Fi."""
         self.top=self.q=68
         self.floor=Q_FLOOR
-        self.budget=0         # what a picture of this size may weigh at most, 0 for no limit
+        self.budget=0         # what a picture of this size may weigh at 60 pictures a second, 0 for no limit
+        self.longer=1         # the time there is for a picture, compared with 60 a second
         self.limit=0          # what the last one was allowed
         self.light=0
         self.samples=[]
@@ -206,7 +209,7 @@ class Pace:
         self.receptions=deque(maxlen=30)
         self.unread=0
         self.speed=0          # of the Wi-Fi, bytes a second; 0: not known yet
-        self.share=1.0        # of the budget, what the Wi-Fi leaves a picture
+        self.share=1.0        # of the budget, what the Wi-Fi carries at 60 pictures a second
         self.quiet=0          # blocks of sound lost on Tower at the last report
         self.before=None      # when the game drew the last picture, and when the board answered for it
         self.jerks=0          # pictures that stayed much longer or shorter than in the game
@@ -214,8 +217,8 @@ class Pace:
         if known:
             self.q,self.speed,self.share=known.q,known.speed,known.share
 
-    def received(self,length,micros,fps):
-        """The board took this long to receive a picture: what may the next ones weigh?"""
+    def received(self,length,micros,sound=True):
+        """The board took this long to receive a picture: what may the next ones weigh? sound: some is sent beside them."""
         if not self.budget or length<12288 or micros<=0:
             return
         self.receptions.append((micros/length,length))
@@ -227,7 +230,7 @@ class Pace:
         # Without the slowest: a silence of the radio lasts as long whatever the pictures weigh.
         usual=sorted(self.receptions)[:len(self.receptions)*9//10]
         self.speed=1e6*sum(n for _,n in usual)/sum(slow*n for slow,n in usual)
-        wanted=min(1.0,max(ROOM,(self.speed*SHARE-SOUND)/(fps or 60)/self.budget))
+        wanted=min(1.0,max(0,self.speed*SHARE-SOUND*sound)/60/self.budget)
         self.share+=(wanted-self.share)*(1 if first else .5 if wanted<self.share else .15)
 
     @property
@@ -238,7 +241,7 @@ class Pace:
     def adapt(self,seconds):
         self.samples.append(seconds)
         if len(self.samples)==24:
-            typical=statistics.median(self.samples)
+            typical=statistics.median(self.samples)/self.longer
             if typical>.034:
                 self.top=max(52,self.top-4)
                 self.q=min(self.q,self.top)
@@ -247,10 +250,14 @@ class Pace:
                 self.q=min(self.top,self.q+2)
             self.samples.clear()
 
-    def fit(self,length,budget):
-        """After each picture: too heavy drops the next ones' quality at once, light ones raise it slowly."""
+    def fit(self,length,budget,rate=60,plain=False):
+        """After each picture: too heavy drops the next ones' quality at once, light ones raise it slowly.
+        rate: how many the game shows a second. plain: never above the budget, as before."""
+        # An app that gives no times does not tell whether the Wi-Fi holds more.
+        slower=60/rate if self.speed else 1
+        self.longer=1 if plain else slower
         self.budget=budget
-        self.limit=limit=int(budget*self.share)
+        self.limit=limit=int(budget*max(ROOM,min(self.longer,self.share*slower)))
         if not limit:
             return
         if length>limit*1.08:
@@ -287,7 +294,7 @@ class Pace:
         def ms(vals):
             return statistics.mean(vals)*1000
         p95=sorted(cycle)[math.ceil(.95*len(cycle))-1]*1000
-        cap=f' (plafond {self.limit//1024} Kio)' if self.limit else ''
+        cap=f' (plafond {self.limit//1024} Kio) • envoie {sum(n)*8/span/1e6:.0f} Mbit/s' if self.limit else ''
         if self.speed:
             cap+=f' • Wi-Fi {self.speed*8/1e6:.0f} Mbit/s'
         print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio{cap} '
@@ -413,7 +420,9 @@ class Shutter:
         frames=self.frames
         self.early=False
         if frames:
-            self.drawn=frames.first
+            # One sent again is no step of the movement. With its old time the app would take the game for a late one,
+            # and keep the next pictures back as long.
+            self.drawn=frames.first if frames.count!=self.taken else 0
         if self.ours:
             self.last,self.due=now,app.next_frame(now,self.fps)
             self.taken=self.sent=None
@@ -639,7 +648,7 @@ def exchange(sock,session,fast):
         if measure is not None and measure is pace:
             shift=start-begin
             if times:
-                pace.received(length,times[0],shutter.rate())
+                pace.received(length,times[0],shutter.plain or session.retro.sound_enabled)
             pace.record(stamp,start,captured+shift,encoded+shift,length,times,
                         session.retro.audio.lost if session.retro.sound_enabled else 0,drawn,shown,shutter.note)
         if measure is not None:
@@ -698,7 +707,7 @@ def exchange(sock,session,fast):
                 packet=struct.pack('<HBB',stamp,packet[2],0xd1)+packet[4:]
             encoded=CLOCK()
             if live:
-                pace.fit(len(packet)-16,budget(im.size))
+                pace.fit(len(packet)-16,budget(im.size),shutter.rate(),shutter.plain)
                 pauses.drawn(now,captured,encoded,packet)
             sock.sendall(packet)
             # Start the game once only, after the first picture that shows it starting.

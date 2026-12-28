@@ -215,6 +215,19 @@ class Shutter(unittest.TestCase):
         left, _ = self.play(lambda n: 'red')
         self.assertAlmostEqual(len(left)/2, 10, delta=1.5)
 
+    def test_a_picture_sent_again_is_shown_at_once(self):
+        # Its old time would tell the app that the game's pictures now come late.
+        seen = Drawn()
+        shutter = transport.Shutter(seen, 60, 100)
+        shutter.passed = transport.START
+        im = Image.new('RGB', (4, 4), 'red')
+        for at, draws, sent, said in ((100, True, True, True), (100.05, False, False, False), (100.11, False, True, False),
+                                      (100.22, False, True, False), (100.23, True, False, True)):
+            if draws:
+                seen.draw(at)
+            self.assertEqual(shutter.new(im, at, False), sent)
+            self.assertEqual(shutter.stamp, (int(at*4000) & 0xffff) if said else 0)
+
     def test_the_rate_asked_for_is_kept(self):
         left, _ = self.play(lambda n: (n % 250, n//250, 0), fps=30)
         self.assertAlmostEqual(len(left)/2, 30, delta=1)
