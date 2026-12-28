@@ -183,16 +183,30 @@ class Shutter(unittest.TestCase):
 
     def test_the_wifi_is_short_until_the_pictures_are_really_better(self):
         shutter, pace = transport.Shutter(Drawn(), 60, 100), transport.Pace()
-        for q, short in ((68, 0), (40, 0), (39, 1), (60, 1), (75, 1), (76, 0), (45, 0)):
-            pace.q = q
+        weigh = lambda q: transport.WEIGHS[q-transport.GROWTH[0][0]]
+        pace.limit, pace.top = 1, 78
+        pace.budget = 65*1024
+        shutter.crowded(pace)
+        self.assertFalse(shutter.short)                         # nobody knows yet
+        # The quality all the pictures would have if none stayed behind, whatever the present one is.
+        for q, short in ((78, 0), (70, 0), (69, 1), (75, 1), (76, 0), (71, 0), (40, 1)):
+            pace.dense = pace.budget/weigh(q)
             shutter.crowded(pace)
             self.assertEqual(shutter.short, bool(short), q)
-        pace.floor = pace.q = 50                                # asked for by the owner of the server
+        # A game of 30 that has a stopwatch: the pictures left behind do not make room for themselves.
+        shutter.pace, shutter.short = 60, True
+        shutter.pairs.extend([0, 1]*30)
+        shutter.count()
+        self.assertEqual((shutter.game, shutter.rate()), (30, transport.LEAST))
+        pace.speed = 4e6
+        pace.dense = pace.budget/weigh(75)
+        self.assertGreater(pace.allowed(shutter.rate()), pace.budget*1.7)
         shutter.crowded(pace)
         self.assertTrue(shutter.short)
         shutter.plain = True
         shutter.crowded(pace)
         self.assertFalse(shutter.short)
+        self.assertEqual((shutter.game, shutter.rate()), (60, 60))      # known at once
 
     def test_a_crowded_wifi_does_not_make_a_game_a_slow_one(self):
         # Every other picture finds the way taken: nothing says that the game draws only 30.

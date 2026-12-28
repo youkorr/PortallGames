@@ -266,6 +266,7 @@ class Salon(unittest.TestCase):
     def test_budget_caps_heavy_pictures(self):
         from transport import budget
         p=Pace()
+        p.plain=True                    # the rule of before, one step at a time
         for _ in range(24*6):
             p.adapt(.019)
         self.assertEqual(p.q,78)
@@ -287,18 +288,54 @@ class Salon(unittest.TestCase):
         p.fit(200*1024,0)
         self.assertEqual(p.q,18)
 
+    def test_each_picture_gives_the_next_one_its_quality(self):
+        from transport import GROWTH,WEIGHS
+        limit=60*1024
+        def play(p,dense,count=40,rate=60):
+            """A scene so many times as heavy as the one the table was made with. Returns the weights."""
+            out=[]
+            for _ in range(count):
+                out.append(dense*1024*WEIGHS[p.q-GROWTH[0][0]])
+                p.fit(out[-1],limit,rate)
+            return out
+        self.assertEqual([round(WEIGHS[q-GROWTH[0][0]]) for q,_ in GROWTH],[w for _,w in GROWTH])
+        self.assertEqual(sorted(WEIGHS),WEIGHS)
+        p=Pace()
+        p.top=78
+        # A light scene has the best quality; when a heavy one comes, only its first picture is too heavy.
+        self.assertLess(max(play(p,.5)),limit)
+        self.assertEqual((p.q,p.tight),(78,False))
+        cut=play(p,1.4)
+        self.assertGreater(cut[0],limit*1.5)
+        self.assertLess(max(cut[1:]),limit*1.04)
+        self.assertGreater(min(cut[1:]),limit*.9)
+        self.assertTrue(p.tight)
+        # The way back takes a few pictures, and ends near the limit, not above.
+        back=play(p,1.0)
+        self.assertLess(max(back),limit*1.04)
+        self.assertGreater(min(back[12:]),limit*.9)
+        # Nothing is lighter than the floor's.
+        play(p,9)
+        self.assertEqual(p.q,18)
+        # Would this scene go through at such a quality, so many pictures a second?
+        play(p,1.0)
+        self.assertTrue(p.holds(60,60))
+        self.assertFalse(p.holds(76,60))
+        self.assertTrue(Pace().holds(76,60))        # nobody knows yet
+
     def test_weight_follows_the_wifi(self):
         from transport import budget
         limit=budget((1024,600))
         def play(p,speed,count=400,silence=0,rate=60,sound=True,plain=False,dense=1):
             """Pictures of 1 Kio a point of quality, over a Wi-Fi of so many bytes a second."""
+            p.plain=plain
             for n in range(count):
                 length=p.q*1024*dense
-                p.fit(length,limit,rate,plain)
+                p.fit(length,limit,rate)
                 p.received(length,1e6*length/speed+(100000 if silence and n%silence==0 else 0),sound)
             return p
         # Room for all: nothing changes, and a silence of the radio now and then is not a slow Wi-Fi.
-        for p in play(Pace(),8e6),play(Pace(),8e6,silence=12):
+        for p in play(Pace(),8e6,dense=.7),play(Pace(),8e6,silence=12,dense=.7):
             self.assertEqual((p.q,p.share,p.tight),(68,1.0,False))
         # 20 Mbit/s: sixty a second still go through, with room for the sound; then the quality comes back.
         p=play(Pace(),2.5e6)

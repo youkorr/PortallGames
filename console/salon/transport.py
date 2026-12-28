@@ -1,5 +1,5 @@
 """PG2 frames in flight (one, or three when the app accepts the window), JPEG weight that follows the Wi-Fi, optional client telemetry."""
-from bisect import bisect_left
+from bisect import bisect_left,bisect_right
 from collections import deque
 from functools import lru_cache
 import io
@@ -77,9 +77,8 @@ YOUNG=.007
 STILL=.1
 # Others move their world 30 or 20 times a second and a small thing at every picture: a stopwatch, a light. Sent for that
 # thing, a picture weighs as much as one that shows the world moving. So when the Wi-Fi is short they stay behind, and the
-# others get their share: from the first quality down, until the second is reached. The second weighs twice as much: the way
-# back does not lead below the first again.
-SHORT=40,76
+# others get their share: when all of them would not reach the first quality, until they would reach the second.
+SHORT=70,76
 SMALL,LARGE=.03,.1              # the share of the picture that differs, when only such a thing moved and when the world did
 GRID=128,75                     # points compared
 # A picture that stays this much longer or shorter on the panel than in the game is a jerk the player may see. The board's
@@ -152,6 +151,13 @@ def tables(quality):
     return out
 
 
+# How the weight of a game's picture grows with its quality, with these tables: (quality, Kio). Only the proportions count.
+# Each picture tells how heavy its scene is, and this which quality gives the next one the weight it may have.
+GROWTH=((15,22),(18,26),(25,30),(32,34),(40,39),(46,41),(52,45),(58,48),(66,57),(72,69),(76,78),(78,85))
+WEIGHS=[x*(y/x)**((q-a)/(b-a)) for (a,x),(b,y) in zip(GROWTH,GROWTH[1:]) for q in range(a,b)]+[GROWTH[-1][1]]
+FULL=.96                        # of the weight it may have, what is aimed at
+
+
 def mark(im,letter):
     size=im.height//8
     d=ImageDraw.Draw(im)
@@ -199,9 +205,12 @@ class Pace:
         """known: the pace of the game before the pause, on the same Wi-Fi."""
         self.top=self.q=68
         self.floor=Q_FLOOR
+        self.plain=False      # the pictures of before, and their rules
+        self.dense=0          # how heavy the scene is, compared with GROWTH; 0: not known yet
         self.budget=0         # what a picture of this size may weigh at 60 pictures a second, 0 for no limit
         self.longer=1         # the time there is for a picture, compared with 60 a second
         self.limit=0          # what the last one was allowed
+        self.heavy=False      # it weighed nearly as much
         self.light=0
         self.samples=[]
         self.rows=[]
@@ -215,7 +224,7 @@ class Pace:
         self.jerks=0          # pictures that stayed much longer or shorter than in the game
         self.ages=[]          # from the game's drawing to the board's answer
         if known:
-            self.q,self.speed,self.share=known.q,known.speed,known.share
+            self.q,self.speed,self.share,self.dense=known.q,known.speed,known.share,known.dense
 
     def received(self,length,micros,sound=True):
         """The board took this long to receive a picture: what may the next ones weigh? sound: some is sent beside them."""
@@ -235,8 +244,8 @@ class Pace:
 
     @property
     def tight(self):
-        """The weight holds the quality down: worth making the picture's own JPEG tables."""
-        return self.q<self.top
+        """The weight holds the quality down, or is about to: worth making the picture's own JPEG tables."""
+        return self.q<self.top or not self.plain and self.heavy
 
     def adapt(self,seconds):
         self.samples.append(seconds)
@@ -250,16 +259,33 @@ class Pace:
                 self.q=min(self.top,self.q+2)
             self.samples.clear()
 
-    def fit(self,length,budget,rate=60,plain=False):
-        """After each picture: too heavy drops the next ones' quality at once, light ones raise it slowly.
-        rate: how many the game shows a second. plain: never above the budget, as before."""
-        # An app that gives no times does not tell whether the Wi-Fi holds more.
+    def allowed(self,rate):
+        """What a picture may weigh when so many are shown a second."""
+        # An app that gives no times does not tell whether the Wi-Fi holds more than the budget.
         slower=60/rate if self.speed else 1
-        self.longer=1 if plain else slower
+        return int(self.budget*max(ROOM,min(1 if self.plain else slower,self.share*slower)))
+
+    def holds(self,quality,rate):
+        """Would pictures like the last one go through at this quality, so many a second?"""
+        return not self.limit or self.dense*WEIGHS[min(quality,self.top)-GROWTH[0][0]]<=self.allowed(rate)
+
+    def fit(self,length,budget,rate=60):
+        """After each picture: the quality of the next one, which is likely to look the same. rate: pictures a second."""
+        self.longer=60/rate if self.speed and not self.plain else 1
         self.budget=budget
-        self.limit=limit=int(budget*max(ROOM,min(self.longer,self.share*slower)))
+        self.limit=limit=self.allowed(rate)
+        self.heavy=length>limit*.8
         if not limit:
             return
+        if not self.plain:
+            self.dense=length/WEIGHS[self.q-GROWTH[0][0]]
+            best=min(self.top,GROWTH[0][0]-1+bisect_right(WEIGHS,limit*FULL/self.dense))
+            if length>limit*1.04:
+                self.q=max(self.floor,min(self.q,best))
+            elif best>self.q:
+                self.q=min(best,self.q+2)       # what the scene has just lost may come back
+            return
+        # Too heavy drops the next ones' quality at once, light ones raise it slowly.
         if length>limit*1.08:
             self.q=max(self.floor,self.q-(4 if length>limit*1.3 else 2))
             self.light=0
@@ -349,7 +375,8 @@ class Shutter:
         self.due=self.last=0
         self.taken=self.sent=None       # the number of the game's picture looked at last, and the pixels sent last
         self.drawn=0                    # when the game drew the picture taken last
-        self.pairs=deque(maxlen=60)     # for two pictures drawn one after the other: were they the same?
+        self.pairs=deque(maxlen=60)     # two pictures drawn one after the other: 0 different, 1 but for a small thing, 2 not at all
+        self.games=(0,0)                # different ones a second, those of a small thing included or not. 0: not known
         self.beat=Beat()
         self.short=False                # the Wi-Fi does not carry all the pictures with a good quality
         self.points=None                # some of the pixels sent last
@@ -395,6 +422,7 @@ class Shutter:
                 self.small=[0,0]
             self.looked=now
             self.settings()
+            self.count()
         if self.ours:
             return now>=self.due
         if now-self.last>STILL:
@@ -445,7 +473,8 @@ class Shutter:
         else:
             self.blind=0
             if self.taken is not None and frames.count-self.taken==1:
-                self.pairs.append(same or little)
+                self.pairs.append(2 if same else 1 if small else 0)
+                self.count()
         self.taken=frames.count
         away=(same or little) and now-self.last<STILL and not asked
         self.small[away]+=small
@@ -463,19 +492,24 @@ class Shutter:
         a minute to come back from it."""
         return 0 if self.held or not self.drawn or self.passed<START else int(self.drawn*4000)&0xffff or 1
 
+    def count(self):
+        n=len(self.pairs)
+        self.games=tuple(self.pace*sum(kind<most for kind in self.pairs)/n for most in (2,1)) if n>19 and not self.held else (0,0)
+
     @property
     def game(self):
-        """Different pictures the game draws in a second, 0 when that is not known."""
-        return self.pace*(1-sum(self.pairs)/len(self.pairs)) if len(self.pairs)>19 and not self.held else 0
+        """Different pictures the game draws in a second, but for those left behind. 0: not known."""
+        return self.games[self.short]
 
     def crowded(self,pace):
         """Does the Wi-Fi carry all the pictures with a good quality?"""
-        self.short=not self.plain and pace.q<(SHORT[1] if self.short else max(SHORT[0],pace.floor+1))
+        self.short=not self.plain and not pace.holds(max(SHORT[self.short],pace.floor),self.rate(self.games[0]))
 
-    def rate(self):
+    def rate(self,game=None):
         """Pictures a second to share the Wi-Fi between: a game that draws 30 leaves room for finer ones."""
         most=self.fps or 60
-        return min(most,max(40 if self.plain else LEAST,self.game)) if self.game else most
+        game=self.game if game is None else game
+        return min(most,max(40 if self.plain else LEAST,game)) if game else most
 
     def note(self):
         """For the log: the game's own rate, the pictures where only a small thing moved, and what differs from the usual."""
@@ -650,7 +684,8 @@ def exchange(sock,session,fast):
             if times:
                 pace.received(length,times[0],shutter.plain or session.retro.sound_enabled)
             pace.record(stamp,start,captured+shift,encoded+shift,length,times,
-                        session.retro.audio.lost if session.retro.sound_enabled else 0,drawn,shown,shutter.note)
+                        session.retro.audio.lost if session.retro.sound_enabled else 0,drawn,shown,
+                        lambda: shutter.note()+('' if session.retro.sound_enabled else ' son=non'))
         if measure is not None:
             pauses.answered(stamp,max(start,encoded),fast and fast.heard)
         else:
@@ -685,9 +720,9 @@ def exchange(sock,session,fast):
             rule=shutter.rule
             sock.sendall(RHYTHMIC+bytes(rule)+bytes(6))
         if live:
+            pace.plain=shutter.plain
             pace.floor=PLAIN_FLOOR if shutter.plain else Q_FLOOR
             pace.q=max(pace.q,pace.floor)
-            shutter.crowded(pace)
             if shutter.passed>=START:           # a key pressed while the game loads would be lost
                 session.retro.show_filter(not shutter.plain,now)
         if free and (session.dirty or ready):
@@ -707,7 +742,8 @@ def exchange(sock,session,fast):
                 packet=struct.pack('<HBB',stamp,packet[2],0xd1)+packet[4:]
             encoded=CLOCK()
             if live:
-                pace.fit(len(packet)-16,budget(im.size),shutter.rate(),shutter.plain)
+                pace.fit(len(packet)-16,budget(im.size),shutter.rate())
+                shutter.crowded(pace)
                 pauses.drawn(now,captured,encoded,packet)
             sock.sendall(packet)
             # Start the game once only, after the first picture that shows it starting.
