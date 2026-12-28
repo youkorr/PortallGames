@@ -25,6 +25,21 @@ l’une après l’autre donnent exactement les sources de l’image `0.53.0-pr4
 Les PR 1, 2, 4, 5 et 7 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
 publique du serveur 1.4, et la 6 contient la PR 150, déjà ouverte chez Gil.
 
+## L’appli 1.1.6 (mouvement régulier)
+
+À proposer au Store une fois le serveur 1.4 public. Essai du 28 décembre 2026 sur le Waveshare 7B (lanceur
+0.53.0-pr4-xip, image `portallretro:essai-regulier`), même partie, ancienne et nouvelle façon alternées huit fois sans dire
+laquelle ; le joueur a choisi la nouvelle.
+
+| | ancienne | nouvelle |
+|---|---|---|
+| à-coups par seconde | 16,6 | 2,6 |
+| images reçues par seconde (doubles compris dans l’ancienne) | 39,5 | 32,8 |
+| retard entre le jeu et l’écran | 81 ms | 72 ms |
+| images différentes dessinées par le jeu, par seconde (estimation) | – | 46 |
+
+Pas encore essayé : une longue partie, le Tab5.
+
 ## Les images d’essai
 
 Toutes réunissent les PR 1, 2, 4, 5 et 6 par-dessus 0.53.0, pour le Tab5 et le Waveshare 7B. Celle à installer est la
