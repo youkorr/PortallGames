@@ -73,8 +73,10 @@ FINE=60,78
 
 
 # The game's picture is taken when it has just been drawn. One that waited longer than this for the Wi-Fi gives way to the
-# next, which the game draws a moment later: every picture then takes about the same time to reach the panel.
-YOUNG=.007
+# next, which the game draws a moment later: every picture then takes about the same time to reach the panel. An app that
+# keeps the game's rhythm (RHYTHMIC) shows each at its time, however long it waited here: with it a picture leaves as long
+# as there is no newer one.
+YOUNG=.007,.016
 # One that is the same as the last one sent does not leave: many games draw 30 pictures a second, each shown twice. Still
 # ones leave at this pace: the launcher opens its menu when the app shows its next picture.
 STILL=.1
@@ -91,6 +93,8 @@ JERK=.010
 # rule: how many pictures for one that comes too late, and the milliseconds a picture may wait more than the usual one.
 # The word image: pictures as before version 1.5, with the usual JPEG tables and without the filter of edges.py.
 # The word reserve: they leave as much of the Wi-Fi unused as they did before SHARE and LEAST had their present values.
+# The word envoi: they leave as they did when LINK was 2 and YOUNG the same for every app. The word tour: that way and the
+# present one take turns, two lines of the log each.
 # A letter at the end is drawn in the corner of the picture, to tell the player what is being compared.
 RHYTHM=Path('/tmp/pg-rythme')
 RULE=(12,20)
@@ -99,10 +103,12 @@ EARLIER={'reserve':(.78,34),'image':(.78,40)}       # SHARE and LEAST with these
 # Offer of the game's rhythm (app 1.1.6), followed by its rule. The app answers 'C': each picture then says in the first two
 # bytes of its header when the game drew it, and the app shows it a constant time after that, whatever the Wi-Fi did
 # meanwhile. Its datagrams say how many pictures have arrived: those that wait their time on the board no longer keep the
-# next from leaving, and never more than LINK are on the Wi-Fi, where they would only wait behind each other.
+# next from leaving, and never more than LINK are on the Wi-Fi, where they would only wait behind each other. Two of them
+# were too few: the user's Wi-Fi falls silent for some 15 ms many times a second, and each time a game's picture was lost.
+# With a third, 57 of 60 arrived instead of 52 over a radio like that one (simulated), 10 ms later.
 RHYTHMIC=b'\0\0\xff\xe4PGA\x07'
 START=45                        # pictures shown at once before that, when a game starts
-LINK=2
+LINK=3,2                        # the second with the word envoi
 DEPTH=6                         # on their way or on the board: it holds four, and the one it has decoded
 SILENCE=.025                    # one that took this much longer to arrive than its weight explains, for the log
 
@@ -233,6 +239,7 @@ class Pace:
         self.used=deque(maxlen=400)     # the quality of each picture since the last line of the log
         self.came=0           # when the board had the last one whole
         self.silences=[]      # how much longer than their weight explains some took to arrive
+        self.trips=[]         # how long each took to arrive, since it left
         if known:
             self.q,self.speed,self.share,self.dense=known.q,known.speed,known.share,known.dense
 
@@ -254,6 +261,7 @@ class Pace:
 
     def arrived(self,now,left,length):
         """The board has the whole of a picture that left at that time, behind the one before it."""
+        self.trips.append(now-left)
         start,self.came=max(left,self.came),now
         late=now-start-length/self.speed if self.speed else 0
         if late>SILENCE:
@@ -347,6 +355,8 @@ class Pace:
               +(f' son_perdu_ms={(lost-self.quiet)*20}' if lost>self.quiet else '')
               +(f' retard_ms={ms(self.ages):.0f} a-coups={self.jerks/span:.1f}/s' if self.ages else '')
               +(f' silences={len(self.silences)/span:.1f}/s de {ms(self.silences):.0f} ms' if self.silences else '')
+              +(' voyage=%.0f/%.0f/%.0f ms'%tuple(1000*sorted(self.trips)[int(part*len(self.trips))] for part in (.5,.9,.99))
+                if self.trips else '')
               +note(),flush=True)
         self.quiet=lost
         if shown:
@@ -356,6 +366,7 @@ class Pace:
         self.rows.clear()
         self.ages.clear()
         self.silences.clear()
+        self.trips.clear()
         self.used.clear()
         self.jerks=0
 
@@ -411,6 +422,10 @@ class Shutter:
         self.early=False
         self.looked=now
         self.held=False
+        self.timed=False                # the app shows each picture at its time
+        self.way=''                     # the word about how they leave
+        self.former=False               # they leave as before
+        self.lines=0                    # of the log, since that word
         self.rule=RULE
         self.settings()
 
@@ -426,6 +441,12 @@ class Shutter:
         self.plain=word=='image'
         self.wide=word=='reserve'
         self.part,self.least=EARLIER.get(word,(SHARE,LEAST))
+        way=next((w for w in said if w in ('envoi','tour')),'')
+        if way:
+            said.remove(way)
+        if way!=self.way:
+            self.way,self.lines=way,0
+            self.former=way=='envoi'
         self.held=said==['1']
         self.rule=(tuple(min(99,int(n)) for n in said) if len(said)==2 and all(n.isdigit() for n in said) else RULE)
 
@@ -457,7 +478,7 @@ class Shutter:
             self.early=True                 # the rate asked for is lower than the game's
             return False
         # The next picture of a slower game is further away.
-        young=YOUNG*min(2,60/self.game) if self.game else YOUNG
+        young=YOUNG[self.timed]*(min(2,60/self.game) if self.game else 1)
         return now-frames.first<young or not (waited or self.early)
 
     def wait(self,now):
@@ -536,10 +557,15 @@ class Shutter:
         return min(most,max(self.least,game)) if game else most
 
     def note(self):
-        """For the log: the game's own rate, the pictures where only a small thing moved, and what differs from the usual."""
+        """For the log: the game's own rate, the pictures where only a small thing moved, and what differs from the usual.
+        With the word tour, the next lines may be about the other way to leave."""
+        former=self.former
+        self.lines+=1
+        if self.way=='tour':
+            self.former=self.lines//2%2==1
         return ((f' jeu={self.game:.0f}/s' if self.game else '')
                 +''.join(f' {name}={n:.0f}/s' for name,n in zip(('detail','ecartees'),self.little) if n>=.5)
-                +(' image=avant' if self.plain else ' reserve=avant' if self.wide else '')
+                +(' image=avant' if self.plain else ' reserve=avant' if self.wide else '')+(' envoi=avant' if former else '')
                 +(' rythme=avant' if self.held else '' if self.rule==RULE else ' rythme=%d/%d'%self.rule))
 
 
@@ -732,7 +758,7 @@ def exchange(sock,session,fast):
     def room():
         """May another picture leave?"""
         if live and rhythmic and fast.heard and not shutter.held:
-            return len(flight)<DEPTH and (number-fast.arrived)&0xffff<LINK
+            return len(flight)<DEPTH and (number-fast.arrived)&0xffff<LINK[shutter.former]
         return len(flight)<window
 
     while True:
@@ -750,6 +776,8 @@ def exchange(sock,session,fast):
             pace=Pace(known)
             fps=app.rate()
             shutter=Shutter(getattr(session.retro,'frames',None),fps,now)
+        if live:
+            shutter.timed=bool(rhythmic and fast.heard and not shutter.former)
         free=room()
         waited|=not free
         ready=live and shutter.open(now,waited)

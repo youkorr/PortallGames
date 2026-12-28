@@ -81,12 +81,12 @@ class Shutter(unittest.TestCase):
         one.start()
         self.addCleanup(one.stop)
 
-    def play(self, pictures, seconds=2, busy=lambda at: False, fps=60, step=.0005, drawn=True, work=0, short=False):
+    def play(self, pictures, seconds=2, busy=lambda at: False, fps=60, step=.0005, drawn=True, work=0, short=False, timed=False):
         """A game that draws 60 pictures a second: pictures(n) is what the n-th shows. busy: when the Wi-Fi is full.
-        work: how long Tower takes to send one. Returns what left, (time, age, number)."""
+        work: how long Tower takes to send one. timed: the app shows each at its time. Returns what left, (time, age, number)."""
         seen = Drawn() if drawn else None
         shutter = transport.Shutter(seen, fps, 100)
-        shutter.short = short
+        shutter.short, shutter.timed = short, timed
         left, n, now, waited = [], 0, 100.0, False
         while now < 100+seconds:
             while now >= 100+n/60:
@@ -122,10 +122,32 @@ class Shutter(unittest.TestCase):
     def test_when_the_way_was_busy_the_next_one_leaves_rather_than_an_old_one(self):
         # The way is free again 10 ms after a picture was drawn: that one would be late on the panel.
         left, _ = self.play(lambda n: (n % 250, n//250, 0), busy=lambda at: at % .1 < .06)
-        self.assertLess(max(age for _, age, _ in left[1:]), transport.YOUNG)     # the very first one does not wait
+        self.assertLess(max(age for _, age, _ in left[1:]), transport.YOUNG[0])  # the very first one does not wait
         # But one that has just been drawn does not wait.
         left, _ = self.play(lambda n: (n % 250, n//250, 0), busy=lambda at: at % .1 < .0533)
         self.assertTrue(any(age > .002 for _, age, _ in left))
+
+    def test_an_app_that_keeps_the_rhythm_gets_the_old_one_too(self):
+        # Silences of 25 ms: the way is free again 8 ms after a picture was drawn.
+        def silent(at):
+            return .0333 < at % .1 < .0583
+        fewer, more = (self.play(lambda n: (n % 250, n//250, 0), busy=silent, timed=timed)[0] for timed in (False, True))
+        self.assertGreaterEqual(len(more)-len(fewer), 15)       # one each time
+        self.assertGreater(max(age for _, age, _ in more), transport.YOUNG[0])
+        self.assertEqual(len({n for *_, n in more}), len(more))
+
+    def test_the_two_ways_to_leave_take_turns(self):
+        self.rhythm.write_text('tour')
+        shutter = transport.Shutter(Drawn(), 60, 100)
+        self.assertEqual([(shutter.former, 'envoi=avant' in shutter.note()) for _ in range(8)],
+                         [(False, False)]*2+[(True, True)]*2+[(False, False)]*2+[(True, True)]*2)
+        for said, former in (('', False), ('envoi', True), ('envoi 24 30 A', True), ('1', False)):
+            self.rhythm.write_text(said)
+            shutter.settings()
+            self.assertEqual((shutter.former, shutter.held), (former, said == '1'))
+        self.rhythm.write_text('envoi 24 30 A')
+        shutter.settings()
+        self.assertEqual((shutter.rule, shutter.letter), ((24, 30), 'A'))
 
     def test_a_slow_server_does_not_wait_for_the_next_one(self):
         left, _ = self.play(lambda n: (n % 250, n//250, 0), work=.0195)
@@ -291,6 +313,8 @@ class Rhythm(Datagrams):
             locals()[name] = None
     del name
 
+    WORDS = ''
+
     def session_frames(self):
         """A game that draws whenever the test says so."""
         wake, self.wake = socket.socketpair()
@@ -313,9 +337,13 @@ class Rhythm(Datagrams):
     def setUp(self):
         self.colour = 0
         self.gone = threading.Event()
-        start = patch('transport.START', 0)
-        start.start()
-        self.addCleanup(start.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        rhythm = Path(folder.name)/'rythme'
+        rhythm.write_text(self.WORDS)
+        for one in patch('transport.START', 0), patch('transport.RHYTHM', rhythm):
+            one.start()
+            self.addCleanup(one.stop)
         super().setUp()
 
     def pump(self):
@@ -399,7 +427,8 @@ class Rhythm(Datagrams):
         self.assertGreater(min(length for _, length in timed), 300)
         self.assertFalse(self.error)
 
-    def test_no_more_than_two_share_the_wifi(self):
+    def few(self):
+        """The pictures that leave while none is said to have arrived."""
         self.begin()
         got = []
         for _ in range(5):
@@ -407,8 +436,21 @@ class Rhythm(Datagrams):
             one = self.head_of_picture()
             if one:
                 got.append(one[0])
-        self.assertEqual(got, [3, 4])                           # none said to have arrived
         self.assertFalse(self.error)
+        return got
+
+    def test_no_more_than_three_share_the_wifi(self):
+        self.assertEqual(self.few(), [3, 4] if self.WORDS else [3, 4, 5])
+
+
+class Former(Rhythm):
+    """Two as before, with the word."""
+    WORDS = 'envoi'
+    for name in dir(Rhythm):
+        if name.startswith('test_') and 'share_the_wifi' not in name:
+            locals()[name] = None
+    del name
+
 
 
 if __name__ == '__main__':

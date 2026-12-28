@@ -126,8 +126,9 @@ class Window(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn(' • Q50 • ', lines[0])
         self.assertIn(' • Q60 • ', lines[1])
-        self.assertIn(' silences=0.2/s de 60 ms', lines[0])
+        self.assertIn(' silences=0.2/s de 60 ms voyage=80/1000/1000 ms', lines[0])
         self.assertNotIn('silences', lines[1])
+        self.assertNotIn('voyage', lines[1])
 
     def test_the_log_tells_a_full_board_from_a_slow_wifi(self):
         listener = socket.create_server(('127.0.0.1', 0))
