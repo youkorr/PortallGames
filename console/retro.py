@@ -34,6 +34,9 @@ FINE = {
 # "Full screen" picture format, for consoles made for a 4:3 television: the picture fills the panel.
 # PCSX2 also applies the game's own widescreen patch when it knows one: nothing is stretched then.
 WIDE = {"pcsx2": {"pcsx2_widescreen_hint": "enabled (16:9)"}}
+# RetroArch goes by the console's screen here, not by the sound (audio_sync). Flycast must then be told to emulate one turn of
+# that screen at a time: left alone it waits for the game's next picture, and a game that draws 30 a second plays twice too fast.
+PACE = {"flycast": {"reicast_vblank_pacing": "enabled"}}
 TELEVISION = {"nes", "snes", "megadrive", "megacd", "mastersystem", "sg1000", "n64", "psx", "ps2", "gamecube", "wii",
               "dreamcast", "saturn", "neogeo", "fbneo", "xbox", "atari2600", "atari7800", "atarist", "amiga"}
 
@@ -215,7 +218,8 @@ class Retro:
         self.filtered = self.smooth = softer and able and driver == "gl" and game.platform not in RECENT_GL
         self.pressed = 0
         fast = psp.options(self.data / "saves" / game.platform) if name == "ppsspp" else {}
-        cfg.write_text(config(self.data, game, core, self.folder, wide, self.sound, softer and not self.filtered, self.filtered, fast))
+        pace = {**PACE.get(name, {}), **fast}
+        cfg.write_text(config(self.data, game, core, self.folder, wide, self.sound, softer and not self.filtered, self.filtered, pace))
         if core or wide or softer or fast:
             print("Image •", game.platform, name, "plein écran" if wide else "format d'origine", *core.values(),
                   *["contours lissés" if self.filtered else "adoucie"]*softer, *["PSP rapide"]*bool(fast), flush=True)

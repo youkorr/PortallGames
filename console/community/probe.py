@@ -7,7 +7,7 @@ import sys
 import tempfile
 from library import APP, SYSTEMS
 import psp
-from retro import FINE, WIDE
+from retro import FINE, PACE, WIDE
 
 class Info(C.Structure):
     _fields_=[('name',C.c_char_p),('version',C.c_char_p),('extensions',C.c_char_p),
@@ -41,7 +41,7 @@ def probe(key):
             if expected-formats:
                 print('Format non déclaré',system,*sorted(expected-formats),flush=True)
     # A renamed option is ignored by the core: say so, the games still run.
-    wanted={**FINE.get(key,{}),**WIDE.get(key,{}),**(psp.OPTIONS if key=='ppsspp' else {})}
+    wanted={**FINE.get(key,{}),**WIDE.get(key,{}),**PACE.get(key,{}),**(psp.OPTIONS if key=='ppsspp' else {})}
     code=(APP/(key+'_libretro.so')).read_bytes() if wanted else b''
     for name,value in wanted.items():
         found=all(text.encode() in code for text in (name,value))

@@ -79,7 +79,8 @@ class Filter(unittest.TestCase):
         rom.core.name = core+'_libretro.so'
         with patch('retro.subprocess.Popen') as run, patch.dict(os.environ, PG_RENDER=render, PG_EDGES=''), redirect_stdout(io.StringIO()) as out:
             r.start(rom)
-        self.assertEqual('contours lissés' in out.getvalue(), r.filtered)
+        self.said = out.getvalue()
+        self.assertEqual('contours lissés' in self.said, r.filtered)
         return r, run.call_args[0][0], (self.data/'retroarch.cfg').read_text()
 
     def test_which_games_get_it(self):
@@ -133,7 +134,7 @@ class Filter(unittest.TestCase):
 
 
 class Psp(Filter):
-    """The emulated PSP is faster than a real one, and two games written for 30 pictures a second draw 60."""
+    """The emulated PSP is faster than a real one, and a game that waited for the screen no longer does. The Dreamcast goes by its screen."""
     test_which_games_get_it = test_it_goes_away_and_comes_back_during_a_game = test_the_word_for_a_comparison = None
 
     def setUp(self):
@@ -151,6 +152,14 @@ class Psp(Filter):
             self.assertIn('ppsspp_locked_cpu_speed = "666MHz"\nppsspp_cheats = "enabled"\n', chosen)
             self.assertEqual('internal_resolution' in chosen, sharp)
         self.assertNotIn('core_options_path', self.start('nestopia', 'nes')[2])
+
+    def test_the_dreamcast_goes_by_its_screen_in_every_profile(self):
+        for sharp in (True, False):
+            _, _, cfg = self.start('flycast', 'dreamcast', sharp)
+            self.assertIn('global_core_options = "true"', cfg)
+            self.assertIn(f'video_smooth = "{str(sharp).lower()}"', cfg)
+            self.assertEqual((self.data/'core-options.cfg').read_text(), 'reicast_vblank_pacing = "enabled"\n')
+            self.assertNotIn('PSP rapide', self.said)
 
     def test_as_before_with_the_word(self):
         self.switch.write_text('origine\n')
