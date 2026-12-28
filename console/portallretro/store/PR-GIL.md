@@ -8,14 +8,17 @@ accepter séparément.
 
 | N° | Sujet | Branche du fork | Texte | État |
 |---|---|---|---|---|
-| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr4-xip |
-| 2 | Enceinte Bluetooth : deuxième enceinte, clé refusée, premier appel | `bt-speaker` | [PR-GIL-2-bluetooth.md](PR-GIL-2-bluetooth.md) | même image |
+| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | **prête à ouvrir** : la clé USB a été essayée sur le Tab5 (0.52.1, même code) |
+| 2 | Enceinte Bluetooth : deuxième enceinte, clé refusée, premier appel | `bt-speaker` | [PR-GIL-2-bluetooth.md](PR-GIL-2-bluetooth.md) | **prête à ouvrir** : premier appel essayé sur le Waveshare, le reste sur PC |
 | 3 | PortallRetro : fiche du Store pour le serveur 1.4 | `portallretro-server-1.4` | [PR-GIL-3-portallretro.md](PR-GIL-3-portallretro.md) | après la sortie du serveur 1.4 |
-| 4 | Clé Bluetooth perdue pendant le démarrage : Bluetooth et DevLink ne restent plus bloqués | `bt-dongle-lost` | [PR-GIL-4-dongle.md](PR-GIL-4-dongle.md) | même image que 1 et 2 |
-| 5 | Wi-Fi : la puce C6 ne s’endort plus entre deux paquets | `wifi-speed` | [PR-GIL-5-wifi.md](PR-GIL-5-wifi.md) | même image |
-| 6 | Affichage : une appli dessine droit dans l’écran, sans copie (s’appuie sur la [PR 150](https://github.com/giltal/ESP32_P4_Launcher/pull/150)) | `panel-surfaces` | [PR-GIL-6-affichage.md](PR-GIL-6-affichage.md) | même image |
-| 7 | Manette NVIDIA Shield : touches Home et Retour, et ordre des boutons | `pad-shield` | [PR-GIL-7-shield.md](PR-GIL-7-shield.md) | à essayer avec l’image 0.53.0-pr4-xip |
+| 4 | Clé Bluetooth perdue pendant le démarrage : Bluetooth et DevLink ne restent plus bloqués | `bt-dongle-lost` | [PR-GIL-4-dongle.md](PR-GIL-4-dongle.md) | **prête à ouvrir** : une première version essayée sur le Waveshare, celle-ci sur PC |
+| 5 | Wi-Fi : la puce C6 ne s’endort plus entre deux paquets | `wifi-speed` | [PR-GIL-5-wifi.md](PR-GIL-5-wifi.md) | attend un `ping` depuis Tower, launcher sur son accueil |
+| 6 | Affichage : une appli dessine droit dans l’écran, sans copie (s’appuie sur la [PR 150](https://github.com/giltal/ESP32_P4_Launcher/pull/150)) | `panel-surfaces` | [PR-GIL-6-affichage.md](PR-GIL-6-affichage.md) | attend les images par seconde sur 0.53.0 |
+| 7 | Manette NVIDIA Shield : touches Home et Retour, et ordre des boutons | `pad-shield` | [PR-GIL-7-shield.md](PR-GIL-7-shield.md) | attend l’essai de la touche Home avec l’image 0.53.0-pr4-xip |
 | 8 ? | Le programme du lanceur en PSRAM au lieu de la mémoire flash | à créer | à écrire | seulement si l’essai montre un vrai gain |
+
+Chaque branche est aussi fabriquée toute seule, pour les quatre images qui couvrent toutes ses cartes : branche
+`test/pr-each` du fork, workflow « Each pull request on its own ».
 
 Les PR 1, 2, 4, 5 et 7 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
 publique du serveur 1.4, et la 6 contient la PR 150, déjà ouverte chez Gil.

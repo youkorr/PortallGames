@@ -8,7 +8,7 @@ The C6 starts Wi-Fi in modem sleep, and only the ESP32-S31 takes it out of it (`
 
 - `lx_net` takes the C6 out of modem sleep once it knows its firmware, and again after each Wi-Fi restart.
 - Bluetooth on the C6 needs that sleep, esp_wifi aborts without it: `lx_net_bt_on(true)` now also comes before the C6's controller starts, for the Bluedroid host and for NimBLE. The start is refused if the C6 did not take the sleep. After an app the controller is only switched off, not freed, so the sleep then stays until the board restarts, as on 0.53.0. With a USB dongle the C6's Bluetooth is not used and nothing sleeps.
-- C6 firmware before 2.5.2 starts its Bluetooth by itself, and one that does not tell its version may: those are left as they start, and so is the 3.5" on esp_hosted 1.4.
+- C6 firmware before 2.5.2 starts its Bluetooth by itself, and one that does not tell its version may. So anything before 2.6 is left as it starts, and so is the 3.5" on esp_hosted 1.4.
 
 The radio stays on between two packets, so an idle board draws a little more. That matters on a battery; tell me if you would rather have it only while an app uses the network.
 

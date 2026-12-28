@@ -9,7 +9,8 @@ Three fixes for the Bluetooth speaker on a USB dongle, one commit each. The last
 
 **Tested**
 
-- @@BT@@
+- On my Waveshare 7B, with test builds of 0.52.0: "connect request failed" came up there at the start, which is how I found the second one. With its fix the speaker connects, with a TP-Link UB500 and with an ESP32 dongle.
+- The other two come from reading the code. I reproduced them on a PC only, not yet with two speakers or a second board.
 - On a PC, the real `lx_bt_speaker.c` with a simulated Bluedroid, dongle and speakers, in 13 situations: 0.53.0 fails in the cases above, this version passes them all. In that simulation the first call leaves 1.3 s after the start, 10.6 s with 0.53.0.
 - The family image `p4v1_sdio` and the ESP32-S31 launcher build. **Not run on an ESP32-S31**: there the first two fixes apply, and a failed call still reads "speaker not found".
 

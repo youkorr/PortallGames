@@ -17,7 +17,7 @@ Nothing changes for a dongle that answers.
 
 **Tested**
 
-- @@CLE@@
+- On my Waveshare 7B, with test builds of 0.52.0 and an ESP32 dongle (M5Stack Atom Lite): without the fix, DevLink no longer answered after a loss. With a first version of it, the dongle had been lost twice since power-on, it was back and DevLink answered. The version here has met a failing dongle on a PC only.
 - On a PC, the real code of `lx_bt.c` and `lx_bt_usb.c` with a simulated dongle and Bluedroid's waiting rules: unplugged, restarted or silent at eight different moments of the start, and later while the stack runs. When Bluedroid was already asking its questions, 0.53.0 stays blocked for good; this version answers DevLink and starts Bluetooth again. A dongle that is already silent before that is tried again later, as on 0.53.0.
 - The family image `p4v1_sdio` and the ESP32-S31 launcher build. The ESP32-S31 has its Bluetooth inside, so nothing changes there.
 
