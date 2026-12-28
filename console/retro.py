@@ -12,6 +12,7 @@ import time
 
 from PIL import ImageGrab
 
+from frames import Frames
 from library import APP
 
 NEUTRAL = bytes(16)
@@ -138,6 +139,7 @@ def field(value):
 class Retro:
     sharp = False   # the "Sharp" video profile (FINE)
     wide = False    # the "Full screen" picture format (WIDE)
+    frames = None   # says when the game draws (frames.py)
     sound = None    # RetroArch's options for a sound someone hears (salon/sound.py)
 
     def __init__(self, data, size):
@@ -161,8 +163,9 @@ class Retro:
     def screen(self):
         # No TCP X server or public VNC. Authorize clients with a per-session X cookie.
         auth = self.folder / "auth"
+        cookie = secrets.token_bytes(16)
         auth.write_bytes(b"\xff\xff" + field(b"") + field(b"") +
-                         field(b"MIT-MAGIC-COOKIE-1") + field(secrets.token_bytes(16)))
+                         field(b"MIT-MAGIC-COOKIE-1") + field(cookie))
         os.environ["XAUTHORITY"] = str(auth)
         w, h = self.size
         self.display = subprocess.Popen(
@@ -177,6 +180,10 @@ class Retro:
         self.conn = self.x.XOpenDisplay(self.name.encode())
         if not self.conn:
             raise OSError("Accès à l'écran virtuel")
+        try:
+            self.frames = Frames(int(number), cookie)
+        except OSError as err:      # pictures are then taken on our own clock
+            print("Images du jeu •", err, flush=True)
 
     def start(self, game):
         if not self.conn:
@@ -240,6 +247,9 @@ class Retro:
             if self.conn:
                 self.x.XCloseDisplay(self.conn)
                 self.conn = None
+            if self.frames:
+                self.frames.close()
+                self.frames = None
             if self.display:
                 terminate(self.display)
                 self.display.stdout.close()

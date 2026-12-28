@@ -21,8 +21,24 @@ class Audio:
 class Proc:
     pid = 1
     def poll(self): return None
+class Drawn:
+    """Says 60 times a second that the game has drawn a picture, as frames.py does."""
+    def __init__(self):
+        self.count = self.first = self.last = 0; self.ends = socket.socketpair(); self.ends[0].setblocking(False)
+        threading.Thread(target=self.draw, daemon=True).start()
+    def draw(self):
+        at = time.monotonic()
+        while True:
+            at += 1/60; time.sleep(max(0, at-time.monotonic())); self.ends[1].send(transport.struct.pack('<d', time.monotonic()))
+    def fileno(self): return self.ends[0].fileno()
+    def update(self, now):
+        try: news = self.ends[0].recv(8192)
+        except BlockingIOError: return
+        for at, in transport.struct.iter_unpack('<d', news): self.count += 1; self.first = self.last = at
+drawn = Drawn()
 class Fake:
     """A moving picture in place of RetroArch, with sound."""
+    frames = drawn
     def __init__(self, data, size): self.size, self.paused, self.audio, self.process, self.k = size, False, Audio(), Proc(), 0; self.sound_enabled = False; self.noise = Image.effect_noise(size, 60).convert('RGB')
     def start(self, game): self.started = time.monotonic()
     def stop(self): pass
@@ -74,5 +90,6 @@ if not caps: expect(not direct, 'panel pictures on a stock launcher')
 if os.getenv('PG_SAY'): print(out.getvalue(), file=sys.stderr)
 udp = 'par UDP' in out.getvalue()
 expect(udp != bool(os.getenv('PG_NO_UDP') or os.getenv('PORTALL_UDP') == '0'), 'answers by UDP: %s' % udp)
+if udp: expect('garde le rythme' in out.getvalue(), 'pictures without the rhythm')
 print(('FAIL ' if problems else 'OK   ')+f'{w}x{h} {"panel" if caps else "stock"} smooth {fps[0]:.0f}/s native {fps[1]:.0f}/s, longest wait {max(gaps)} ms', *problems, flush=True)
 sys.exit(bool(problems))

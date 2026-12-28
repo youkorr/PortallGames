@@ -15,3 +15,5 @@ g++ "${flags[@]}" -Dmain=app_main -c "$here/../main.cpp" -o "$out/main.o" &
 g++ "${flags[@]}" -c "$here/host.cpp" -o "$out/host.o"
 wait $!
 g++ "${flags[@]}" "$out/main.o" "$out/host.o" -ljpeg -lpthread -o "$out/app"
+g++ "${flags[@]}" "$here/clock.cpp" -o "$out/clock"
+"$out/clock"

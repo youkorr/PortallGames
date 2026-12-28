@@ -26,6 +26,7 @@ static inline bool pg_fast_heard(const uint8_t *h) {
 
 struct PgFast {
   uint32_t offer, number, count;
+  uint16_t received;  // pictures that have arrived whole since the session began (pg_clock.h)
   uint8_t slots[PG_KEPT][PG_SLOT];
 
   void answer(const uint8_t *data, unsigned len) {
@@ -33,9 +34,10 @@ struct PgFast {
     memset(slot,0,PG_SLOT);
     memcpy(slot,data,len);
   }
-  // PGU1, token, 0, number, count (little endian), the answers, the pads.
+  // PGU1, token, received, number, count (little endian), the answers, the pads.
   void encode(uint8_t *to, const uint8_t *report) {
-    const uint8_t head[8]={'P','G','U','1',(uint8_t)(offer>>16),(uint8_t)(offer>>24),0,0};
+    const uint8_t head[8]={'P','G','U','1',(uint8_t)(offer>>16),(uint8_t)(offer>>24),
+                             (uint8_t)received,(uint8_t)(received>>8)};
     ++number;
     memcpy(to,head,8);
     memcpy(to+8,&number,4);

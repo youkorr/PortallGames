@@ -207,6 +207,7 @@ class Datagrams(unittest.TestCase):
         self.assertEqual(offer[:8], transport.FAST)
         self.assertEqual(offer[12:], bytes(4))      # nothing follows: older apps step over it
         port, self.token = struct.unpack_from('<HH', offer, 8)
+        self.assertEqual(self.head(), transport.RHYTHMIC + bytes(transport.RULE) + bytes(6))
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.connect(('127.0.0.1', port))
         self.screen.sendall(b'W')
@@ -243,12 +244,12 @@ class Datagrams(unittest.TestCase):
         except socket.timeout:
             return None
 
-    def answer(self, count, token=None, number=None, pads=b'J' + bytes(81)):
+    def answer(self, count, token=None, number=None, pads=b'J' + bytes(81), arrived=0):
         self.number += 1
         slots = [b''] * 4
         for i in range(max(0, count - 4), count):
             slots[i % 4] = b'M' + transport.DETAIL.pack(i, 1, 2, 3, 4, 5)
-        self.udp.send(transport.REPORT.pack(b'PGU1', self.token if token is None else token, number or self.number, count)
+        self.udp.send(transport.REPORT.pack(b'PGU1', self.token if token is None else token, arrived, number or self.number, count)
                       + b''.join(s.ljust(23, b'\0') for s in slots) + pads)
 
     def test_one_datagram_makes_good_those_lost_before_it(self):

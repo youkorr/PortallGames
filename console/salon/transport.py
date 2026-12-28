@@ -2,15 +2,18 @@
 from collections import deque
 import math
 import os
+from pathlib import Path
 import secrets
 import select
 import socket
 import statistics
 import struct
 import time
-from PIL import Image
+from PIL import Image,ImageDraw
 import app
+from frames import SETTLE
 from players import OFFER
+from ui import font
 
 CLOCK=time.monotonic
 DETAIL=struct.Struct('<H5I')
@@ -48,6 +51,30 @@ SOUND=3856*50      # bytes a second of sound beside the pictures
 ROOM=.3            # of the budget, at least, however slow the Wi-Fi
 
 
+# The game's picture is taken when it has just been drawn. One that waited longer than this for the Wi-Fi gives way to the
+# next, which the game draws a moment later: every picture then takes about the same time to reach the panel.
+YOUNG=.007
+# One that is the same as the last one sent does not leave: many games draw 30 pictures a second, each shown twice. Still
+# ones leave at this pace: the launcher opens its menu when the app shows its next picture.
+STILL=.1
+# A picture that stays this much longer or shorter on the panel than in the game is a jerk the player may see. The board's
+# answers are not exact to the millisecond.
+JERK=.010
+# While this file says 1, everything goes as before version 1.5: to compare during a game. Two numbers in it set the app's
+# rule: how many pictures for one that comes too late, and the milliseconds a picture may wait more than the usual one.
+# A letter after them is drawn in the corner of the picture, to tell the player what is being compared.
+RHYTHM=Path('/tmp/pg-rythme')
+RULE=(12,20)
+
+# Offer of the game's rhythm (app 1.1.6), followed by its rule. The app answers 'C': each picture then says in the first two
+# bytes of its header when the game drew it, and the app shows it a constant time after that, whatever the Wi-Fi did
+# meanwhile. Its datagrams say how many pictures have arrived: those that wait their time on the board no longer keep the
+# next from leaving, and never more than LINK are on the Wi-Fi, where they would only wait behind each other.
+RHYTHMIC=b'\0\0\xff\xe4PGA\x07'
+LINK=2
+DEPTH=6                         # on their way or on the board: it holds four, and the one it has decoded
+
+
 # Offer of answers by UDP, followed by our port and a token for this session. An app that knows it
 # repeats its last answers and its pads in every datagram, so one lost on the Wi-Fi costs nothing:
 # by TCP each lost answer waits for the one before it to be sent again, and the game stood still for
@@ -55,7 +82,7 @@ ROOM=.3            # of the budget, at least, however slow the Wi-Fi
 # PORTALL_UDP=0 goes back to TCP. Older apps ignore both.
 FAST=b'\0\0\xff\xe4PG8\x05'
 HEARD=b'\0\0\xff\xe4PG9\x06'+bytes(8)
-REPORT=struct.Struct('<4sHxxII')
+REPORT=struct.Struct('<4sHHII')
 SLOT=1+DETAIL.size
 KEPT=4
 # Shown to the player as a pause; written in the log with what the link did meanwhile.
@@ -70,6 +97,13 @@ def budget(size):
     w,h=size
     kio=BUDGET_KIO.get((w,h)) or BUDGET_KIO.get((h,w))
     return kio*1024 if kio else int(w*h*BUDGET_PER_PIXEL)
+
+
+def mark(im,letter):
+    size=im.height//8
+    d=ImageDraw.Draw(im)
+    d.rectangle((0,0,size,size),"#101a2d")
+    d.text((size//2,size//2),letter,"white",font(size*3//4,True),"mm")
 
 
 def panel_picture(im,size,turn):
@@ -121,6 +155,9 @@ class Pace:
         self.speed=0          # of the Wi-Fi, bytes a second; 0: not known yet
         self.share=1.0        # of the budget, what the Wi-Fi leaves a picture
         self.quiet=0          # blocks of sound lost on Tower at the last report
+        self.before=None      # when the game drew the last picture, and when the board answered for it
+        self.jerks=0          # pictures that stayed much longer or shorter than in the game
+        self.ages=[]          # from the game's drawing to the board's answer
 
     def received(self,length,micros,fps):
         """The board took this long to receive a picture: what may the next ones weigh?"""
@@ -171,12 +208,20 @@ class Pace:
         else:
             self.light=0
 
-    def record(self,stamp,begin,captured,encoded,length,details,lost=0):
+    def record(self,stamp,begin,captured,encoded,length,details,lost=0,drawn=0,shown=None,note=str):
+        """drawn: when the game drew it. shown: when the board showed it, in quarters of a millisecond on 16 bits."""
         self.adapt(stamp-begin)
         if self.start is None:
             self.start=stamp
             return
         self.rows.append((stamp-begin,captured-begin,encoded-captured,stamp-encoded,length,details))
+        if drawn:
+            if self.before and (shown is None)==(self.before[2] is None):
+                step=drawn-self.before[0]
+                stay=stamp-self.before[1] if shown is None else (shown-self.before[2]&0xffff)/4000
+                self.jerks+=0<step<STILL and abs(stay-step)>JERK
+            self.before=drawn,stamp,shown
+            self.ages.append(stamp-drawn)
         span=stamp-self.start
         if span<5:
             return
@@ -192,13 +237,132 @@ class Pace:
         print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio{cap} '
               f'capture_ms={ms(capture):.1f} jpeg_ms={ms(jpeg):.1f} trajet_ms={ms(trip):.1f} '
               f'cycle_P95_ms={p95:.1f}'+(f' sautees={len(extra)-len(shown)}' if shown else '')
-              +(f' son_perdu_ms={(lost-self.quiet)*20}' if lost>self.quiet else ''),flush=True)
+              +(f' son_perdu_ms={(lost-self.quiet)*20}' if lost>self.quiet else '')
+              +(f' retard_ms={ms(self.ages):.0f} a-coups={self.jerks/span:.1f}/s' if self.ages else '')
+              +note(),flush=True)
         self.quiet=lost
         if shown:
             v=tuple(statistics.mean(col)/1000 for col in zip(*shown))
             print('P4 • réception %.2f • file %.2f • JPEG %.2f • attente %.2f • présentation %.2f ms'%v,flush=True)
         self.start=stamp
         self.rows.clear()
+        self.ages.clear()
+        self.jerks=0
+
+
+class Shutter:
+    """Decides when a picture of the game is taken: just after the game has drawn it, so that each one is as old as the
+    others when it leaves. Without the drawing's events (frames.py), or while RHYTHM says 1: on our own clock, as before."""
+    def __init__(self,frames,fps,now):
+        self.frames=frames
+        self.fps=fps
+        self.pause=1/(fps+.5) if fps else 0
+        self.due=self.last=0
+        self.taken=self.sent=None       # the number of the game's picture looked at last, and the pixels sent last
+        self.drawn=0                    # when the game drew the picture taken last
+        self.pairs=deque(maxlen=60)     # for two pictures drawn one after the other: were they the same?
+        self.pace=0                     # pictures drawn a second, the same ones included
+        self.counted=frames.count if frames else 0
+        self.blind=0
+        self.early=False
+        self.looked=now
+        self.held=False
+        self.rule=RULE
+        self.settings()
+
+    def settings(self):
+        try:
+            said=RHYTHM.read_text().split()
+        except OSError:
+            said=[]
+        self.letter=said.pop() if said and len(said[-1])==1 and said[-1].isupper() else ''
+        self.held=said==['1']
+        self.rule=(tuple(min(99,int(n)) for n in said) if len(said)==2 and all(n.isdigit() for n in said) else RULE)
+
+    @property
+    def ours(self):
+        return not self.frames or self.held
+
+    def open(self,now,waited):
+        """Is there a picture to take? waited: the Wi-Fi was full since the last one."""
+        frames=self.frames
+        if frames:
+            frames.update(now)
+        if now-self.looked>1:
+            if frames:
+                self.pace=(frames.count-self.counted)/(now-self.looked)
+                self.counted=frames.count
+            self.looked=now
+            self.settings()
+        if self.ours:
+            return now>=self.due
+        if now-self.last>STILL:
+            return True
+        if frames.count==self.taken or now-frames.last<SETTLE:
+            return False
+        if now<self.due-.008:
+            self.early=True                 # the rate asked for is lower than the game's
+            return False
+        # The next picture of a slower game is further away.
+        young=YOUNG*min(2,60/self.game) if self.game else YOUNG
+        return now-frames.first<young or not (waited or self.early)
+
+    def wait(self,now):
+        """How long nothing can happen but an event."""
+        if self.ours:
+            return max(0,self.due-now)
+        settled=self.frames.last+SETTLE-now
+        return settled if settled>0 else max(.001,self.last+STILL-now)
+
+    def new(self,im,now,asked):
+        """A picture was taken at this time: is it worth sending? The player has it already when it is the same."""
+        frames=self.frames
+        self.early=False
+        if frames:
+            self.drawn=frames.first
+        if self.ours:
+            self.last,self.due=now,app.next_frame(now,self.fps)
+            self.taken=self.sent=None
+            return True
+        pixels=im.tobytes()
+        same=pixels==self.sent
+        if self.taken==frames.count:
+            # It changed and nobody said so, more than an overlay of ours can: this game draws in a way we do not see.
+            self.blind+=not same and not asked
+            if self.blind>10:
+                print("Images du jeu • dessin invisible, horloge de Tower",flush=True)
+                self.frames=None
+                self.drawn=0
+        else:
+            self.blind=0
+            if self.taken is not None and frames.count-self.taken==1:
+                self.pairs.append(same)
+        self.taken=frames.count
+        if same and now-self.last<STILL and not asked:
+            return False
+        self.sent=pixels
+        self.last,self.due=now,max(self.due,now-self.pause)+self.pause
+        return True
+
+    @property
+    def stamp(self):
+        """For the app: when the game drew this picture, in quarters of a millisecond on 16 bits. 0: show it at once."""
+        return 0 if self.held or not self.drawn else int(self.drawn*4000)&0xffff or 1
+
+    @property
+    def game(self):
+        """Different pictures the game draws in a second, 0 when that is not known."""
+        return self.pace*(1-sum(self.pairs)/len(self.pairs)) if len(self.pairs)>19 and not self.held else 0
+
+    def rate(self):
+        """Pictures a second to share the Wi-Fi between: a game that draws 30 leaves room for finer ones."""
+        most=self.fps or 60
+        return min(most,max(40,self.game)) if self.game else most
+
+    def note(self):
+        """For the log: the game's own rate, and what differs from the usual."""
+        return ((f' jeu={self.game:.0f}/s' if self.game else '')
+                +(' rythme=avant' if self.held else '' if self.rule==RULE else ' rythme=%d/%d'%self.rule))
 
 
 class Fast:
@@ -210,14 +374,15 @@ class Fast:
         self.udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self.udp.bind((sock.getsockname()[0],0))
         self.udp.setblocking(False)
-        self.number=0
+        self.number=self.arrived=0
         self.heard=False
 
     def offer(self):
         return FAST+struct.pack('<HH',self.udp.getsockname()[1],self.token)+bytes(4)
 
     def read(self):
-        """What has arrived, oldest first, without the late and the foreign: (count, answers, pads)."""
+        """What has arrived, oldest first, without the late and the foreign: (count, answers, pads). arrived: the pictures
+        that are no longer on the Wi-Fi, for an app that says it."""
         news=[]
         while True:
             try:
@@ -226,10 +391,11 @@ class Fast:
                 return news
             if len(data)!=REPORT.size+KEPT*SLOT+82 or host!=self.peer:
                 continue
-            magic,token,number,count=REPORT.unpack_from(data)
+            magic,token,arrived,number,count=REPORT.unpack_from(data)
             if magic!=b'PGU1' or token!=self.token or number<=self.number:
                 continue
             self.number=number
+            self.arrived=arrived
             slots=[data[REPORT.size+i*SLOT:][:SLOT] for i in range(KEPT)]
             news.append((count,slots,data[-82:]))
 
@@ -325,28 +491,34 @@ def exchange(sock,session,fast):
     sock.sendall(TURNED)
     if fast:
         sock.sendall(fast.offer())
+        sock.sendall(RHYTHMIC+bytes(RULE)+bytes(6))
     waits=[sock,fast.udp] if fast else [sock]
     # Answers counted since the session began: all of them, and those that came by TCP. Until HEARD
     # reaches the app they come both ways, and the second to arrive is dropped.
     done=by_tcp=0
     pauses=Pauses(sock)
     window=1
+    rhythmic=False      # the app keeps the game's rhythm
+    rule=RULE
     turn=None
     flight=deque()
     number=0
-    due=last=0
+    last=0
     last_pad=last_ack=CLOCK()
-    pace=None
+    waited=False
+    pace=shutter=None
     fps=app.rate()
 
     def answered(details):
         nonlocal last_ack
-        serial,begin,captured,encoded,length,measure,launch=flight.popleft()
-        times=None
+        serial,begin,captured,encoded,length,measure,launch,drawn=flight.popleft()
+        times=shown=None
         if details[:1]==b'M':
             ref,*times=DETAIL.unpack(details[1:])
             if ref!=serial:
                 raise ValueError('Confirmation P4 décalée')
+            if rhythmic:
+                shown,times[4]=times[4]>>16,times[4]&0xffff
         if launch and session.pending:
             session.launch()
         stamp=CLOCK()
@@ -356,14 +528,20 @@ def exchange(sock,session,fast):
         if measure is not None and measure is pace:
             shift=start-begin
             if times:
-                pace.received(length,times[0],fps)
+                pace.received(length,times[0],shutter.rate())
             pace.record(stamp,start,captured+shift,encoded+shift,length,times,
-                        session.retro.audio.lost if session.retro.sound_enabled else 0)
+                        session.retro.audio.lost if session.retro.sound_enabled else 0,drawn,shown,shutter.note)
         if measure is not None:
             pauses.answered(stamp,max(start,encoded),fast and fast.heard)
         else:
             pauses.begin()
         last_ack=stamp
+
+    def room():
+        """May another picture leave?"""
+        if live and rhythmic and fast.heard and not shutter.held:
+            return len(flight)<DEPTH and (number-fast.arrived)&0xffff<LINK
+        return len(flight)<window
 
     while True:
         session.tick()
@@ -374,17 +552,31 @@ def exchange(sock,session,fast):
             raise TimeoutError('P4 sans réponse')
         live=session.game and not session.retro.paused
         if not live:
-            pace=None
-            due=0
+            pace=shutter=None
         elif pace is None:
             pace=Pace()
             fps=app.rate()
-        if len(flight)<window and (session.dirty or (live and now>=due)):
-            im=panel_picture(session.render(),getattr(session,'panel',None),turn)
+            shutter=Shutter(getattr(session.retro,'frames',None),fps,now)
+        free=room()
+        waited|=not free
+        ready=live and shutter.open(now,waited)
+        if live and rhythmic and shutter.rule!=rule:
+            rule=shutter.rule
+            sock.sendall(RHYTHMIC+bytes(rule)+bytes(6))
+        if free and (session.dirty or ready):
+            asked=session.dirty
+            waited=False
+            im=session.render()
+            if live and not shutter.new(im,now,asked):
+                continue
+            if live and shutter.letter:
+                mark(im,shutter.letter)
+            im=panel_picture(im,getattr(session,'panel',None),turn)
             captured=CLOCK()
             packet=app.picture(im,number,pace.q if live else 91,bool(live and pace.tight))
             if live:
-                packet=packet[:3]+b'\xd1'+packet[4:]
+                stamp=shutter.stamp if rhythmic and fast.heard else 0
+                packet=struct.pack('<HBB',stamp,packet[2],0xd1)+packet[4:]
             encoded=CLOCK()
             if live:
                 pace.fit(len(packet)-16,budget(im.size))
@@ -393,21 +585,21 @@ def exchange(sock,session,fast):
             # Start the game once only, after the first picture that shows it starting.
             launch=session.pending is not None and not any(f[6] for f in flight)
             flight.append((number%1024,now,captured,encoded,len(packet)-16,
-                           pace if live and session.tracked else None,launch))
-            due=app.next_frame(now,fps) if live else 0
+                           pace if live and session.tracked else None,launch,shutter.drawn if live else 0))
             last=CLOCK()
             number+=1
         elif not flight and not live and now-last>=3:
             sock.sendall(struct.pack('<HBBHHHHI',0,255,0,0,0,0,0,0))
             last=CLOCK()
-        delay=max(0,due-CLOCK()) if live and len(flight)<window else .1
+        delay=shutter.wait(CLOCK()) if live and room() else .1
         # The main thread serializes JPEG and PCM writes, never mixing headers.
         if live and session.retro.sound_enabled:
             packet=session.retro.audio.pop()
             if packet:
                 sock.sendall(packet)
             delay=min(delay,.009)
-        ready=select.select(waits,[],[],delay)[0]
+        events=[shutter.frames] if live and shutter.frames else []
+        ready=select.select(waits+events,[],[],delay)[0]
         if fast and fast.udp in ready:
             for count,slots,pads in fast.read():
                 if not fast.heard:
@@ -449,6 +641,9 @@ def exchange(sock,session,fast):
         elif key==b'W':
             window=IN_FLIGHT
             print('PG2 •',{2:'deux',3:'trois'}[window],'images en vol',flush=True)
+        elif key==b'C' and fast:
+            rhythmic=True
+            print("PG2 • l'appli garde le rythme du jeu",flush=True)
         elif key==b'O':
             turn=app.read(sock,1)[0]
             if turn not in range(4):

@@ -27,6 +27,7 @@
 #ifdef PG_ONE
 #include "pg_time.h"
 #include "fast.h"
+#include "pg_clock.h"
 #endif
 
 
@@ -603,21 +604,25 @@ static int touches(const papp_if_net_t *net, papp_sock_t *s, bool *failed) {
 // board's TCP window fills and the add-on waits ("panel wait" in its stats).
 // The reader only reads: whole packets go into SLOTS buffers, in order, and
 // the main thread decodes, draws, plays and sends the touches meanwhile.
-static const int SLOTS = 4;
+// Sound has small buffers of its own: it never takes a picture's place.
+static const int SLOTS = 4, SOUNDS = 4, ITEMS = SLOTS + SOUNDS;
+static const size_t SOUND_MAX = 8192;
 struct Item {
   uint8_t slot, type;  // type CLOSED: the reader stopped (closed or failed)
   uint16_t x, y, w, h;
   uint32_t len;
 #ifdef PG_ONE
   PgTimes times;
+  uint16_t stamp;  // when the game drew it, 0: not said (pg_clock.h)
+  int64_t drawn;
 #endif
 };
 static const uint8_t CLOSED = 0xEE;
-static uint8_t *slot_mem[SLOTS];
+static uint8_t *slot_mem[ITEMS];
 struct Reader {
   const papp_if_net_t *net;
   papp_sock_t *sock;
-  papp_queue_t *free_q, *ready_q;
+  papp_queue_t *free_q[2], *ready_q;  // free: the large buffers, the small ones
   bool stop;  // atomic
 #ifdef PG_ONE
   uint32_t team;
@@ -626,9 +631,15 @@ struct Reader {
   uint32_t turned;  // and those of a panel turned by a quarter
   uint32_t fast;    // the add-on's offer of answers by UDP, 0 without
   uint32_t fast_heard;  // it receives them
+  uint32_t clock;   // the add-on's offer of a clock and its rule, 0 without
+  uint32_t received;  // pictures that have arrived whole
 #endif
   uint32_t heard;  // atomic, papp_time_us() cut to 32 bits: RV32 reads 64 in two halves
 };
+
+static void give_back(Reader *r, uint8_t slot) {
+  papp_queue_send(r->free_q[slot >= SLOTS], &slot, 0);
+}
 
 // Reads exactly len bytes into to (NULL: drops them). False: closed, failed
 // or told to stop.
@@ -671,10 +682,12 @@ static int reader_main(void *arg) {
     if (pg_turned_offer(header)) __atomic_store_n(&r->turned,1,__ATOMIC_RELEASE);
     if (const uint32_t offer=pg_fast_offer(header)) __atomic_store_n(&r->fast,offer,__ATOMIC_RELEASE);
     if (pg_fast_heard(header)) __atomic_store_n(&r->fast_heard,1,__ATOMIC_RELEASE);
+    if (const uint32_t offer=pg_clock_offer(header)) __atomic_store_n(&r->clock,offer,__ATOMIC_RELEASE);
     if (it.type == TYPE_JPEG && header[3] == 0xd1) {
       it.times.active = true;
       it.times.id = (uint16_t)(packed & 1023);
       it.times.header = r->heard;
+      it.stamp = (uint16_t)(header[0] | header[1] << 8);
     }
 #endif
     if (it.type == TYPE_PCM && (it.w != 2 || it.h != 48000 || it.len % 4)) break;
@@ -687,17 +700,20 @@ static int reader_main(void *arg) {
     }
     uint8_t slot;
     bool got = false;
-    while (!__atomic_load_n(&r->stop, __ATOMIC_ACQUIRE) && !(got = papp_queue_recv(r->free_q, &slot, 100)))
+    papp_queue_t *from = r->free_q[it.type == TYPE_PCM && it.len <= SOUND_MAX];
+    while (!__atomic_load_n(&r->stop, __ATOMIC_ACQUIRE) && !(got = papp_queue_recv(from, &slot, 100)))
       ;
     if (!got)
       break;
     if (!read_exact(r, slot_mem[slot], it.len)) {
-      papp_queue_send(r->free_q, &slot, 0);
+      give_back(r, slot);
       break;
     }
 #ifdef PG_ONE
     if (it.times.active)
       it.times.payload = r->heard;
+    if (it.type == TYPE_JPEG)
+      __atomic_add_fetch(&r->received, 1, __ATOMIC_RELEASE);
 #endif
     it.slot = slot;
     papp_queue_send(r->ready_q, &it, PAPP_WAIT_FOREVER);
@@ -745,12 +761,15 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
   r.turned = 0;
   r.fast = 0;
   r.fast_heard = 0;
+  r.clock = 0;
+  r.received = 0;
 #endif
   r.heard = (uint32_t)papp_time_us();
-  r.free_q = papp_queue_create(SLOTS, 1);
-  r.ready_q = papp_queue_create(SLOTS + 1, sizeof(Item));  // + the CLOSED
-  for (uint8_t i = 0; i < SLOTS; i++)
-    papp_queue_send(r.free_q, &i, 0);
+  r.free_q[0] = papp_queue_create(SLOTS, 1);
+  r.free_q[1] = papp_queue_create(SOUNDS, 1);
+  r.ready_q = papp_queue_create(ITEMS + 1, sizeof(Item));  // + the CLOSED
+  for (uint8_t i = 0; i < ITEMS; i++)
+    give_back(&r, i);
   papp_thread_cfg_t cfg{};
   cfg.name = "portall_rx";
   cfg.stack_size = 8192;
@@ -758,7 +777,8 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
   cfg.core = -1;
   papp_thread_t *reader = papp_thread_create(reader_main, &r, &cfg);
   if (!reader) {
-    papp_queue_destroy(r.free_q);
+    papp_queue_destroy(r.free_q[0]);
+    papp_queue_destroy(r.free_q[1]);
     papp_queue_destroy(r.ready_q);
     return false;
   }
@@ -772,15 +792,29 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
   // owed: the picture in the buffer is decoded and not answered yet.
   bool window = false, owed = false;
   const uint8_t skipped = 'R';
+  // clocked: pictures that have arrived wait in line, and each is shown a
+  // constant time after the game drew it.
+  bool clocked = false;
+  uint32_t rule = 0;
+  PgClock rhythm;
+  Item line[SLOTS];
+  int waiting = 0;
+  int64_t show_at = 0;  // the decoded one
+  int64_t last_told = 0;
   // Each picture's answer: by TCP until the add-on hears the datagrams, and
   // by UDP from its offer on.
   PgFast fast{};
   bool heard = false;
   uint8_t state[PG_REPORT_SIZE] = {};
+  auto tell = [&] {
+    fast.received = (uint16_t)__atomic_load_n(&r.received, __ATOMIC_ACQUIRE);
+    send_fast(fast, state);
+    last_told = papp_time_us();
+  };
   auto answer = [&](const uint8_t *data, unsigned len) {
     fast.answer(data, len);
     if (outbox.udp)
-      send_fast(fast, state);
+      tell();
     return heard || send_all(net, s, data, len);
   };
 #endif
@@ -790,10 +824,50 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
   while (!failed && !closed && !(quit = papp_exit_requested())) {
     // Everything that has arrived, so the rectangles of one picture are
     // presented together; wait a little when nothing has.
-    Item got[SLOTS + 1];
+    Item got[ITEMS + 1];
     int n = 0;
+#ifdef PG_ONE
+    if (clocked) {
+      // Sound is played as it comes. Until the decoded picture's time, or until
+      // something arrives when there is none.
+      const int64_t left = show_at - papp_time_us();
+      uint32_t pause = !changed ? (waiting ? 0 : 4) : left < 1000 ? 0 : left < 4000 ? (uint32_t)(left / 1000) : 4;
+      Item it;
+      while (n + waiting < ITEMS && papp_queue_recv(r.ready_q, &it, pause)) {
+        pause = 0;
+        if (it.type != TYPE_JPEG) {
+          got[n++] = it;
+          continue;
+        }
+        if (it.stamp) {
+          const int64_t now = papp_time_us();
+          it.drawn = rhythm.arrived(it.stamp, now - (uint32_t)((uint32_t)now - it.times.payload));
+        }
+        line[waiting++] = it;
+      }
+      if (outbox.udp && fast.received != (uint16_t)__atomic_load_n(&r.received, __ATOMIC_ACQUIRE))
+        tell();  // the add-on sends the next one when this one is no longer on the Wi-Fi
+      if (!changed && waiting) {
+        // After a silence several come at once: those whose time has passed
+        // when the next one's comes too would only hold it back.
+        int first = 0;
+        const int64_t ready = papp_time_us() + rhythm.spent;
+        while (first + 1 < waiting && line[first].stamp && line[first + 1].stamp &&
+               rhythm.at(line[first + 1].drawn) <= ready) {
+          give_back(&r, line[first++].slot);
+          stat.dropped++;
+          if (!answer(&skipped, 1))
+            failed = true;
+        }
+        got[n++] = line[first++];
+        waiting -= first;
+        for (int i = 0; i < waiting; i++)
+          line[i] = line[first + i];
+      }
+    } else
+#endif
     if (papp_queue_recv(r.ready_q, &got[0], changed ? 0 : 4))
-      for (n = 1; n < SLOTS + 1; n++) {
+      for (n = 1; n < ITEMS + 1; n++) {
 #ifdef PG_ONE
         // With a window every picture is shown, in its turn: there are never
         // more waiting than the window, and one skipped was sent for nothing.
@@ -825,6 +899,15 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
       if (!send_all(net, s, &yes, 1))
         failed = true;
       window = true;
+    }
+    if (const uint32_t offer = __atomic_load_n(&r.clock, __ATOMIC_ACQUIRE); offer != rule && window && outbox.udp) {
+      const uint8_t yes = 'C';
+      if (!rule && !send_all(net, s, &yes, 1))
+        failed = true;
+      rule = offer;
+      clocked = true;
+      rhythm.part = (offer & 255) > 1 ? (int)(offer & 255) : 12;
+      rhythm.room = (int)(offer >> 8 & 255) * 1000;
     }
     // Panel pictures: offered before any picture, so nothing decoded is lost
     // when the surface becomes the panel.
@@ -872,7 +955,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
           closed = true;
       }
       if (closed) {  // no surface: nothing to draw into
-        papp_queue_send(r.free_q, &it.slot, 0);
+        give_back(&r, it.slot);
         continue;
       }
 #endif
@@ -885,8 +968,11 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
           if (draw_jpeg(slot_mem[it.slot], it.len, it.x, it.y, it.w, it.h)) {
 #ifdef PG_ONE
             pending = it.times;
-            if (pending.active)
+            if (pending.active) {
               pending.decoded = (uint32_t)papp_time_us();
+              rhythm.decoded((uint32_t)(pending.decoded - pending.begin));
+            }
+            show_at = it.stamp ? rhythm.at(it.drawn) : 0;
             owed = true;
 #endif
             changed = true;
@@ -904,7 +990,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
         }
       } else
         play(slot_mem[it.slot], it.len, it.w ? it.w : 1, it.h ? it.h : 48000);
-      papp_queue_send(r.free_q, &it.slot, 0);
+      give_back(&r, it.slot);
     }
     int64_t now = papp_time_us();
     stats_tick(now, papp_queue_count(r.ready_q));
@@ -913,6 +999,8 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
     // The launcher itself waits for the panel (lock() after a present), so a
     // decoded picture never has to wait here, where a newer one replaced it.
     due = due || window;
+    if (clocked && show_at - now >= 1000)
+      due = false;
 #endif
     if (changed && due) {
       int64_t t = papp_time_us();
@@ -922,7 +1010,7 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
       stat.presents++;
 #ifdef PG_ONE
       uint8_t ack[23];
-      unsigned len = pending.encode(ack, (uint32_t)t, (uint32_t)locked);
+      unsigned len = pending.encode(ack, (uint32_t)t, (uint32_t)locked, clocked);
       pending.active = false;
       // Without a window every present is answered, as before.
       if ((owed || !window) && !answer(ack,len)) failed=true;
@@ -945,9 +1033,13 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
     team=__atomic_load_n(&r.team,__ATOMIC_ACQUIRE)!=0;
 #endif
     const int bytes=pg_report(state,team);
+#ifdef PG_ONE
+    if (heard && last_told > last_pad && !memcmp(prior, state, bytes))
+      last_pad = last_told;  // the datagram of an answer had the pads too
+#endif
     if(!outbox_busy() && (now-last_pad>=pad_pause(now-answered) || (now-last_pad>=8000 && memcmp(prior,state,bytes)))){
 #ifdef PG_ONE
-      if(outbox.udp) send_fast(fast,state);
+      if(outbox.udp) tell();
       if(!heard)
 #endif
       if(!send_all(net,s,state,bytes)) failed=true;
@@ -1008,8 +1100,9 @@ static bool serve(const papp_if_net_t *net, papp_sock_t *s,
   while (!papp_thread_join(reader, 20, NULL))
     while (papp_queue_recv(r.ready_q, &it, 0))
       if (it.type != CLOSED)
-        papp_queue_send(r.free_q, &it.slot, 0);
-  papp_queue_destroy(r.free_q);
+        give_back(&r, it.slot);
+  papp_queue_destroy(r.free_q[0]);
+  papp_queue_destroy(r.free_q[1]);
   papp_queue_destroy(r.ready_q);
   outbox_close();
   if (outbox.udp)
@@ -1049,7 +1142,7 @@ static bool run_session(const papp_if_net_t *net, papp_sock_t *s, const papp_add
 }
 
 static void free_slots() {
-  for (int i = 0; i < SLOTS; i++)
+  for (int i = 0; i < ITEMS; i++)
     if (slot_mem[i]) {
       papp_free(slot_mem[i]);
       slot_mem[i] = NULL;
@@ -1073,9 +1166,11 @@ int main(int, char **) {
     papp_ui_message(PG_NAME, "This launcher has no network service.");
     return -1;
   }
-  for (int i = 0; i < SLOTS; i++)
-    if (!(slot_mem[i] = (uint8_t *)papp_alloc(PAYLOAD_MAX, PAPP_MEM_LARGE, 64)))
+  for (int i = 0; i < ITEMS; i++)
+    if (!(slot_mem[i] = (uint8_t *)papp_alloc(i < SLOTS ? PAYLOAD_MAX : SOUND_MAX, PAPP_MEM_LARGE, 64))) {
+      free_slots();
       return -1;
+    }
   fill(0, 0, W, H, BG);
 #ifdef PG_ONE
   centred(H / 2, "Wi-Fi ...", false, INK);
