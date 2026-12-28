@@ -167,17 +167,32 @@ class Psp(Filter):
         other = self.data/'other'
         folder = other/'PSP/Cheats'
         folder.mkdir(parents=True)
-        (folder/'ULUS10025.ini').write_text('\ufeff\n')      # as the emulator makes it
-        (folder/'UCES00001.ini').write_text('_S UCES-00001\n_C0 mine\n_L 0x20000000 0x00000000\n')
-        (folder/'ULES00125.ini').write_text(psp.MARK+'\nold\n')
-        psp.options(other)
-        self.assertEqual({p.parent for p in other.rglob('*.ini')}, {folder})
-        self.assertIn('mine', (folder/'UCES00001.ini').read_text())
-        for number in ('ULES-00125', 'ULUS-10025'):
-            self.assertEqual((folder/(number.replace('-', '')+'.ini')).read_text(), psp.code(number))
+        pure = folder/'UCES00001.ini'
+        for before in ('\ufeff\n', psp.MARK+'\nold\n'):          # the first is as the emulator makes it
+            pure.write_text(before)
+            psp.options(other)
+            self.assertEqual(pure.read_text(), psp.code('UCES-00001'))
+        pure.write_text(psp.MARK+'\nold\n')
         with patch.object(Path, 'write_text', side_effect=PermissionError('no')), redirect_stdout(io.StringIO()) as out:
             self.assertEqual(psp.options(other), psp.OPTIONS)       # the game starts all the same
-        self.assertIn('ULES00125.ini', out.getvalue())
+        self.assertIn('UCES00001.ini', out.getvalue())
+        mine = '_S UCES-00001\n_C0 mine\n_L 0x20000000 0x00000000\n'
+        pure.write_text(mine)
+        psp.options(other)
+        self.assertEqual(pure.read_text(), mine)
+        self.assertEqual(list(other.rglob('*.ini')), [pure])
+
+    def test_the_code_that_slowed_a_game_is_taken_back(self):
+        folder = self.saves/'PPSSPP/PSP/Cheats'
+        folder.mkdir(parents=True)
+        ours, mine, empty = (folder/n for n in ('ULES00125.ini', 'ULUS10025.ini', 'UCES00001.ini'))
+        code = '_S ULES-00125\n_G Burnout Legends\n_C1 60 FPS\n_L 0x200555D0 0x00000000\n'
+        ours.write_text(psp.MARK+'\n'+code)
+        mine.write_text(code)
+        for _ in range(2):
+            psp.options(self.saves)
+            self.assertEqual((ours.read_text(), mine.read_text()), (psp.MARK+'\n', code))
+        self.assertEqual(empty.read_text(), psp.code('UCES-00001'))
 
     def run_code(self, number, memory):
         """The two kinds of lines our codes are made of, as the emulator reads them."""
@@ -198,11 +213,9 @@ class Psp(Filter):
         return written
 
     def test_only_the_known_version_changes(self):
-        for state, last in ((0, 0x14800003), (0x100, 0x16200003)):
-            game = {0x555d0: 0x14a00003, 0x24a7fc: 0x3c043f80, 0xf380: 0x14800003, 0x441740: state}
-            self.assertEqual(self.run_code('ULES-00125', game), {0x555d0: 0, 0x24a7fc: 0x3c043f00, 0xf380: last})
-            self.assertEqual(self.run_code('ULES-00125', game), {0xf380: last})      # it is read again, all along
-        self.assertEqual(self.run_code('UCES-00001', {0x6509c: 0x1480fffb}), {0x6509c: 0})
+        game = {0x6509c: 0x1480fffb}
+        self.assertEqual(self.run_code('UCES-00001', game), {0x6509c: 0})
+        self.assertEqual(self.run_code('UCES-00001', game), {})         # it is read again, all along
         for number in psp.CODES:
             self.assertEqual(self.run_code(number, {}), {}, number)
 

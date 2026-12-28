@@ -14,6 +14,7 @@ import struct
 import time
 from PIL import Image,ImageChops,ImageDraw
 import app
+from between import Flow
 from frames import SETTLE
 from players import OFFER
 from ui import font
@@ -89,12 +90,14 @@ GRID=128,75                     # points compared
 # A picture that stays this much longer or shorter on the panel than in the game is a jerk the player may see. The board's
 # answers are not exact to the millisecond.
 JERK=.010
+# The quality the Wi-Fi must allow 60 times a second to compute pictures between the game's (between.py): to go on, to begin.
+ENOUGH=30,36
 # While this file says 1, everything goes as before version 1.5: to compare during a game. Two numbers in it set the app's
 # rule: how many pictures for one that comes too late, and the milliseconds a picture may wait more than the usual one.
 # The word image: pictures as before version 1.5, with the usual JPEG tables and without the filter of edges.py.
 # The word reserve: they leave as much of the Wi-Fi unused as they did before SHARE and LEAST had their present values.
-# The word envoi: they leave as they did when LINK was 2 and YOUNG the same for every app. The word tour: that way and the
-# present one take turns, two lines of the log each.
+# The word envoi: they leave as they did when LINK was 2 and YOUNG the same for every app.
+# The word sans: without the pictures of between.py. The word tour: without and with them take turns, two lines of the log each.
 # A letter at the end is drawn in the corner of the picture, to tell the player what is being compared.
 RHYTHM=Path('/tmp/pg-rythme')
 RULE=(12,20)
@@ -426,6 +429,10 @@ class Shutter:
         self.way=''                     # the word about how they leave
         self.former=False               # they leave as before
         self.lines=0                    # of the log, since that word
+        self.noted=now                  # when the last one was written
+        self.flow=Flow()                # pictures between the game's
+        self.bare=False                 # without them
+        self.roomy=False                # the Wi-Fi is good enough for them
         self.rule=RULE
         self.settings()
 
@@ -441,14 +448,25 @@ class Shutter:
         self.plain=word=='image'
         self.wide=word=='reserve'
         self.part,self.least=EARLIER.get(word,(SHARE,LEAST))
-        way=next((w for w in said if w in ('envoi','tour')),'')
+        way=next((w for w in said if w in ('envoi','sans','tour')),'')
         if way:
             said.remove(way)
         if way!=self.way:
             self.way,self.lines=way,0
-            self.former=way=='envoi'
+            self.former,self.bare=way=='envoi',way in ('sans','tour')
         self.held=said==['1']
         self.rule=(tuple(min(99,int(n)) for n in said) if len(said)==2 and all(n.isdigit() for n in said) else RULE)
+
+    @property
+    def badge(self):
+        """What to write in the corner: the letter of the file, or 60 while the word tour shows computed pictures."""
+        return self.letter or '60' if self.way=='tour' and self.flow.late else self.letter
+
+    def choose(self):
+        """Are pictures computed between the game's?"""
+        able=self.flow.engine.ready and self.roomy and not (self.ours or self.bare or 0<self.fps<50)
+        if self.flow.settle(self.pace,able):
+            self.sent=None          # the player has not seen the one looked at last
 
     @property
     def ours(self):
@@ -468,6 +486,7 @@ class Shutter:
             self.looked=now
             self.settings()
             self.count()
+            self.choose()
         if self.ours:
             return now>=self.due
         if now-self.last>STILL:
@@ -486,7 +505,50 @@ class Shutter:
         if self.ours:
             return max(0,self.due-now)
         settled=self.frames.last+SETTLE-now
-        return settled if settled>0 else max(.001,self.last+STILL-now)
+        if settled>0:
+            return settled
+        rest=self.last+STILL-now
+        return max(.001,min(rest,self.flow.wait(now)) if self.flow.late else rest)
+
+    def compare(self,im):
+        """What has changed since the picture kept last: its pixels, some of them, and 0 when the world moved, 1 when only a
+        small thing did, 2 when nothing did."""
+        number=self.frames.count
+        pixels=im.tobytes()
+        same=pixels==self.sent
+        points=im.resize(GRID,Image.Resampling.NEAREST)
+        change=1-ImageChops.difference(points,self.points).convert('L').histogram()[0]/math.prod(GRID) if self.points else 1
+        if self.taken is not None and number-self.taken==1:
+            self.beat.add(number,change)
+        self.flow.learn(number,change)
+        small=not same and change<SMALL and 0<number-self.number<=self.beat.most
+        return pixels,points,2 if same else 1 if small else 0
+
+    def follow(self,session,now):
+        """While pictures are computed, every one the emulator draws is looked at, even when none can leave: the next ones
+        come from them. Is there one to show?"""
+        frames,flow=self.frames,self.flow
+        # With none at hand, the present one will do: an emulator that waits must not leave the screen without news.
+        if now-frames.last>=SETTLE if frames.count!=self.taken else flow.new is None:
+            im=session.render()
+            pixels,points,kind=self.compare(im)
+            if self.taken is not None and frames.count-self.taken==1:
+                self.pairs.append(kind)
+                self.count()
+            self.taken=frames.count
+            if kind<2:
+                self.sent,self.points,self.number=pixels,points,frames.count
+            flow.look(im,pixels,frames.count,frames.first,kind)
+        return flow.tick(now) or flow.new is not None and now-self.last>STILL
+
+    def next(self,now):
+        """The one follow() found, or the last one again."""
+        flow=self.flow
+        self.drawn=flow.stamp if flow.tick(now) else 0
+        self.passed+=1
+        self.last=now
+        self.early=False
+        return flow.picture() if self.drawn else flow.new[1]
 
     def new(self,im,now,asked):
         """A picture was taken at this time: is it worth sending? The player has it already when it is the same."""
@@ -500,13 +562,9 @@ class Shutter:
             self.last,self.due=now,app.next_frame(now,self.fps)
             self.taken=self.sent=None
             return True
-        pixels=im.tobytes()
-        same=pixels==self.sent
-        points=im.resize(GRID,Image.Resampling.NEAREST)
-        change=1-ImageChops.difference(points,self.points).convert('L').histogram()[0]/math.prod(GRID) if self.points else 1
-        if self.taken is not None and frames.count-self.taken==1:
-            self.beat.add(frames.count,change)
-        small=not same and change<SMALL and 0<frames.count-self.number<=self.beat.most
+        self.flow.engine.prepare(im.size)
+        pixels,points,kind=self.compare(im)
+        same,small=kind==2,kind==1
         little=small and self.short
         if self.taken==frames.count:
             # It changed and nobody said so, more than an overlay of ours can: this game draws in a way we do not see.
@@ -518,7 +576,7 @@ class Shutter:
         else:
             self.blind=0
             if self.taken is not None and frames.count-self.taken==1:
-                self.pairs.append(2 if same else 1 if small else 0)
+                self.pairs.append(kind)
                 self.count()
         self.taken=frames.count
         away=(same or little) and now-self.last<STILL and not asked
@@ -537,6 +595,11 @@ class Shutter:
         a minute to come back from it."""
         return 0 if self.held or not self.drawn or self.passed<START else int(self.drawn*4000)&0xffff or 1
 
+    @property
+    def origin(self):
+        """When the game drew what the picture taken last shows."""
+        return self.drawn and self.drawn-self.flow.delay
+
     def count(self):
         n=len(self.pairs)
         self.games=tuple(self.pace*sum(kind<most for kind in self.pairs)/n for most in (2,1)) if n>19 and not self.held else (0,0)
@@ -544,28 +607,35 @@ class Shutter:
     @property
     def game(self):
         """Different pictures the game draws in a second, but for those left behind. 0: not known."""
-        return self.games[self.short]
+        return self.games[self.short or self.flow.late>0]
 
     def crowded(self,pace):
         """Does the Wi-Fi carry all the pictures with a good quality?"""
         self.short=not self.plain and not pace.holds(max(SHORT[self.short],pace.floor),self.rate(self.games[0]))
+        self.roomy=pace.holds(ENOUGH[not self.flow.late],self.fps or 60)
 
     def rate(self,game=None):
         """Pictures a second to share the Wi-Fi between: a game that draws 30 leaves room for finer ones."""
         most=self.fps or 60
         game=self.game if game is None else game
-        return min(most,max(self.least,game)) if game else most
+        return min(most,max(self.least,game)) if game and not self.flow.late else most
 
     def note(self):
         """For the log: the game's own rate, the pictures where only a small thing moved, and what differs from the usual.
         With the word tour, the next lines may be about the other way to leave."""
-        former=self.former
+        former,bare=self.former,self.bare
         self.lines+=1
         if self.way=='tour':
-            self.former=self.lines//2%2==1
-        return ((f' jeu={self.game:.0f}/s' if self.game else '')
+            self.bare=self.lines//2%2==0
+            self.choose()
+        took,span=self.flow.engine.took,CLOCK()-self.noted
+        made=f' calculees={len(took)/span:.0f}/s de {1000*statistics.mean(took):.1f} ms' if took else ''
+        took.clear()
+        self.noted+=span
+        return ((f' tourne={self.pace:.0f}/s' if self.pace else '')+(f' jeu={self.game:.0f}/s' if self.game else '')+made
                 +''.join(f' {name}={n:.0f}/s' for name,n in zip(('detail','ecartees'),self.little) if n>=.5)
                 +(' image=avant' if self.plain else ' reserve=avant' if self.wide else '')+(' envoi=avant' if former else '')
+                +(' calcul=sans' if bare else '')
                 +(' rythme=avant' if self.held else '' if self.rule==RULE else ' rythme=%d/%d'%self.rule))
 
 
@@ -781,6 +851,9 @@ def exchange(sock,session,fast):
         free=room()
         waited|=not free
         ready=live and shutter.open(now,waited)
+        flowing=live and shutter.flow.late>0 and not shutter.ours and not session.dirty
+        if flowing:
+            ready=shutter.follow(session,now)
         if live and rhythmic and shutter.rule!=rule:
             rule=shutter.rule
             sock.sendall(RHYTHMIC+bytes(rule)+bytes(6))
@@ -793,11 +866,16 @@ def exchange(sock,session,fast):
         if free and (session.dirty or ready):
             asked=session.dirty
             waited=False
-            im=session.render()
-            if live and not shutter.new(im,now,asked):
-                continue
-            if live and shutter.letter:
-                mark(im,shutter.letter)
+            if flowing:
+                im=shutter.next(now)
+            else:
+                im=session.render()
+                if live and not shutter.new(im,now,asked):
+                    continue
+                if live and asked:
+                    shutter.flow.clear()
+            if live and shutter.badge:
+                mark(im,shutter.badge)
             im=panel_picture(im,getattr(session,'panel',None),turn)
             captured=CLOCK()
             packet=app.picture(im,number,pace.q if live else 91,bool(live and pace.tight),
@@ -816,13 +894,13 @@ def exchange(sock,session,fast):
             # Start the game once only, after the first picture that shows it starting.
             launch=session.pending is not None and not any(f[6] for f in flight)
             flight.append((number%1024,now,captured,encoded,len(packet)-16,
-                           pace if live and session.tracked else None,launch,shutter.drawn if live else 0))
+                           pace if live and session.tracked else None,launch,shutter.origin if live else 0))
             last=CLOCK()
             number+=1
         elif not flight and not live and now-last>=3:
             sock.sendall(struct.pack('<HBBHHHHI',0,255,0,0,0,0,0,0))
             last=CLOCK()
-        delay=shutter.wait(CLOCK()) if live and room() else .1
+        delay=shutter.wait(CLOCK()) if live and (shutter.flow.late or room()) else .1
         # The main thread serializes JPEG and PCM writes, never mixing headers.
         if live and session.retro.sound_enabled:
             packet=session.retro.audio.pop()

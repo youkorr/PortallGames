@@ -136,15 +136,15 @@ class Shutter(unittest.TestCase):
         self.assertGreater(max(age for _, age, _ in more), transport.YOUNG[0])
         self.assertEqual(len({n for *_, n in more}), len(more))
 
-    def test_the_two_ways_to_leave_take_turns(self):
+    def test_without_and_with_computed_pictures_take_turns(self):
         self.rhythm.write_text('tour')
         shutter = transport.Shutter(Drawn(), 60, 100)
-        self.assertEqual([(shutter.former, 'envoi=avant' in shutter.note()) for _ in range(8)],
-                         [(False, False)]*2+[(True, True)]*2+[(False, False)]*2+[(True, True)]*2)
-        for said, former in (('', False), ('envoi', True), ('envoi 24 30 A', True), ('1', False)):
+        self.assertEqual([(shutter.bare, 'calcul=sans' in shutter.note()) for _ in range(8)],
+                         [(True, True)]*2+[(False, False)]*2+[(True, True)]*2+[(False, False)]*2)
+        for said, former, bare in (('', 0, 0), ('envoi', 1, 0), ('envoi 24 30 A', 1, 0), ('sans', 0, 1), ('1', 0, 0)):
             self.rhythm.write_text(said)
             shutter.settings()
-            self.assertEqual((shutter.former, shutter.held), (former, said == '1'))
+            self.assertEqual((shutter.former, shutter.bare, shutter.held), (former, bare, said == '1'))
         self.rhythm.write_text('envoi 24 30 A')
         shutter.settings()
         self.assertEqual((shutter.rule, shutter.letter), ((24, 30), 'A'))
@@ -158,7 +158,7 @@ class Shutter(unittest.TestCase):
         self.assertEqual({n % 2 for *_, n in left}, {0})
         self.assertAlmostEqual(len(left)/3, 30, delta=1)
         self.assertEqual((shutter.rate(), round(shutter.game)), (transport.LEAST, 30))
-        self.assertEqual(shutter.note(), ' jeu=30/s')
+        self.assertEqual(shutter.note(), ' tourne=60/s jeu=30/s')
 
     @staticmethod
     def race(world):
@@ -178,11 +178,11 @@ class Shutter(unittest.TestCase):
             self.assertEqual(len(left), len(range(21+-21 % step, 180, step)))
             self.assertAlmostEqual(shutter.game, 60/step, delta=1)
             self.assertEqual(shutter.rate(), transport.LEAST)
-            self.assertRegex(shutter.note(), f'^ jeu={60//step}/s ecartees={60-60//step}/s$')
+            self.assertRegex(shutter.note(), f'^ tourne=60/s jeu={60//step}/s ecartees={60-60//step}/s$')
             # With enough room on the Wi-Fi, everything leaves.
             left, shutter = self.play(self.race(lambda n: n//step), seconds=3)
             self.assertGreaterEqual(len(left), 179)
-            self.assertRegex(shutter.note(), f'^ jeu=60/s detail={60-60//step}/s$')
+            self.assertRegex(shutter.note(), f'^ tourne=60/s jeu=60/s detail={60-60//step}/s$')
 
     def test_a_stopwatch_is_known_for_what_it_is_while_pictures_are_missing(self):
         # The Wi-Fi is full now and then: two pictures out of three are looked at, until this one knows better.
@@ -275,7 +275,7 @@ class Shutter(unittest.TestCase):
         self.rhythm.write_text('1\n')
         left, shutter = self.play(lambda n: 'red')
         self.assertAlmostEqual(len(left)/2, 60, delta=2)
-        self.assertEqual((shutter.stamp, shutter.rate(), shutter.note()), (0, 60, ' rythme=avant'))
+        self.assertEqual((shutter.stamp, shutter.rate(), shutter.note()[-13:]), (0, 60, ' rythme=avant'))
 
     def test_the_rule_comes_from_the_file_and_nothing_else_does(self):
         for said, rule in (('24 30', (24, 30)), ('300 7', (99, 7)), ('', transport.RULE), ('x y', transport.RULE), ('3', transport.RULE)):
