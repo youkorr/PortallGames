@@ -18,7 +18,9 @@ accepter séparément.
 | 8 ? | Le programme du lanceur en PSRAM au lieu de la mémoire flash | à créer | à écrire | seulement si l’essai montre un vrai gain |
 
 Chaque branche est aussi fabriquée toute seule, pour les quatre images qui couvrent toutes ses cartes : branche
-`test/pr-each` du fork, workflow « Each pull request on its own ».
+`test/pr-each` du fork, workflow « Each pull request on its own »
+([passage du 28 décembre](https://github.com/youkorr/ESP32_P4_Launcher/actions/runs/52211638229)). Les six branches fusionnées
+l’une après l’autre donnent exactement les sources de l’image `0.53.0-pr4-xip`.
 
 Les PR 1, 2, 4, 5 et 7 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
 publique du serveur 1.4, et la 6 contient la PR 150, déjà ouverte chez Gil.

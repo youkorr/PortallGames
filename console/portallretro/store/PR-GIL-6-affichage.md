@@ -20,7 +20,7 @@ PortallRetro 1.1.5, already in the Store, uses it as soon as the launcher offers
 - Earlier, Tab5 V1, PortallRetro in 1280x720 over Wi-Fi with sound, two test builds of 0.52.1 (both with the Ortho RX V6 receive path on): 27 pictures a second without this change; with it 46 for light pictures, 44 for medium ones and 37 for the heaviest.
 - On a PC, the real `lx_comp.c` with a simulated 60 Hz panel, turned 0, 90, 180 and 270 degrees, with three and two framebuffers: no picture written while the panel reads it, none lost or shown twice, no copy on a panel surface, the HOME menu over it, 150 surfaces opened and closed. The ordinary surfaces do what they did.
 - On a PC as well, the launcher's real HOME menu, pad and display code over an app that draws into the panel at 45 pictures a second, turned 90 and 180 degrees: the menu opens at the next picture and stays, Show FPS, B and Quit to home do what they say, and the game goes on afterwards.
-- The family image `p4v1_sdio` and the ESP32-S31 launcher build.
+- This branch alone builds for every board: [the four images](https://github.com/youkorr/ESP32_P4_Launcher/actions/runs/52211638229).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

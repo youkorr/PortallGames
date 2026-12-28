@@ -17,7 +17,7 @@ The radio stays on between two packets, so an idle board draws a little more. Th
 - @@VEILLE@@
 - Latency measured with other firmware (ESPHome) on a Waveshare 7B and a Guition 10.1", C6 on 3.1.0: ping 4 to 5 ms without the sleep, 256 ms with it. The throughput was the same, so this is about latency, not speed.
 - On a PC, the two real functions against a simulated C6 that aborts as esp_wifi does: eleven firmware versions, a C6 that refuses the sleep, and 3000 Bluetooth starts while Wi-Fi restarts (no abort; 526 without the lock).
-- The family image `p4v1_sdio` and the ESP32-S31 launcher build.
+- This branch alone builds for every board: [the four images](https://github.com/youkorr/ESP32_P4_Launcher/actions/runs/52211638229).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

@@ -12,4 +12,5 @@ branch, title, body = sys.argv[1], sys.argv[2], Path(sys.argv[3]).read_text().st
 if '@@' in body:
     sys.exit(sys.argv[3] + ' : il reste une ligne @@…@@ à remplir')
 print(f'https://github.com/giltal/ESP32_P4_Launcher/compare/main...youkorr:ESP32_P4_Launcher:{branch}?'
-      + urlencode({'quick_pull': 1, 'title': title, 'body': body}))
+      # These marks may stay as they are in a query, and in a Markdown link: a shorter address
+      + urlencode({'quick_pull': 1, 'title': title, 'body': body}, safe=":/,*'!?@"))

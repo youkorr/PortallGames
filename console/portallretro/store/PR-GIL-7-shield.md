@@ -19,6 +19,7 @@ Someone who already mapped this pad by hand has to press Reset to default once i
 - The same decoder has been in my own test builds since 0.49, with this pad on a Waveshare 7B and a Tab5 V1, over Bluetooth and by cable.
 - On a PC, the launcher's real pad, menu and display code with the pad's reports, and a descriptor rebuilt from what the Linux and SDL drivers say of it: on 0.53.0 HOME does nothing and eight of the nine buttons come out as another one, the ninth not at all; with this change every key is right and HOME opens the menu over a running app.
 - `tests/host/shield_pad_test.c`: every key, the sticks, short and foreign reports.
+- This branch alone builds for every board: [the four images](https://github.com/youkorr/ESP32_P4_Launcher/actions/runs/52211638229).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

@@ -10,7 +10,7 @@ What is in the port, a USB drive for example, therefore comes up a moment later 
 **Tested**
 
 - On my Tab5 V1, without a battery, with these two changes on top of 0.52.1: after a power cut the launcher finds the dongle without anyone touching it. The code that switches the 5 V and the charger is the same here.
-- `tests/host/tab5_battery_test.c` (new) passes on a PC. The family image `p4v1_sdio` builds, and so does the ESP32-S31 launcher.
+- `tests/host/tab5_battery_test.c` (new) passes on a PC. This branch alone builds for every board: [the four images](https://github.com/youkorr/ESP32_P4_Launcher/actions/runs/52211638229).
 - **Not tested: a Tab5 with its battery. I do not have one.** That part only ran on a PC, with a simulated pack. Could you check on yours that Settings still shows the voltage and a charging current?
 
 Known limit: a pack whose protection has cut in, clipped on while the Tab5 already runs, is recognised at the next start only.
