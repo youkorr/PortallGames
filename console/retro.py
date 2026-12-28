@@ -13,6 +13,7 @@ import time
 from PIL import ImageGrab
 
 import edges
+import psp
 from frames import Frames
 from library import APP
 
@@ -100,7 +101,7 @@ def controls(mask, axes, platform):
     return struct.pack("<I4h2H", mask, *axes)
 
 
-def config(data, game, core=None, folder=None, wide=False, sound=None, smooth=False, filtered=False):
+def config(data, game, core=None, folder=None, wide=False, sound=None, smooth=False, filtered=False, fast=None):
     saves = data / "saves" / game.platform
     saves.mkdir(parents=True, exist_ok=True)
     # PSP assets live in the image. Save files and optional BIOS files live on the host.
@@ -127,10 +128,12 @@ def config(data, game, core=None, folder=None, wide=False, sound=None, smooth=Fa
     if wide:
         # 24 is ASPECT_RATIO_FULL. video_force_aspect alone keeps the core's ratio.
         options.update(aspect_ratio_index="24", video_force_aspect="false", video_smooth="true")
-    if core:
+    if core or fast:
         chosen = folder / "core-options.cfg"
-        chosen.write_text(lines(core))
-        options.update(video_smooth="true", global_core_options="true", core_options_path=chosen)
+        chosen.write_text(lines({**(core or {}), **(fast or {})}))
+        options.update(global_core_options="true", core_options_path=chosen)
+    if core:
+        options.update(video_smooth="true")
     if filtered:
         # The preset itself comes with --set-shader. The key takes the filter away and puts it back (show_filter), without the
         # message RetroArch would write over the game for two seconds.
@@ -211,10 +214,11 @@ class Retro:
         able = mode != "cpu" or os.getenv("PG_EDGES") == "1"        # the latter for tests
         self.filtered = self.smooth = softer and able and driver == "gl" and game.platform not in RECENT_GL
         self.pressed = 0
-        cfg.write_text(config(self.data, game, core, self.folder, wide, self.sound, softer and not self.filtered, self.filtered))
-        if core or wide or softer:
+        fast = psp.options(self.data / "saves" / game.platform) if name == "ppsspp" else {}
+        cfg.write_text(config(self.data, game, core, self.folder, wide, self.sound, softer and not self.filtered, self.filtered, fast))
+        if core or wide or softer or fast:
             print("Image •", game.platform, name, "plein écran" if wide else "format d'origine", *core.values(),
-                  *["contours lissés" if self.filtered else "adoucie"]*softer, flush=True)
+                  *["contours lissés" if self.filtered else "adoucie"]*softer, *["PSP rapide"]*bool(fast), flush=True)
         if game.platform in ("xbox", "xbox360", "psvita", "ps3"):
             print("PG vidéo",game.platform,driver,mode,flush=True)
         print("Démarrage", game.core.name, repr(game.path.name), self.size, flush=True)

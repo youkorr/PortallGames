@@ -26,7 +26,7 @@ def context():
     files = {}
     for folder, names in [
         (community, 'pad.c probe.py dol.py games.py cards.py ps2card.py diagnostic.py cores.py'),
-        (repo/'console', 'app.py edges.py frames.py ui.py adapters.sh'),
+        (repo/'console', 'app.py edges.py frames.py psp.py ui.py adapters.sh'),
         (salon, 'salon.py deck.py shelf.py covers.py sound.py speed.py transport.py test_stream.py test_salon.py test_sound.py '
                 'test_speed.py test_window.py test_rhythm.py test_pictures.py test_resources.py test_team.py strings.txt language.py players.py resources.py bios.py'),
         (repo/'auto', 'connect.py'), (repo/'client', 'icon.png'),

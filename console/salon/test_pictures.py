@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 import app
 import edges
+import psp
 import retro
 import transport
 
@@ -129,6 +130,81 @@ class Filter(unittest.TestCase):
                 s = transport.Shutter(None, 60, 0)
                 self.assertEqual((s.plain, s.letter, s.held, s.rule), (False, letter, False, transport.RULE), text)
                 self.assertEqual((s.part, s.least, s.note()), (*transport.EARLIER['reserve'], ' reserve=avant'))
+
+
+class Psp(Filter):
+    """The emulated PSP is faster than a real one, and two games written for 30 pictures a second draw 60."""
+    test_which_games_get_it = test_it_goes_away_and_comes_back_during_a_game = test_the_word_for_a_comparison = None
+
+    def setUp(self):
+        super().setUp()
+        self.saves = self.data/'saves/psp'
+        self.switch = self.data/'switch'
+        self.enterContext(patch('psp.SWITCH', self.switch))
+
+    def test_in_every_profile(self):
+        for sharp in (True, False):
+            _, _, cfg = self.start('ppsspp', 'psp', sharp)
+            chosen = (self.data/'core-options.cfg').read_text()
+            self.assertIn('global_core_options = "true"', cfg)
+            self.assertIn(f'video_smooth = "{str(sharp).lower()}"', cfg)
+            self.assertIn('ppsspp_locked_cpu_speed = "666MHz"\nppsspp_cheats = "enabled"\n', chosen)
+            self.assertEqual('internal_resolution' in chosen, sharp)
+        self.assertNotIn('core_options_path', self.start('nestopia', 'nes')[2])
+
+    def test_as_before_with_the_word(self):
+        self.switch.write_text('origine\n')
+        self.assertNotIn('core_options_path', self.start('ppsspp', 'psp', False)[2])
+        self.start('ppsspp', 'psp')
+        self.assertEqual((self.data/'core-options.cfg').read_text(), 'ppsspp_internal_resolution = "1920x1088"\n')
+        self.assertFalse(list(self.saves.rglob('*.ini')))
+        self.switch.write_text('')
+        self.assertIn('core_options_path', self.start('ppsspp', 'psp', False)[2])
+
+    def test_where_the_codes_go(self):
+        psp.options(self.saves)         # the emulator never ran
+        self.assertEqual({str(p.parent.relative_to(self.saves)) for p in self.saves.rglob('*.ini')}, {'PPSSPP/PSP/Cheats'})
+        other = self.data/'other'
+        folder = other/'PSP/Cheats'
+        folder.mkdir(parents=True)
+        (folder/'ULUS10025.ini').write_text('\ufeff\n')      # as the emulator makes it
+        (folder/'UCES00001.ini').write_text('_S UCES-00001\n_C0 mine\n_L 0x20000000 0x00000000\n')
+        (folder/'ULES00125.ini').write_text(psp.MARK+'\nold\n')
+        psp.options(other)
+        self.assertEqual({p.parent for p in other.rglob('*.ini')}, {folder})
+        self.assertIn('mine', (folder/'UCES00001.ini').read_text())
+        for number in ('ULES-00125', 'ULUS-10025'):
+            self.assertEqual((folder/(number.replace('-', '')+'.ini')).read_text(), psp.code(number))
+        with patch.object(Path, 'write_text', side_effect=PermissionError('no')), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(psp.options(other), psp.OPTIONS)       # the game starts all the same
+        self.assertIn('ULES00125.ini', out.getvalue())
+
+    def run_code(self, number, memory):
+        """The two kinds of lines our codes are made of, as the emulator reads them."""
+        lines = [tuple(int(x, 16) for x in l.split()[1:]) for l in psp.code(number).split('\n') if l.startswith('_L')]
+        written, i = {}, 0
+        while i < len(lines):
+            head, value = lines[i]
+            i += 1
+            at = (head if head >> 28 == 2 else value) & 0xfffffff
+            if head >> 28 == 2:
+                memory[at] = written[at] = value
+            else:
+                self.assertEqual(head >> 24, 0xe0)
+                same = memory.get(at, 0x8c820010) & 0xffff == head & 0xffff
+                if same == bool(value >> 28):
+                    i += head >> 16 & 0xff
+        self.assertEqual(i, len(lines))
+        return written
+
+    def test_only_the_known_version_changes(self):
+        for state, last in ((0, 0x14800003), (0x100, 0x16200003)):
+            game = {0x555d0: 0x14a00003, 0x24a7fc: 0x3c043f80, 0xf380: 0x14800003, 0x441740: state}
+            self.assertEqual(self.run_code('ULES-00125', game), {0x555d0: 0, 0x24a7fc: 0x3c043f00, 0xf380: last})
+            self.assertEqual(self.run_code('ULES-00125', game), {0xf380: last})      # it is read again, all along
+        self.assertEqual(self.run_code('UCES-00001', {0x6509c: 0x1480fffb}), {0x6509c: 0})
+        for number in psp.CODES:
+            self.assertEqual(self.run_code(number, {}), {}, number)
 
 
 if __name__ == '__main__':
