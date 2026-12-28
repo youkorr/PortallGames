@@ -45,6 +45,7 @@ class Fake:
     close = stop
     def pause(self, on): self.paused = on
     def keys(self, *a): pass
+    def show_filter(self, *a): pass
     def frame(self):
         self.k += 1; im = self.noise.copy(); d = ImageDraw.Draw(im); W, H = self.size
         d.rectangle((0, 0, 40, 40), 'red'); d.rectangle((W-41, H-41, W-1, H-1), 'lime'); d.rectangle((self.k*7 % W, H//2, self.k*7 % W+60, H//2+40), 'yellow'); return im
