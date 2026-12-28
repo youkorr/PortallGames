@@ -9,7 +9,7 @@
 #
 # Rien n'est installé ni modifié : ni sur le Guition, ni dans le conteneur PortallRetro, ni dans les sauvegardes.
 # Un conteneur temporaire, avec les mêmes protections, lance le dernier jeu joué et disparaît à la fin.
-# Avant : quitter le jeu sur le launcher, et arrêter le module Portall dans Home Assistant.
+# Avant : quitter le jeu sur le launcher, et arrêter le module Portall dans Home Assistant (sinon, le script l'attend).
 set -euo pipefail
 app=PortallRetro
 test=PortallRetro-test
@@ -73,7 +73,7 @@ game. OTHER: another version of the server ran it.
 
 PortallRetro's own server runs here. In place of the app, this passes its pictures on to port 5000 of the screen, where Portall
 takes packets with the same 16 bytes in front, and answers once the screen has them: TCP tells how many bytes have arrived.
-Portall serves one sender at a time, so its add-on must let go of the screen."""
+The board serves one sender at a time, so Portall's add-on must let go of the screen."""
 import io
 import math
 import os
@@ -161,30 +161,79 @@ def find(name):
                   "Relance la même commande avec l’adresse IP du Guition à la fin (champ « host » de cet écran dans Portall).")
 
 
+def knock(address, port):
+    """Does anything of the board answer there? A refusal is an answer."""
+    try:
+        socket.create_connection((address, port), 3).close()
+    except ConnectionRefusedError:
+        pass
+    except OSError:
+        return False
+    return True
+
+
+def reach(address):
+    """The line to the screen, once nobody else has it.
+
+    The board serves one sender and lets one more wait, which hears nothing. Any other gets no answer at all, as if the board
+    were not there. A line that waits is kept: closed, it would still hold that one place until the sender before it leaves."""
+    told, hint, stop = False, 0, CLOCK() + 6
+    while True:
+        sock = why = None
+        try:
+            sock = socket.create_connection((address, PORT), 4)
+        except ConnectionRefusedError:
+            if not told:
+                raise Refused(f"Le Guition répond à {address}, mais Portall n’écoute pas sur son port {PORT}.\n"
+                              "A-t-il bien le firmware Portall ? S’il vient de démarrer, attends dix secondes et relance.") from None
+            time.sleep(1)
+        except OSError as err:          # nothing comes back
+            why = err.strerror or err
+        if sock:
+            # A board that starts again says nothing to a line it has forgotten, unless it is asked.
+            for option, value in ((socket.TCP_NODELAY, 1), (socket.TCP_KEEPIDLE, 5), (socket.TCP_KEEPINTVL, 2), (socket.TCP_KEEPCNT, 5)):
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        while True:
+            now = CLOCK()
+            if sock and select.select([sock], [], [], 1)[0]:
+                try:
+                    if sock.recv(1, socket.MSG_PEEK):       # its greeting
+                        if told:
+                            print('Le Guition est libre, le test commence.', flush=True)
+                        return sock
+                except OSError:
+                    pass
+                sock.close()
+                sock = None
+            if not told and (why or now > stop):
+                if why and not (knock(address, 6053) or knock(address, 5999)):       # ESPHome's port, and one with nobody
+                    raise Refused(f"Rien ne répond à {address} ({why}).\nLe Guition est-il allumé ? Est-ce bien son adresse ?")
+                told, hint, stop = True, now + 75, now + 420
+                print("Le Guition répond, mais il est déjà pris : Portall lui envoie encore sa page, et il n’accepte qu’un expéditeur.\n"
+                      "Dans Home Assistant : Paramètres → Modules complémentaires (ou Applications) → Portall → Arrêter.\n"
+                      "Laisse cette fenêtre ouverte : le test commencera tout seul…", flush=True)
+            elif told and now > hint:
+                hint = stop
+                print("Toujours pris. Si Portall est déjà arrêté, débranche le Guition cinq secondes et rebranche-le : j’attends son retour…",
+                      flush=True)
+            if told and now > stop:
+                raise Refused("Le Guition est resté pris. Arrête Portall, rallume le Guition, puis relance la commande.")
+            if not sock:
+                break
+
+
 class Screen:
     """Portall's port. What is sent waits here, so that the time each byte arrives can be watched."""
     LONG = {ord('S'): 2, ord('A'): 3, ord('C'): 2, ord('H'): 2, ord('K'): 5}
 
     def __init__(self, address):
-        try:
-            self.sock = socket.create_connection((address, PORT), 5)
-        except OSError as err:
-            raise Refused(f"Rien ne répond à {address}, port {PORT} ({err.strerror or err}).\n"
-                          "Le Guition est-il allumé, avec le firmware Portall ? Est-ce bien son adresse ?") from None
-        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.sock = reach(address)
         self.out = deque()
         self.asked = self.number = self.fingers = self.taps = 0
         self.said = b''
         self.awake = None
         self.turn = int(os.environ.get('SENS', '3'))
-        # It greets the sender it serves. Until then another one has it: this link waits its turn.
-        for left in range(24, -1, -1):
-            if select.select([self.sock], [], [], 5)[0]:
-                break
-            if left == 24:
-                print("Le module Portall tient encore le Guition. Arrête Portall dans Home Assistant, j’attends…", flush=True)
-            if not left:
-                raise Refused("Le Guition est toujours tenu par Portall. Arrête le module Portall, puis relance.")
         self.sock.setblocking(False)
         self.base = self.tcp()[0]
         self.got = 0
