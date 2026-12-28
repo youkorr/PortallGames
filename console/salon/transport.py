@@ -104,8 +104,8 @@ EARLIER={'reserve':(.78,34),'image':(.78,40)}       # SHARE and LEAST with these
 # bytes of its header when the game drew it, and the app shows it a constant time after that, whatever the Wi-Fi did
 # meanwhile. Its datagrams say how many pictures have arrived: those that wait their time on the board no longer keep the
 # next from leaving, and never more than LINK are on the Wi-Fi, where they would only wait behind each other. Two of them
-# were too few: the user's Wi-Fi falls silent for some 15 ms many times a second, and each time a game's picture was lost.
-# With a third, 57 of 60 arrived instead of 52 over a radio like that one (simulated), 10 ms later.
+# are too few when a Wi-Fi falls silent for some 15 ms many times a second: each time a game's picture is lost. With a
+# third, 57 of 60 arrived instead of 52 over such a radio (simulated), 10 ms later.
 RHYTHMIC=b'\0\0\xff\xe4PGA\x07'
 START=45                        # pictures shown at once before that, when a game starts
 LINK=3,2                        # the second with the word envoi
