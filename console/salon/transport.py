@@ -1,5 +1,8 @@
 """PG2 frames in flight (one, or three when the app accepts the window), JPEG weight that follows the Wi-Fi, optional client telemetry."""
+from bisect import bisect_left
 from collections import deque
+from functools import lru_cache
+import io
 import math
 import os
 from pathlib import Path
@@ -9,7 +12,7 @@ import socket
 import statistics
 import struct
 import time
-from PIL import Image,ImageDraw
+from PIL import Image,ImageChops,ImageDraw
 import app
 from frames import SETTLE
 from players import OFFER
@@ -40,15 +43,28 @@ TURNS={1:Image.Transpose.ROTATE_90,2:Image.Transpose.ROTATE_180,3:Image.Transpos
 BUDGET_KIO={(816,480):45,(1024,600):65}
 BUDGET_PER_PIXEL=.115
 # The lowest quality a heavy picture may fall to. PORTALL_QUALITE_MIN sets another one: higher keeps finer pictures and
-# shows fewer of them when the Wi-Fi is short.
+# shows fewer of them when the Wi-Fi is short. With the tables below, 18 still looks better than 25 did with the usual ones.
 Q_FLOOR=os.environ.get('PORTALL_QUALITE_MIN','').strip()
-Q_FLOOR=min(68,max(15,int(Q_FLOOR))) if Q_FLOOR.isdigit() else 25
+Q_FLOOR=PLAIN_FLOOR=min(68,max(15,int(Q_FLOOR))) if Q_FLOOR.isdigit() else 0
+Q_FLOOR,PLAIN_FLOOR=Q_FLOOR or 18,PLAIN_FLOOR or 25
 # The rate comes first: a picture may weigh what the Wi-Fi carries in SHARE of the time between two pictures, the rest
 # being for the sound and the answers. A Bluetooth dongle beside the board's antenna takes a third to a half of the
 # Wi-Fi away: with a fixed weight the game fell to 30 pictures/s, where Portall keeps its rate by lowering the quality.
 SHARE=.78
 SOUND=3856*50      # bytes a second of sound beside the pictures
 ROOM=.3            # of the budget, at least, however slow the Wi-Fi
+LEAST=34           # pictures a second it is shared between, at least: those of a slower game would take too long to arrive
+
+
+# A game's picture has quantization tables of its own. The usual ones were made for photographs seen at quality 50 and more:
+# at the 15 to 45 Kio a picture may weigh here they spend it on the finest grain and leave large flat squares. These were
+# searched on pictures of games (an old console's, enlarged with and without the filter of edges.py, and finer ones) for the
+# best SSIMULACRA 2 score at a given weight. A quality number looks the same as with the usual tables, and weighs 15 to 30 %
+# less. One step for each ring of frequencies, from the mean of a block of 8 x 8 to its finest detail: brightness, then colour.
+RINGS=(0,1,1.5,2.1,2.9,3.7,4.6,6)
+STEPS=(9,9,12,24,30,41,69,124,220),(12,20,31,33,54,54,105,220,220)
+# From the first quality to the second they give way to the usual ones: there is room for everything in a light picture.
+FINE=60,78
 
 
 # The game's picture is taken when it has just been drawn. One that waited longer than this for the Wi-Fi gives way to the
@@ -57,12 +73,20 @@ YOUNG=.007
 # One that is the same as the last one sent does not leave: many games draw 30 pictures a second, each shown twice. Still
 # ones leave at this pace: the launcher opens its menu when the app shows its next picture.
 STILL=.1
+# Others move their world 30 or 20 times a second and a small thing at every picture: a stopwatch, a light. Sent for that
+# thing, a picture weighs as much as one that shows the world moving. So when the Wi-Fi is short they stay behind, and the
+# others get their share: from the first quality down, until the second is reached. The second weighs twice as much: the way
+# back does not lead below the first again.
+SHORT=40,76
+SMALL,LARGE=.03,.1              # the share of the picture that differs, when only such a thing moved and when the world did
+GRID=128,75                     # points compared
 # A picture that stays this much longer or shorter on the panel than in the game is a jerk the player may see. The board's
 # answers are not exact to the millisecond.
 JERK=.010
 # While this file says 1, everything goes as before version 1.5: to compare during a game. Two numbers in it set the app's
 # rule: how many pictures for one that comes too late, and the milliseconds a picture may wait more than the usual one.
-# A letter after them is drawn in the corner of the picture, to tell the player what is being compared.
+# The word image: pictures as before version 1.5, with the usual JPEG tables and without the filter of edges.py.
+# A letter at the end is drawn in the corner of the picture, to tell the player what is being compared.
 RHYTHM=Path('/tmp/pg-rythme')
 RULE=(12,20)
 
@@ -71,6 +95,7 @@ RULE=(12,20)
 # meanwhile. Its datagrams say how many pictures have arrived: those that wait their time on the board no longer keep the
 # next from leaving, and never more than LINK are on the Wi-Fi, where they would only wait behind each other.
 RHYTHMIC=b'\0\0\xff\xe4PGA\x07'
+START=45                        # pictures shown at once before that, when a game starts
 LINK=2
 DEPTH=6                         # on their way or on the board: it holds four, and the one it has decoded
 
@@ -97,6 +122,32 @@ def budget(size):
     w,h=size
     kio=BUDGET_KIO.get((w,h)) or BUDGET_KIO.get((h,w))
     return kio*1024 if kio else int(w*h*BUDGET_PER_PIXEL)
+
+
+@lru_cache(maxsize=None)
+def usual_tables():
+    """Those every JPEG program has at quality 50, line by line: brightness, then colour."""
+    buf=io.BytesIO()
+    Image.new('RGB',(8,8)).save(buf,'JPEG',quality=50)
+    found=Image.open(buf).quantization
+    return found[0],found[1]
+
+
+@lru_cache(maxsize=None)
+def tables(quality):
+    """A game picture's quantization tables, line by line."""
+    scale=50/quality if quality<50 else (100-quality)/50
+    usual=min(1,max(0,(quality-FINE[0])/(FINE[1]-FINE[0])))
+    out=[]
+    for colour,steps in enumerate(STEPS):
+        out.append([])
+        for n in range(64):
+            v,u=divmod(n,8)
+            # Colour has half as many columns: its waves are twice as long there.
+            ring=bisect_left(RINGS,math.hypot(u/2 if colour else u,v))
+            step=steps[ring]**(1-usual)*usual_tables()[colour][n]**usual*scale
+            out[-1].append(min(255,max(1,round(step))))
+    return out
 
 
 def mark(im,letter):
@@ -142,8 +193,10 @@ class Pace:
     """JPEG quality: q stays under top and under the weight a picture may have. That weight is the budget, or less when
     the board's own reception times say that the Wi-Fi would not hold the rate with it. top follows the round trip
     (median of 24), which is all there is to go by with an app that gives no times."""
-    def __init__(self):
+    def __init__(self,known=None):
+        """known: the pace of the game before the pause, on the same Wi-Fi."""
         self.top=self.q=68
+        self.floor=Q_FLOOR
         self.budget=0         # what a picture of this size may weigh at most, 0 for no limit
         self.limit=0          # what the last one was allowed
         self.light=0
@@ -158,6 +211,8 @@ class Pace:
         self.before=None      # when the game drew the last picture, and when the board answered for it
         self.jerks=0          # pictures that stayed much longer or shorter than in the game
         self.ages=[]          # from the game's drawing to the board's answer
+        if known:
+            self.q,self.speed,self.share=known.q,known.speed,known.share
 
     def received(self,length,micros,fps):
         """The board took this long to receive a picture: what may the next ones weigh?"""
@@ -165,14 +220,15 @@ class Pace:
             return
         self.receptions.append((micros/length,length))
         self.unread+=1
-        if len(self.receptions)<20 or self.unread<10:
+        if len(self.receptions)<12 or self.unread<10:
             return
         self.unread=0
+        first=not self.speed
         # Without the slowest: a silence of the radio lasts as long whatever the pictures weigh.
         usual=sorted(self.receptions)[:len(self.receptions)*9//10]
         self.speed=1e6*sum(n for _,n in usual)/sum(slow*n for slow,n in usual)
         wanted=min(1.0,max(ROOM,(self.speed*SHARE-SOUND)/(fps or 60)/self.budget))
-        self.share+=(wanted-self.share)*(.5 if wanted<self.share else .15)
+        self.share+=(wanted-self.share)*(1 if first else .5 if wanted<self.share else .15)
 
     @property
     def tight(self):
@@ -198,7 +254,7 @@ class Pace:
         if not limit:
             return
         if length>limit*1.08:
-            self.q=max(Q_FLOOR,self.q-(4 if length>limit*1.3 else 2))
+            self.q=max(self.floor,self.q-(4 if length>limit*1.3 else 2))
             self.light=0
         elif length<limit*.85 and self.q<self.top:
             self.light+=1
@@ -250,6 +306,32 @@ class Pace:
         self.jerks=0
 
 
+class Beat:
+    """Learns how a game moves its world, if it does so at every second, third or fourth picture only."""
+    def __init__(self):
+        self.seen=deque(maxlen=16)      # (number, share that differs from the picture before)
+        self.most=0                     # how many pictures the world stays the same for after a move. 0: no such habit
+
+    def add(self,number,change):
+        self.seen.append((number,change))
+        self.most=most=run=0
+        last=still=None
+        for n,part in self.seen:
+            if n-1!=last:
+                still=None              # nobody knows what came between
+            small=part<SMALL
+            if not small and still is False:
+                return                  # it moved twice in a row
+            if not (small and still):
+                most=max(most,run)      # that rest is over
+                run=0
+            run+=small
+            last,still=n,small
+        parts=[part for _,part in self.seen]
+        if max(most,run)<4 and sum(p<SMALL for p in parts)>3 and sum(p>LARGE for p in parts)>3:
+            self.most=most
+
+
 class Shutter:
     """Decides when a picture of the game is taken: just after the game has drawn it, so that each one is as old as the
     others when it leaves. Without the drawing's events (frames.py), or while RHYTHM says 1: on our own clock, as before."""
@@ -261,9 +343,16 @@ class Shutter:
         self.taken=self.sent=None       # the number of the game's picture looked at last, and the pixels sent last
         self.drawn=0                    # when the game drew the picture taken last
         self.pairs=deque(maxlen=60)     # for two pictures drawn one after the other: were they the same?
+        self.beat=Beat()
+        self.short=False                # the Wi-Fi does not carry all the pictures with a good quality
+        self.points=None                # some of the pixels sent last
+        self.number=0                   # that picture's number
+        self.small=[0,0]                # pictures where only a small thing moved, sent and left behind, since looked
+        self.little=(0,0)               # the same, a second
         self.pace=0                     # pictures drawn a second, the same ones included
         self.counted=frames.count if frames else 0
         self.blind=0
+        self.passed=0                   # pictures sent since the game began
         self.early=False
         self.looked=now
         self.held=False
@@ -276,6 +365,9 @@ class Shutter:
         except OSError:
             said=[]
         self.letter=said.pop() if said and len(said[-1])==1 and said[-1].isupper() else ''
+        self.plain='image' in said
+        if self.plain:
+            said.remove('image')
         self.held=said==['1']
         self.rule=(tuple(min(99,int(n)) for n in said) if len(said)==2 and all(n.isdigit() for n in said) else RULE)
 
@@ -292,6 +384,8 @@ class Shutter:
             if frames:
                 self.pace=(frames.count-self.counted)/(now-self.looked)
                 self.counted=frames.count
+                self.little=tuple(n/(now-self.looked) for n in self.small)
+                self.small=[0,0]
             self.looked=now
             self.settings()
         if self.ours:
@@ -326,6 +420,12 @@ class Shutter:
             return True
         pixels=im.tobytes()
         same=pixels==self.sent
+        points=im.resize(GRID,Image.Resampling.NEAREST)
+        change=1-ImageChops.difference(points,self.points).convert('L').histogram()[0]/math.prod(GRID) if self.points else 1
+        if self.taken is not None and frames.count-self.taken==1:
+            self.beat.add(frames.count,change)
+        small=not same and change<SMALL and 0<frames.count-self.number<=self.beat.most
+        little=small and self.short
         if self.taken==frames.count:
             # It changed and nobody said so, more than an overlay of ours can: this game draws in a way we do not see.
             self.blind+=not same and not asked
@@ -336,32 +436,43 @@ class Shutter:
         else:
             self.blind=0
             if self.taken is not None and frames.count-self.taken==1:
-                self.pairs.append(same)
+                self.pairs.append(same or little)
         self.taken=frames.count
-        if same and now-self.last<STILL and not asked:
+        away=(same or little) and now-self.last<STILL and not asked
+        self.small[away]+=small
+        if away:
             return False
-        self.sent=pixels
+        self.sent,self.points,self.number=pixels,points,frames.count
+        self.passed+=1
         self.last,self.due=now,max(self.due,now-self.pause)+self.pause
         return True
 
     @property
     def stamp(self):
-        """For the app: when the game drew this picture, in quarters of a millisecond on 16 bits. 0: show it at once."""
-        return 0 if self.held or not self.drawn else int(self.drawn*4000)&0xffff or 1
+        """For the app: when the game drew this picture, in quarters of a millisecond on 16 bits. 0: show it at once.
+        A game's first pictures come late, while it loads: the app would take their delay for the usual one and need half
+        a minute to come back from it."""
+        return 0 if self.held or not self.drawn or self.passed<START else int(self.drawn*4000)&0xffff or 1
 
     @property
     def game(self):
         """Different pictures the game draws in a second, 0 when that is not known."""
         return self.pace*(1-sum(self.pairs)/len(self.pairs)) if len(self.pairs)>19 and not self.held else 0
 
+    def crowded(self,pace):
+        """Does the Wi-Fi carry all the pictures with a good quality?"""
+        self.short=not self.plain and pace.q<(SHORT[1] if self.short else max(SHORT[0],pace.floor+1))
+
     def rate(self):
         """Pictures a second to share the Wi-Fi between: a game that draws 30 leaves room for finer ones."""
         most=self.fps or 60
-        return min(most,max(40,self.game)) if self.game else most
+        return min(most,max(40 if self.plain else LEAST,self.game)) if self.game else most
 
     def note(self):
-        """For the log: the game's own rate, and what differs from the usual."""
+        """For the log: the game's own rate, the pictures where only a small thing moved, and what differs from the usual."""
         return ((f' jeu={self.game:.0f}/s' if self.game else '')
+                +''.join(f' {name}={n:.0f}/s' for name,n in zip(('detail','ecartees'),self.little) if n>=.5)
+                +(' image=avant' if self.plain else '')
                 +(' rythme=avant' if self.held else '' if self.rule==RULE else ' rythme=%d/%d'%self.rule))
 
 
@@ -506,7 +617,7 @@ def exchange(sock,session,fast):
     last=0
     last_pad=last_ack=CLOCK()
     waited=False
-    pace=shutter=None
+    pace=shutter=known=None
     fps=app.rate()
 
     def answered(details):
@@ -552,9 +663,10 @@ def exchange(sock,session,fast):
             raise TimeoutError('P4 sans réponse')
         live=session.game and not session.retro.paused
         if not live:
+            known=pace or known
             pace=shutter=None
         elif pace is None:
-            pace=Pace()
+            pace=Pace(known)
             fps=app.rate()
             shutter=Shutter(getattr(session.retro,'frames',None),fps,now)
         free=room()
@@ -563,6 +675,12 @@ def exchange(sock,session,fast):
         if live and rhythmic and shutter.rule!=rule:
             rule=shutter.rule
             sock.sendall(RHYTHMIC+bytes(rule)+bytes(6))
+        if live:
+            pace.floor=PLAIN_FLOOR if shutter.plain else Q_FLOOR
+            pace.q=max(pace.q,pace.floor)
+            shutter.crowded(pace)
+            if shutter.passed>=START:           # a key pressed while the game loads would be lost
+                session.retro.show_filter(not shutter.plain,now)
         if free and (session.dirty or ready):
             asked=session.dirty
             waited=False
@@ -573,7 +691,8 @@ def exchange(sock,session,fast):
                 mark(im,shutter.letter)
             im=panel_picture(im,getattr(session,'panel',None),turn)
             captured=CLOCK()
-            packet=app.picture(im,number,pace.q if live else 91,bool(live and pace.tight))
+            packet=app.picture(im,number,pace.q if live else 91,bool(live and pace.tight),
+                               tables(pace.q) if live and not shutter.plain else None)
             if live:
                 stamp=shutter.stamp if rhythmic and fast.heard else 0
                 packet=struct.pack('<HBB',stamp,packet[2],0xd1)+packet[4:]

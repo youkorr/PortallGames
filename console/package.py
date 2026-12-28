@@ -10,7 +10,7 @@ src = Path(__file__).resolve().parent
 repo = src.parent
 out = repo / "downloads"
 files = {name:src/name for name in (
-    "app.py frames.py retro.py ui.py library.py adapters.sh pad.c Dockerfile build.sh deps.sh "
+    "app.py edges.py frames.py retro.py ui.py library.py adapters.sh pad.c Dockerfile build.sh deps.sh "
     "start.sh cores.py smoke.py test_console.py README.md").split()}
 files.update({"connect.py":repo/"auto/connect.py", "Comete.nes":repo/"nes/Comete.nes",
               "icon.png":repo/"client/icon.png", "LICENSE":repo/"LICENSE"})

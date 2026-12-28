@@ -181,7 +181,7 @@ built=$(cat "$tmp/.built")
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu probe.py
 docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_edition test_extras test_menu test_window test_salon test_sound test_speed test_team test_resources
 # The virtual display talks a lot about keys that nobody uses here.
-docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_rhythm 2>&1 | { grep -av -e _XSERV -e xkbcomp -e 'resolve keysym' || true; }
+docker run "${opts[@]}" --entrypoint python3 "$built" -B -m unittest test_rhythm test_pictures 2>&1 | { grep -av -e _XSERV -e xkbcomp -e 'resolve keysym' || true; }
 echo 'Tests vidéo Play!, Dolphin et consoles rétro avec des programmes originaux, sans jeux utilisateur'
 docker run "${opts[@]}" --entrypoint python3 "$built" -Bu games.py --fixtures
 echo 'Test RetroArch sur deux écrans simulés'

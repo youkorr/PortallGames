@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 image=portall-games:1.0-preview1
 context=$(mktemp -d "$PWD/.pg-build.XXXXXXXX")
 trap 'rm -rf -- "$context"' EXIT
-cp Dockerfile deps.sh adapters.sh pad.c cores.py app.py connect.py frames.py retro.py library.py ui.py smoke.py test_console.py Comete.nes icon.png "$context/"
+cp Dockerfile deps.sh adapters.sh pad.c cores.py app.py connect.py edges.py frames.py retro.py library.py ui.py smoke.py test_console.py Comete.nes icon.png "$context/"
 mkdir "$context/inputs"
 get() {
     curl --proto '=https' --proto-redir '=https' -fLsS --retry 3 --connect-timeout 15 --max-time 240 \

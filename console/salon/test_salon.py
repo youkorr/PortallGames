@@ -283,9 +283,9 @@ class Salon(unittest.TestCase):
         self.assertEqual(p.q,74)
         for _ in range(100):
             p.fit(200*1024,limit)
-        self.assertEqual(p.q,25)
+        self.assertEqual(p.q,18)
         p.fit(200*1024,0)
-        self.assertEqual(p.q,25)
+        self.assertEqual(p.q,18)
 
     def test_weight_follows_the_wifi(self):
         from transport import budget
@@ -305,6 +305,9 @@ class Salon(unittest.TestCase):
         self.assertLess(p.q*1024*60,2.5e6*.9)
         self.assertGreaterEqual(p.q,25)
         self.assertTrue(p.tight)
+        # It takes a second to get there when a game starts, and nothing after a pause.
+        self.assertLess(play(Pace(),2.5e6,count=30).q*1024*60,2.5e6*.9)
+        self.assertEqual((Pace(p).q,Pace(p).share),(p.q,p.share))
         self.assertGreater(play(p,8e6,count=900).q*1024,limit*.84)
         self.assertGreater(p.share,.99)
         # However slow, a picture keeps a share worth looking at; an app that gives no times keeps the budget.

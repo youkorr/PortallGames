@@ -20,7 +20,7 @@ class Live:
         self.game = object()
         self.pending = None
         self.tracked = False
-        self.retro = type('Retro', (), {'paused': False, 'sound_enabled': False})()
+        self.retro = type('Retro', (), {'paused': False, 'sound_enabled': False, 'show_filter': lambda *a: None})()
         self.view = None
 
     def tick(self):

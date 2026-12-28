@@ -12,6 +12,7 @@ import time
 
 from PIL import ImageGrab
 
+import edges
 from frames import Frames
 from library import APP
 
@@ -20,6 +21,9 @@ NEUTRAL = bytes(16)
 # picture to the same place and size as in Native, which also smooths the edges. Without it PPSSPP
 # draws at 480x272 and the picture is enlarged more than twice. Twice the PS2's and PS1's own size
 # already covers a 600-line panel. Films inside a game keep the size they were recorded in.
+# The other emulators draw the console's own few pixels: that picture goes through the filter of edges.py. The rest gets the
+# plain smoothing: without a graphics chip the filter takes 26 ms of a processor for each picture, and RetroArch has another
+# kind of filter for Vulkan and for the emulators that ask for a recent OpenGL, whose pictures need it less (640x480).
 FINE = {
     "ppsspp": {"ppsspp_internal_resolution": "1920x1088"},
     "pcsx2": {"pcsx2_upscale_multiplier": "2x"},
@@ -31,6 +35,9 @@ FINE = {
 WIDE = {"pcsx2": {"pcsx2_widescreen_hint": "enabled (16:9)"}}
 TELEVISION = {"nes", "snes", "megadrive", "megacd", "mastersystem", "sg1000", "n64", "psx", "ps2", "gamecube", "wii",
               "dreamcast", "saturn", "neogeo", "fbneo", "xbox", "atari2600", "atari7800", "atarist", "amiga"}
+
+
+RECENT_GL = {"n64", "dreamcast", "gamecube", "wii", "wiiu", "3ds"}
 
 
 def driver_for(platform):
@@ -93,7 +100,7 @@ def controls(mask, axes, platform):
     return struct.pack("<I4h2H", mask, *axes)
 
 
-def config(data, game, core=None, folder=None, wide=False, sound=None):
+def config(data, game, core=None, folder=None, wide=False, sound=None, smooth=False, filtered=False):
     saves = data / "saves" / game.platform
     saves.mkdir(parents=True, exist_ok=True)
     # PSP assets live in the image. Save files and optional BIOS files live on the host.
@@ -105,7 +112,7 @@ def config(data, game, core=None, folder=None, wide=False, sound=None):
     driver = driver_for(game.platform)
     options = dict(video_driver=driver, video_context_driver="vk_x" if driver=="vulkan" else "x", video_fullscreen="true",
                    video_windowed_fullscreen="true", video_vsync="false", vrr_runloop_enable="true", fastforward_ratio="1.0",
-                   midi_driver="null", video_smooth="false",
+                   midi_driver="null", video_smooth="true" if smooth else "false",
                    video_force_aspect="true", video_threaded="false", audio_enable="true", audio_driver="sdl2", audio_sync="false",
                    input_driver="x", input_autodetect_enable="false", input_joypad_driver="null",
                    input_enable_hotkey="rctrl", input_exit_emulator="escape",
@@ -124,6 +131,9 @@ def config(data, game, core=None, folder=None, wide=False, sound=None):
         chosen = folder / "core-options.cfg"
         chosen.write_text(lines(core))
         options.update(video_smooth="true", global_core_options="true", core_options_path=chosen)
+    if filtered:
+        # The preset itself comes with --set-shader. The key takes the filter away and puts it back (show_filter).
+        options.update(video_shader_enable="true", input_shader_toggle="f12")
     options.update(sound or {})
     return lines(options)
 
@@ -139,6 +149,8 @@ def field(value):
 class Retro:
     sharp = False   # the "Sharp" video profile (FINE)
     wide = False    # the "Full screen" picture format (WIDE)
+    filtered = smooth = False   # this game's picture goes through the filter of edges.py; it does now (show_filter)
+    pressed = 0
     frames = None   # says when the game draws (frames.py)
     sound = None    # RetroArch's options for a sound someone hears (salon/sound.py)
 
@@ -192,16 +204,22 @@ class Retro:
         name = game.core.name.removesuffix("_libretro.so")
         wide = self.wide and game.platform in TELEVISION
         core = {**(FINE.get(name, {}) if self.sharp else {}), **(WIDE.get(name, {}) if wide else {})}
-        cfg.write_text(config(self.data, game, core, self.folder, wide, self.sound))
-        if core or wide:
-            print("Image •", game.platform, name, "plein écran" if wide else "format d'origine", *core.values(), flush=True)
         mode = os.getenv("PG_RENDER","cpu")
         driver = driver_for(game.platform)
+        softer = self.sharp and name not in FINE
+        able = mode != "cpu" or os.getenv("PG_EDGES") == "1"        # the latter for tests
+        self.filtered = self.smooth = softer and able and driver == "gl" and game.platform not in RECENT_GL
+        self.pressed = 0
+        cfg.write_text(config(self.data, game, core, self.folder, wide, self.sound, softer and not self.filtered, self.filtered))
+        if core or wide or softer:
+            print("Image •", game.platform, name, "plein écran" if wide else "format d'origine", *core.values(),
+                  *["contours lissés" if self.filtered else "adoucie"]*softer, flush=True)
         if game.platform in ("xbox", "xbox360", "psvita", "ps3"):
             print("PG vidéo",game.platform,driver,mode,flush=True)
         print("Démarrage", game.core.name, repr(game.path.name), self.size, flush=True)
         self.process = subprocess.Popen(
-            launcher(mode,driver) + ["--verbose", "--config", str(cfg), "-L", str(game.core), str(game.path)],
+            launcher(mode,driver) + ["--verbose", "--config", str(cfg)] +
+            (["--set-shader", str(edges.install(self.folder))] if self.filtered else []) + ["-L", str(game.core), str(game.path)],
             env=dict(os.environ, **video_env(driver,mode), DISPLAY=self.name, SDL_AUDIODRIVER="dummy", PG_PAD_FD=str(self.pad.fileno())),
             pass_fds=(self.pad.fileno(),), cwd=self.data)
         self.paused = False
@@ -213,12 +231,26 @@ class Retro:
     def keys(self, state):
         os.pwrite(self.pad.fileno(),state,0)
 
-    def quit_key(self, down):
-        # Only the RetroArch exit hotkey goes through the private X server.
-        for sym in (0xffe4,0xff1b) if down else (0xff1b,0xffe4):
-            code = self.x.XKeysymToKeycode(self.conn, sym)
+    def hotkey(self, sym, down):
+        # Only RetroArch's hotkeys go through the private X server: right Ctrl and a key.
+        for code in (0xffe4,sym) if down else (sym,0xffe4):
+            code = self.x.XKeysymToKeycode(self.conn, code)
             self.test.XTestFakeKeyEvent(self.conn, code, down, 0)
         self.x.XFlush(self.conn)
+
+    def quit_key(self, down):
+        self.hotkey(0xff1b, down)
+
+    def show_filter(self, wanted, now):
+        """With the filter of edges.py, or the console's own pixels: to compare them during a game."""
+        if self.pressed:
+            if now-self.pressed > .1:
+                self.pressed = 0
+                self.hotkey(0xffc9, False)      # F12
+        elif self.filtered and wanted != self.smooth:
+            self.pressed = now
+            self.smooth = wanted
+            self.hotkey(0xffc9, True)
 
     def pause(self, value):
         self.keys(NEUTRAL)

@@ -81,11 +81,12 @@ class Shutter(unittest.TestCase):
         one.start()
         self.addCleanup(one.stop)
 
-    def play(self, pictures, seconds=2, busy=lambda at: False, fps=60, step=.0005, drawn=True, work=0):
+    def play(self, pictures, seconds=2, busy=lambda at: False, fps=60, step=.0005, drawn=True, work=0, short=False):
         """A game that draws 60 pictures a second: pictures(n) is what the n-th shows. busy: when the Wi-Fi is full.
         work: how long Tower takes to send one. Returns what left, (time, age, number)."""
         seen = Drawn() if drawn else None
         shutter = transport.Shutter(seen, fps, 100)
+        shutter.short = short
         left, n, now, waited = [], 0, 100.0, False
         while now < 100+seconds:
             while now >= 100+n/60:
@@ -96,7 +97,8 @@ class Shutter(unittest.TestCase):
             ready = shutter.open(now, waited)
             if ready and not busy(now-100):
                 waited = False
-                if shutter.new(Image.new('RGB', (4, 4), pictures(n-1)), now, False):
+                im = pictures(n-1)
+                if shutter.new(Image.new('RGB', (4, 4), im) if isinstance(im, (str, tuple)) else im, now, False):
                     left.append((now, now-(100+(n-1)/60), n-1))
                     now += work
             now += step
@@ -109,6 +111,13 @@ class Shutter(unittest.TestCase):
         self.assertLess(max(age for _, age, _ in left), .002)
         self.assertEqual(shutter.rate(), 60)
         self.assertAlmostEqual(shutter.game, 60, delta=1.5)
+
+    def test_a_game_s_first_pictures_do_not_set_the_app_s_clock(self):
+        # They come late, while the game loads: the app shows them at once.
+        for seconds, said in ((.6, False), (1, True)):
+            left, shutter = self.play(lambda n: (n % 250, n//250, 0), seconds=seconds)
+            self.assertEqual(len(left) >= transport.START, said)
+            self.assertEqual(shutter.stamp != 0, said)
 
     def test_when_the_way_was_busy_the_next_one_leaves_rather_than_an_old_one(self):
         # The way is free again 10 ms after a picture was drawn: that one would be late on the panel.
@@ -126,8 +135,64 @@ class Shutter(unittest.TestCase):
         left, shutter = self.play(lambda n: (n//2 % 250, n//500, 0), seconds=3)
         self.assertEqual({n % 2 for *_, n in left}, {0})
         self.assertAlmostEqual(len(left)/3, 30, delta=1)
-        self.assertEqual((shutter.rate(), round(shutter.game)), (40, 30))
+        self.assertEqual((shutter.rate(), round(shutter.game)), (transport.LEAST, 30))
         self.assertEqual(shutter.note(), ' jeu=30/s')
+
+    @staticmethod
+    def race(world):
+        """The n-th picture of a race: the world has moved world(n) times, the stopwatch n times."""
+        def picture(n):
+            im = Image.new('RGB', (256, 150), (world(n)*37 % 251, 90, 40))
+            im.paste((n*5 % 256, n//50, 255), (200, 10, 230, 20))
+            return im
+        return picture
+
+    def test_a_stopwatch_does_not_take_the_place_of_the_world(self):
+        # 30 or 20 pictures of the world a second, and a stopwatch at each of the 60.
+        for step in (2, 3):
+            left, shutter = self.play(self.race(lambda n: n//step), seconds=3, short=True)
+            left = [n for *_, n in left if n > 20]                  # it learns first
+            self.assertEqual({n % step for n in left}, {0})
+            self.assertEqual(len(left), len(range(21+-21 % step, 180, step)))
+            self.assertAlmostEqual(shutter.game, 60/step, delta=1)
+            self.assertEqual(shutter.rate(), transport.LEAST)
+            self.assertRegex(shutter.note(), f'^ jeu={60//step}/s ecartees={60-60//step}/s$')
+            # With enough room on the Wi-Fi, everything leaves.
+            left, shutter = self.play(self.race(lambda n: n//step), seconds=3)
+            self.assertGreaterEqual(len(left), 179)
+            self.assertRegex(shutter.note(), f'^ jeu=60/s detail={60-60//step}/s$')
+
+    def test_a_stopwatch_is_known_for_what_it_is_while_pictures_are_missing(self):
+        # The Wi-Fi is full now and then: two pictures out of three are looked at, until this one knows better.
+        full = lambda at: at < 1.5 and round(at*60-.3) % 3 == 2
+        left, _ = self.play(self.race(lambda n: n//2), seconds=3, busy=full, short=True)
+        self.assertEqual({n % 2 for *_, n in left if n > 95}, {0})
+        self.assertGreater(len([n for *_, n in left if n > 95]), 40)
+
+    def test_small_things_are_seen_when_only_they_move(self):
+        # The world stops: the stopwatch must not. And one that moves at every picture has nothing to leave behind.
+        left, _ = self.play(self.race(lambda n: min(n, 90)//2), seconds=3, short=True)
+        after = [n for *_, n in left if n > 90]
+        self.assertGreaterEqual(len(after), 179-90-4)
+        self.assertLessEqual(max(b-a for a, b in zip(after, after[1:])), 2)
+        left, _ = self.play(self.race(lambda n: n), short=True)
+        self.assertGreaterEqual(len(left), 119)
+        # Walks for half a second, stands for half a second.
+        left, _ = self.play(self.race(lambda n: n//60*30+min(n % 60, 30)), seconds=4, short=True)
+        self.assertGreaterEqual(len(left), 239-8)
+
+    def test_the_wifi_is_short_until_the_pictures_are_really_better(self):
+        shutter, pace = transport.Shutter(Drawn(), 60, 100), transport.Pace()
+        for q, short in ((68, 0), (40, 0), (39, 1), (60, 1), (75, 1), (76, 0), (45, 0)):
+            pace.q = q
+            shutter.crowded(pace)
+            self.assertEqual(shutter.short, bool(short), q)
+        pace.floor = pace.q = 50                                # asked for by the owner of the server
+        shutter.crowded(pace)
+        self.assertTrue(shutter.short)
+        shutter.plain = True
+        shutter.crowded(pace)
+        self.assertFalse(shutter.short)
 
     def test_a_crowded_wifi_does_not_make_a_game_a_slow_one(self):
         # Every other picture finds the way taken: nothing says that the game draws only 30.
@@ -221,6 +286,9 @@ class Rhythm(Datagrams):
     def setUp(self):
         self.colour = 0
         self.gone = threading.Event()
+        start = patch('transport.START', 0)
+        start.start()
+        self.addCleanup(start.stop)
         super().setUp()
 
     def pump(self):

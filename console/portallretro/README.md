@@ -137,8 +137,11 @@ Réglages → Profil vidéo :
 - **Fluide** : image plus petite, agrandie par le P4. La cadence la plus haute.
 - **Natif** : image à la taille de l’écran.
 - **Netteté** : comme Natif, et les jeux sont dessinés plus finement puis réduits à la taille de l’écran : PSP quatre
-  fois en largeur et en hauteur, PS1 et PS2 deux fois. Les images sont plus lourdes et le serveur travaille plus. Les
-  vidéos contenues dans les jeux gardent leur définition d’origine. Les autres consoles restent comme en Natif.
+  fois en largeur et en hauteur, PS1 et PS2 deux fois. Le serveur travaille plus. Les vidéos contenues dans les jeux
+  gardent leur définition d’origine. Pour les autres consoles, dont l’émulateur dessine les quelques pixels d’origine
+  (Saturn : 352 × 224), l’image est agrandie en suivant ses contours : les lignes restent nettes et n’ont plus d’escaliers.
+  Ce filtre demande une puce graphique ; sans elle, et pour les consoles 3D comme la N64 ou la Dreamcast, l’image est
+  seulement adoucie. Natif garde les carrés bien visibles de la console.
 
 Réglages → Format de l’image, au prochain lancement d’un jeu :
 
@@ -174,4 +177,5 @@ select it, then the big cover (or the framed tile) to play.
 
 Settings → Video profile: **Smooth** (smaller picture, enlarged by the P4, highest rate), **Native** (the panel's own
 size) or **Sharp** (like Native, with PSP games drawn four times finer each way, PS1 and PS2 games twice, then reduced to the
-panel; heavier pictures). Settings → Picture format: **Original** (4:3 with black borders) or **Full screen** (widened).
+panel; the few pixels of older consoles are enlarged along the picture’s own edges, without stairs, when the server has a
+graphics chip). Settings → Picture format: **Original** (4:3 with black borders) or **Full screen** (widened).
