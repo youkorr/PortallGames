@@ -37,6 +37,12 @@ touche Home de la manette n’ouvrait plus le menu. Le décodeur de cette manett
 0.49 et n’avait pas été repris sur la 0.53.0. L’affichage direct (PR 6) n’y est pour rien : le vrai code du menu, essayé
 sur PC par-dessus lui, s’ouvre, affiche les images par seconde et quitte.
 
+Vu en même temps, côté serveur PortallRetro (rien à changer chez Gil) :
+
+- sur une page qui ne bouge pas, le menu ne s’ouvrait qu’au mouvement suivant : corrigé dans les sources du serveur 1.4 ;
+- le menu ouvert plus de 6 secondes ferme la partie (`P4 sans réponse`, `console/salon/transport.py`), car l’appli ne
+  répond plus pendant ce temps : à corriger.
+
 Pourquoi la mémoire flash est soupçonnée :
 
 - Le lanceur de Gil plafonne à 19–22 Mbit/s, il l’a mesuré lui-même sur sa carte (`boards/sdio_network.defaults`), et RX6
