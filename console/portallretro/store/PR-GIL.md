@@ -8,26 +8,34 @@ accepter séparément.
 
 | N° | Sujet | Branche du fork | Texte | État |
 |---|---|---|---|---|
-| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr3-xip |
+| 1 | Tab5 : charge seulement avec une batterie, clé USB reconnue après une coupure de courant | `tab5-power` | [PR-GIL-1-tab5.md](PR-GIL-1-tab5.md) | à essayer sur le Tab5 avec l’image 0.53.0-pr4-xip |
 | 2 | Enceinte Bluetooth : deuxième enceinte, clé refusée, premier appel | `bt-speaker` | [PR-GIL-2-bluetooth.md](PR-GIL-2-bluetooth.md) | même image |
 | 3 | PortallRetro : fiche du Store pour le serveur 1.4 | `portallretro-server-1.4` | [PR-GIL-3-portallretro.md](PR-GIL-3-portallretro.md) | après la sortie du serveur 1.4 |
 | 4 | Clé Bluetooth perdue pendant le démarrage : Bluetooth et DevLink ne restent plus bloqués | `bt-dongle-lost` | [PR-GIL-4-dongle.md](PR-GIL-4-dongle.md) | même image que 1 et 2 |
 | 5 | Wi-Fi : la puce C6 ne s’endort plus entre deux paquets | `wifi-speed` | [PR-GIL-5-wifi.md](PR-GIL-5-wifi.md) | même image |
 | 6 | Affichage : une appli dessine droit dans l’écran, sans copie (s’appuie sur la [PR 150](https://github.com/giltal/ESP32_P4_Launcher/pull/150)) | `panel-surfaces` | [PR-GIL-6-affichage.md](PR-GIL-6-affichage.md) | même image |
-| 7 ? | Le programme du lanceur en PSRAM au lieu de la mémoire flash | à créer | à écrire | seulement si l’essai montre un vrai gain |
+| 7 | Manette NVIDIA Shield : touches Home et Retour, et ordre des boutons | `pad-shield` | [PR-GIL-7-shield.md](PR-GIL-7-shield.md) | à essayer avec l’image 0.53.0-pr4-xip |
+| 8 ? | Le programme du lanceur en PSRAM au lieu de la mémoire flash | à créer | à écrire | seulement si l’essai montre un vrai gain |
 
-Les PR 1, 2, 4 et 5 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
+Les PR 1, 2, 4, 5 et 7 ne dépendent pas l’une de l’autre et se fusionnent dans n’importe quel ordre ; la 3 attend la sortie
 publique du serveur 1.4, et la 6 contient la PR 150, déjà ouverte chez Gil.
 
-## Les trois images d’essai
+## Les images d’essai
 
-Toutes réunissent les PR 1, 2, 4, 5 et 6 par-dessus 0.53.0, pour le Tab5 et le Waveshare 7B.
+Toutes réunissent les PR 1, 2, 4, 5 et 6 par-dessus 0.53.0, pour le Tab5 et le Waveshare 7B. Celle à installer est la
+dernière, `0.53.0-pr4-xip`, la seule qui a aussi la PR 7.
 
 | Image | En plus | Ce que sa comparaison dit |
 |---|---|---|
 | `0.53.0-pr3-rx0` | rien | le point de départ |
 | `0.53.0-pr3` | le moteur de réception RX6, déjà dans le code de Gil mais éteint | si RX6 mérite sa PR |
-| `0.53.0-pr3-xip` | RX6, et le programme copié en PSRAM au démarrage (`CONFIG_SPIRAM_XIP_FROM_PSRAM`) | si la mémoire flash freine le Wi-Fi : la PR 7 |
+| `0.53.0-pr3-xip` | RX6, et le programme copié en PSRAM au démarrage (`CONFIG_SPIRAM_XIP_FROM_PSRAM`) | si la mémoire flash freine le Wi-Fi : la PR 8 |
+| `0.53.0-pr4-xip` | comme `pr3-xip`, avec la manette NVIDIA Shield (PR 7) | si la touche Home rouvre le menu par-dessus un jeu |
+
+Ce que `pr3-xip` a montré le 28 décembre : les images par seconde remontent nettement (pas encore de chiffre), mais la
+touche Home de la manette n’ouvrait plus le menu. Le décodeur de cette manette existait dans les images d’essai depuis la
+0.49 et n’avait pas été repris sur la 0.53.0. L’affichage direct (PR 6) n’y est pour rien : le vrai code du menu, essayé
+sur PC par-dessus lui, s’ouvre, affiche les images par seconde et quitte.
 
 Pourquoi la mémoire flash est soupçonnée :
 

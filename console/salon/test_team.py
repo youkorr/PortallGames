@@ -51,6 +51,28 @@ class Community(TestCase):
         session.action('back')
         self.assertFalse(session.page)
 
+    def test_launcher_menu_on_a_still_page(self):
+        def pad(keys):
+            self.s.pad(PAD.pack(keys,0,0,0,0,0,0))
+            dirty,self.s.dirty=self.s.dirty,False
+            return dirty
+        self.s.render()
+        self.assertFalse(self.s.dirty)
+        self.assertFalse(pad(0))
+        self.assertTrue(pad(1<<12))         # HOME: one picture, for the launcher's menu to open with
+        self.assertFalse(pad(1<<12))        # still held
+        self.assertFalse(pad(0))
+        self.assertFalse(pad(1<<8))
+        self.assertTrue(pad(1<<8|1<<9))     # Select + Start: the launcher waits a second
+        self.assertTrue(pad(1<<8|1<<9))
+        self.s.pad(PAD.pack(0,0,0,0,0,0,0))
+        self.s.game=Mock(platform='nes')    # a game's pictures come by themselves, at their own pace
+        self.s.dirty=False
+        self.assertFalse(pad(1<<12))
+        self.s.retro.paused=True
+        self.assertFalse(pad(0))
+        self.assertTrue(pad(1<<12))
+
     def test_modes(self):
         pad=Players()
         normal=PAD.pack(4,0,0,0,0,0,0)

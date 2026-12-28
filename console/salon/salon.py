@@ -24,6 +24,10 @@ def profile(cfg):
     return 'fast' if cfg.get('small') else 'sharp' if cfg.get('sharp') else 'native'
 
 
+HOME=1<<12
+CHORD=1<<8|1<<9
+
+
 class Session(app.Session):
     def __init__(self, size, books, retro, panel, covers):
         super().__init__(size,books,retro)
@@ -58,6 +62,11 @@ class Session(app.Session):
     def pad(self,data):
         if not self.players.multi:
             self.players.legacy(data)
+        # The launcher's own menu (HOME, or Select + Start held for a second) opens with the
+        # app's next picture. A game always has one; a page that does not move owes it one.
+        keys=PAD.unpack(data)[0]
+        if (not self.game or self.retro.paused) and (keys & ~self.mask & HOME or keys & CHORD==CHORD):
+            self.dirty=True
         if self.page=='pads':
             mask,*axes=PAD.unpack(data)
             if mask & 0x102 == 0x102 and self.mask & 0x102 != 0x102:
