@@ -723,9 +723,10 @@ PG_APPLI
 }
 
 comparer(){
-    local id start turns=() old n i choice
+    local id state start turns=() old n i choice
     id=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null) || fail "Lance d'abord : bash $0 preparer"
-    [[ $(docker container inspect -f '{{.State.Running}} {{.Image}}' "$app" 2>/dev/null) == "true $id" ]] ||
+    state=$(docker container inspect -f '{{.State.Running}} {{.Image}} {{.Config.Image}}' "$app" 2>/dev/null || true)
+    [[ $state == "true $id "* || $state == "true "*" $image" ]] ||
         fail "Le conteneur $app n'utilise pas encore cette image : Modifier → Référentiel : $image → Appliquer, puis lance un jeu."
     docker logs --since 13s "$app" 2>&1 | grep -a '^En jeu' >/dev/null ||
         fail 'Aucune partie en cours : lance un jeu sur la carte, attends 15 secondes, puis relance la commande.'
