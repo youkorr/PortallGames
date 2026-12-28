@@ -92,6 +92,7 @@ class Filter(unittest.TestCase):
             self.assertEqual((r.filtered, r.smooth), (expect, expect), core)
             self.assertEqual('--set-shader' in command, expect, core)
             self.assertEqual('video_shader_enable = "true"' in cfg, expect, core)
+            self.assertEqual('video_font_enable = "false"' in cfg, expect, core)    # no word of RetroArch's when it is switched
             if expect:
                 preset = Path(command[command.index('--set-shader')+1])
                 self.assertIn('shader0 = "edges.glsl"', preset.read_text())

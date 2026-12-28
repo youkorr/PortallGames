@@ -132,8 +132,9 @@ def config(data, game, core=None, folder=None, wide=False, sound=None, smooth=Fa
         chosen.write_text(lines(core))
         options.update(video_smooth="true", global_core_options="true", core_options_path=chosen)
     if filtered:
-        # The preset itself comes with --set-shader. The key takes the filter away and puts it back (show_filter).
-        options.update(video_shader_enable="true", input_shader_toggle="f12")
+        # The preset itself comes with --set-shader. The key takes the filter away and puts it back (show_filter), without the
+        # message RetroArch would write over the game for two seconds.
+        options.update(video_shader_enable="true", input_shader_toggle="f12", video_font_enable="false")
     options.update(sound or {})
     return lines(options)
 
