@@ -108,6 +108,48 @@ class Window(unittest.TestCase):
         self.assertIn('réception 9.00', lines[1])
 
 
+    def test_a_silence_is_what_the_weight_does_not_explain(self):
+        pace, out = transport.Pace(), io.StringIO()
+        pace.arrived(10, 9, 80000)                      # how fast the Wi-Fi is, nobody knows yet
+        pace.speed = 4e6
+        # 20 ms each. The first meets a silence of 60 ms, the next waits behind it, the last is 10 ms late.
+        for now, left in ((10.08, 10), (10.1, 10.033), (10.13, 10.1)):
+            pace.arrived(now, left, 80000)
+        with redirect_stdout(out):
+            for n in range(25):
+                pace.record(n * .5, n * .5 - .02, n * .5 - .018, n * .5 - .016, 1024, None)
+                if n == 5:                              # the log has the usual quality of its five seconds, not the last one
+                    for pace.q in 40, 50, 60:
+                        pace.fit(30000, 65536)
+                    pace.q = 60
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn(' • Q50 • ', lines[0])
+        self.assertIn(' • Q60 • ', lines[1])
+        self.assertIn(' silences=0.2/s de 60 ms', lines[0])
+        self.assertNotIn('silences', lines[1])
+
+    def test_the_log_tells_a_full_board_from_a_slow_wifi(self):
+        listener = socket.create_server(('127.0.0.1', 0))
+        screen = socket.create_connection(listener.getsockname())
+        server = listener.accept()[0]
+        for one in (listener, screen, server):
+            self.addCleanup(one.close)
+        pauses = transport.Pauses(server)
+        self.assertEqual(pauses.held(), '')
+        server.setblocking(False)
+        for _ in range(20):                             # the board reads nothing: its window closes
+            try:
+                server.send(bytes(1 << 20))
+            except BlockingIOError:
+                time.sleep(.01)
+        self.assertRegex(pauses.held(), r'^ carte=\d+%( renvois=\d+)?$')      # Tower asks now and then whether it has room
+        pair = socket.socketpair()
+        self.assertEqual(transport.Pauses(pair[0]).held(), '')
+        for one in pair:
+            one.close()
+
+
 class Corner(Live):
     """A panel-sized picture with one red corner, top left."""
     panel = (64, 48)

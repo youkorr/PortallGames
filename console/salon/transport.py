@@ -52,10 +52,13 @@ Q_FLOOR,PLAIN_FLOOR=Q_FLOOR or 18,PLAIN_FLOOR or 25
 # The rate comes first: a picture may weigh what the Wi-Fi carries in SHARE of the time between two pictures, the rest
 # being for the sound and the answers. A Bluetooth dongle beside the board's antenna takes a third to a half of the
 # Wi-Fi away: with a fixed weight the game fell to 30 pictures/s, where Portall keeps its rate by lowering the quality.
-SHARE=.78
+# The rest also catches up after a silence of the radio. .78 and LEAST=34 kept more of it: a race on the PSP had 22 of the
+# 38 Mbit/s of a good Wi-Fi. With this, simulated Wi-Fis with short and long silences lose no more pictures, have no more
+# jerks, and show finer pictures 5 ms later (13 at 25 Mbit/s).
+SHARE=.85
 SOUND=3856*50      # bytes a second of sound beside the pictures
 ROOM=.3            # of the budget, at least, however slow the Wi-Fi
-LEAST=34           # pictures a second it is shared between, at least: those of a slower game would take too long to arrive
+LEAST=30           # pictures a second it is shared between, at least: those of a slower game would take too long to arrive
 
 
 # A game's picture has quantization tables of its own. The usual ones were made for photographs seen at quality 50 and more:
@@ -87,9 +90,11 @@ JERK=.010
 # While this file says 1, everything goes as before version 1.5: to compare during a game. Two numbers in it set the app's
 # rule: how many pictures for one that comes too late, and the milliseconds a picture may wait more than the usual one.
 # The word image: pictures as before version 1.5, with the usual JPEG tables and without the filter of edges.py.
+# The word reserve: they leave as much of the Wi-Fi unused as they did before SHARE and LEAST had their present values.
 # A letter at the end is drawn in the corner of the picture, to tell the player what is being compared.
 RHYTHM=Path('/tmp/pg-rythme')
 RULE=(12,20)
+EARLIER={'reserve':(.78,34),'image':(.78,40)}       # SHARE and LEAST with these words
 
 # Offer of the game's rhythm (app 1.1.6), followed by its rule. The app answers 'C': each picture then says in the first two
 # bytes of its header when the game drew it, and the app shows it a constant time after that, whatever the Wi-Fi did
@@ -99,6 +104,7 @@ RHYTHMIC=b'\0\0\xff\xe4PGA\x07'
 START=45                        # pictures shown at once before that, when a game starts
 LINK=2
 DEPTH=6                         # on their way or on the board: it holds four, and the one it has decoded
+SILENCE=.025                    # one that took this much longer to arrive than its weight explains, for the log
 
 
 # Offer of answers by UDP, followed by our port and a token for this session. An app that knows it
@@ -206,6 +212,7 @@ class Pace:
         self.top=self.q=68
         self.floor=Q_FLOOR
         self.plain=False      # the pictures of before, and their rules
+        self.part=SHARE       # of the Wi-Fi's time, for the pictures
         self.dense=0          # how heavy the scene is, compared with GROWTH; 0: not known yet
         self.budget=0         # what a picture of this size may weigh at 60 pictures a second, 0 for no limit
         self.longer=1         # the time there is for a picture, compared with 60 a second
@@ -223,6 +230,9 @@ class Pace:
         self.before=None      # when the game drew the last picture, and when the board answered for it
         self.jerks=0          # pictures that stayed much longer or shorter than in the game
         self.ages=[]          # from the game's drawing to the board's answer
+        self.used=deque(maxlen=400)     # the quality of each picture since the last line of the log
+        self.came=0           # when the board had the last one whole
+        self.silences=[]      # how much longer than their weight explains some took to arrive
         if known:
             self.q,self.speed,self.share,self.dense=known.q,known.speed,known.share,known.dense
 
@@ -239,8 +249,15 @@ class Pace:
         # Without the slowest: a silence of the radio lasts as long whatever the pictures weigh.
         usual=sorted(self.receptions)[:len(self.receptions)*9//10]
         self.speed=1e6*sum(n for _,n in usual)/sum(slow*n for slow,n in usual)
-        wanted=min(1.0,max(0,self.speed*SHARE-SOUND*sound)/60/self.budget)
+        wanted=min(1.0,max(0,self.speed*self.part-SOUND*sound)/60/self.budget)
         self.share+=(wanted-self.share)*(1 if first else .5 if wanted<self.share else .15)
+
+    def arrived(self,now,left,length):
+        """The board has the whole of a picture that left at that time, behind the one before it."""
+        start,self.came=max(left,self.came),now
+        late=now-start-length/self.speed if self.speed else 0
+        if late>SILENCE:
+            self.silences.append(late)
 
     @property
     def tight(self):
@@ -273,6 +290,7 @@ class Pace:
         """After each picture: the quality of the next one, which is likely to look the same. rate: pictures a second."""
         self.longer=60/rate if self.speed and not self.plain else 1
         self.budget=budget
+        self.used.append(self.q)
         self.limit=limit=self.allowed(rate)
         self.heavy=length>limit*.8
         if not limit:
@@ -323,11 +341,12 @@ class Pace:
         cap=f' (plafond {self.limit//1024} Kio) • envoie {sum(n)*8/span/1e6:.0f} Mbit/s' if self.limit else ''
         if self.speed:
             cap+=f' • Wi-Fi {self.speed*8/1e6:.0f} Mbit/s'
-        print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{self.q} • {statistics.mean(n)/1024:.1f} Kio{cap} '
+        print(f'En jeu • {len(cycle)/span:.1f} ACK/s • Q{statistics.mean(self.used or [self.q]):.0f} • {statistics.mean(n)/1024:.1f} Kio{cap} '
               f'capture_ms={ms(capture):.1f} jpeg_ms={ms(jpeg):.1f} trajet_ms={ms(trip):.1f} '
               f'cycle_P95_ms={p95:.1f}'+(f' sautees={len(extra)-len(shown)}' if shown else '')
               +(f' son_perdu_ms={(lost-self.quiet)*20}' if lost>self.quiet else '')
               +(f' retard_ms={ms(self.ages):.0f} a-coups={self.jerks/span:.1f}/s' if self.ages else '')
+              +(f' silences={len(self.silences)/span:.1f}/s de {ms(self.silences):.0f} ms' if self.silences else '')
               +note(),flush=True)
         self.quiet=lost
         if shown:
@@ -336,6 +355,8 @@ class Pace:
         self.start=stamp
         self.rows.clear()
         self.ages.clear()
+        self.silences.clear()
+        self.used.clear()
         self.jerks=0
 
 
@@ -399,9 +420,12 @@ class Shutter:
         except OSError:
             said=[]
         self.letter=said.pop() if said and len(said[-1])==1 and said[-1].isupper() else ''
-        self.plain='image' in said
-        if self.plain:
-            said.remove('image')
+        word=next((w for w in said if w in EARLIER),'')
+        if word:
+            said.remove(word)
+        self.plain=word=='image'
+        self.wide=word=='reserve'
+        self.part,self.least=EARLIER.get(word,(SHARE,LEAST))
         self.held=said==['1']
         self.rule=(tuple(min(99,int(n)) for n in said) if len(said)==2 and all(n.isdigit() for n in said) else RULE)
 
@@ -509,13 +533,13 @@ class Shutter:
         """Pictures a second to share the Wi-Fi between: a game that draws 30 leaves room for finer ones."""
         most=self.fps or 60
         game=self.game if game is None else game
-        return min(most,max(40 if self.plain else LEAST,game)) if game else most
+        return min(most,max(self.least,game)) if game else most
 
     def note(self):
         """For the log: the game's own rate, the pictures where only a small thing moved, and what differs from the usual."""
         return ((f' jeu={self.game:.0f}/s' if self.game else '')
                 +''.join(f' {name}={n:.0f}/s' for name,n in zip(('detail','ecartees'),self.little) if n>=.5)
-                +(' image=avant' if self.plain else '')
+                +(' image=avant' if self.plain else ' reserve=avant' if self.wide else '')
                 +(' rythme=avant' if self.held else '' if self.rule==RULE else ' rythme=%d/%d'%self.rule))
 
 
@@ -572,6 +596,7 @@ class Pauses:
     def __init__(self,sock):
         self.sock=sock if sock.family==socket.AF_INET else None
         self.resent=self.link()[1]
+        self.told=self.kept()
         self.picture=None
         self.same=0
         self.begin()
@@ -582,6 +607,17 @@ class Pauses:
             return 0,0
         info=struct.unpack('8B24I',self.sock.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,104))
         return info[8+4],info[8+23]
+
+    def kept(self):
+        """Microseconds spent sending, those when the board's buffers were full, packets sent again: since the session began."""
+        info=self.sock.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,184) if self.sock else b''
+        return struct.unpack_from('=2Q',info,168)+struct.unpack_from('=I',info,100) if len(info)==184 else (0,0,0)
+
+    def held(self):
+        """The same for the log, since its last line, when there is something to say: is it the board or the Wi-Fi that waits?"""
+        before,self.told=self.told,self.kept()
+        busy,full,again=(b-a for a,b in zip(before,self.told))
+        return (f' carte={100*full/busy:.0f}%' if full*200>busy else '')+(f' renvois={again}' if again else '')
 
     def begin(self):
         self.delivered=None
@@ -656,6 +692,7 @@ def exchange(sock,session,fast):
     rule=RULE
     turn=None
     flight=deque()
+    way=deque()         # a game's pictures that have left, until the board says that it has them
     number=0
     last=0
     last_pad=last_ack=CLOCK()
@@ -685,7 +722,7 @@ def exchange(sock,session,fast):
                 pace.received(length,times[0],shutter.plain or session.retro.sound_enabled)
             pace.record(stamp,start,captured+shift,encoded+shift,length,times,
                         session.retro.audio.lost if session.retro.sound_enabled else 0,drawn,shown,
-                        lambda: shutter.note()+('' if session.retro.sound_enabled else ' son=non'))
+                        lambda: pauses.held()+shutter.note()+('' if session.retro.sound_enabled else ' son=non'))
         if measure is not None:
             pauses.answered(stamp,max(start,encoded),fast and fast.heard)
         else:
@@ -720,7 +757,7 @@ def exchange(sock,session,fast):
             rule=shutter.rule
             sock.sendall(RHYTHMIC+bytes(rule)+bytes(6))
         if live:
-            pace.plain=shutter.plain
+            pace.plain,pace.part=shutter.plain,shutter.part
             pace.floor=PLAIN_FLOOR if shutter.plain else Q_FLOOR
             pace.q=max(pace.q,pace.floor)
             if shutter.passed>=START:           # a key pressed while the game loads would be lost
@@ -746,6 +783,8 @@ def exchange(sock,session,fast):
                 shutter.crowded(pace)
                 pauses.drawn(now,captured,encoded,packet)
             sock.sendall(packet)
+            if live and rhythmic and fast.heard:
+                way.append((number,encoded,len(packet)-16,pace))
             # Start the game once only, after the first picture that shows it starting.
             launch=session.pending is not None and not any(f[6] for f in flight)
             flight.append((number%1024,now,captured,encoded,len(packet)-16,
@@ -781,6 +820,9 @@ def exchange(sock,session,fast):
                         raise ValueError('Réponse PG2 inattendue')
                     answered(slots[done%KEPT] if count-done<=KEPT else b'')
                     done+=1
+            while way and 0<(fast.arrived-way[0][0])&0xffff<1<<15:
+                _,left,length,measure=way.popleft()
+                measure.arrived(last_pad,left,length)
         if sock not in ready:
             continue
         key=app.read(sock,1)

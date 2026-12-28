@@ -379,6 +379,26 @@ class Rhythm(Datagrams):
         self.assertEqual(self.head_of_picture()[0], 9)
         self.assertFalse(self.error)
 
+    def test_the_way_of_each_picture_is_timed(self):
+        # From its leaving to the datagram that says it has arrived. Those of the menu and of the game's start are not.
+        self.begin()
+        timed = []
+        with patch('transport.Pace.arrived', lambda pace, now, left, length: timed.append((now-left, length))):
+            for n, silence in ((3, .06), (4, 0)):
+                self.draw()
+                self.assertEqual(self.head_of_picture()[0], n)
+                time.sleep(silence)
+                self.answer(3, arrived=n)                       # not yet
+                time.sleep(.01)
+                self.answer(3, arrived=n+1)
+                self.answer(3, arrived=n+1)
+                time.sleep(.01)
+        self.assertEqual(len(timed), 2)
+        self.assertGreater(timed[0][0], .06)
+        self.assertLess(timed[1][0], .05)
+        self.assertGreater(min(length for _, length in timed), 300)
+        self.assertFalse(self.error)
+
     def test_no_more_than_two_share_the_wifi(self):
         self.begin()
         got = []

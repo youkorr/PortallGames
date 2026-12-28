@@ -123,6 +123,12 @@ class Filter(unittest.TestCase):
                 s = transport.Shutter(None, 60, 0)
                 self.assertEqual((s.plain, s.letter, s.held, s.rule), (plain, letter, held, transport.RULE), text)
                 self.assertEqual(' image=avant' in s.note(), plain)
+                self.assertEqual((s.part, s.least), transport.EARLIER['image'] if plain else (transport.SHARE, transport.LEAST))
+            for text, letter in ('reserve', ''), ('reserve B', 'B'):
+                rule.write_text(text)
+                s = transport.Shutter(None, 60, 0)
+                self.assertEqual((s.plain, s.letter, s.held, s.rule), (False, letter, False, transport.RULE), text)
+                self.assertEqual((s.part, s.least, s.note()), (*transport.EARLIER['reserve'], ' reserve=avant'))
 
 
 if __name__ == '__main__':

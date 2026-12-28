@@ -324,11 +324,11 @@ class Salon(unittest.TestCase):
         self.assertTrue(Pace().holds(76,60))        # nobody knows yet
 
     def test_weight_follows_the_wifi(self):
-        from transport import budget
+        from transport import budget,EARLIER,SHARE
         limit=budget((1024,600))
-        def play(p,speed,count=400,silence=0,rate=60,sound=True,plain=False,dense=1):
+        def play(p,speed,count=400,silence=0,rate=60,sound=True,plain=False,dense=1,part=SHARE):
             """Pictures of 1 Kio a point of quality, over a Wi-Fi of so many bytes a second."""
-            p.plain=plain
+            p.plain,p.part=plain,part
             for n in range(count):
                 length=p.q*1024*dense
                 p.fit(length,limit,rate)
@@ -353,24 +353,27 @@ class Salon(unittest.TestCase):
         p.fit(60*1024,limit)
         self.assertEqual(p.limit,limit)
         # A game of 30 pictures a second leaves room for heavier ones, up to twice the budget, and no more than the Wi-Fi carries.
-        p=play(Pace(),4e6,rate=34,dense=1.5)
-        self.assertGreater(p.limit,limit*1.2)
-        self.assertLess(p.limit*34,4e6*.75)
-        self.assertGreater(p.q*1.5*1024,limit*1.1)
-        self.assertEqual(play(Pace(),4e7,rate=34).limit,int(limit*60/34))
+        p=play(Pace(),4e6,rate=30,dense=1.5)
+        self.assertGreater(p.limit,limit*1.4)
+        self.assertLess(p.limit*30,4e6*.81)
+        self.assertGreater(p.q*1.5*1024,limit*1.3)
+        self.assertEqual(play(Pace(),4e7,rate=30).limit,limit*2)
         # Without sound its share is theirs.
-        self.assertGreater(play(Pace(),4e6,rate=34,sound=False).limit,p.limit+4096)
+        self.assertGreater(play(Pace(),4e6,rate=30,sound=False).limit,p.limit+4096)
+        # The earlier reserve, for a comparison: a quarter more for each picture now.
+        part,rate=EARLIER['reserve']
+        self.assertAlmostEqual(p.limit/play(Pace(),4e6,rate=rate,dense=1.5,part=part).limit,1.25,delta=.03)
         # The game goes to 60: the next picture's limit already says so. A slow Wi-Fi keeps its share worth looking at.
         p.fit(1024,limit)
-        self.assertLess(p.limit*60,4e6*.75)
-        self.assertEqual(play(play(Pace(),2e5,rate=34),2e5,count=1).limit,int(limit*.3))
+        self.assertLess(p.limit*60,4e6*.81)
+        self.assertEqual(play(play(Pace(),2e5,rate=30),2e5,count=1).limit,int(limit*.3))
         # The pictures of before, and an app that gives no times, never weigh more than the budget.
         self.assertEqual(play(Pace(),4e7,rate=40,plain=True).limit,limit)
         p=Pace()
         p.fit(60*1024,limit,30)
         self.assertEqual(p.limit,limit)
         # Longer on their way because they are heavier: no reason to lower the best quality.
-        p=play(Pace(),4e6,rate=34)
+        p=play(Pace(),4e6,rate=30)
         for _ in range(24*6):
             p.adapt(.040)
         self.assertEqual(p.top,78)
